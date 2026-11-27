@@ -19,6 +19,9 @@
     "ping_pong_strictly_banned": true,
     "freeze_hold_strictly_banned": true,
     "duplicate_clip_reuse_banned": true,
+    "fixed_shot_count_banned": true,
+    "shot_planning_mode": "content_driven_by_poem_length_and_detailed_appreciation",
+    "long_beat_strategies": ["meaningful_camera_scale_cut", "same_scene_last_frame_continuation"],
     "max_single_pass_stretch": 1.42,
     "recommended_shot_span_s": [6.5, 10.2],
     "dedicated_finale_shot_required": true
