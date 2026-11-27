@@ -1,12 +1,14 @@
 # poetry-video-skill
 
-A production-ready Agent Skill (`poetry-video-production`, **v1.5 Golden Master**) for planning, animating, narrating, compositing, and delivering serialized `16:9` (`1920×1080`, `30 fps`) classical Chinese poetry appreciation videos in a locked **Cinema-Grade Painterly Guofeng (电影厚涂新国风 · 动画电影级)** aesthetic for adult Bilibili / YouTube audiences.
+A production-ready Agent Skill (`poetry-video-production`, **v1.6 Golden Master**) for planning, animating, narrating, compositing, and delivering serialized `16:9` (`1920×1080`, `30 fps`) classical Chinese poetry appreciation videos in a locked **Cinema-Grade Painterly Guofeng (电影厚涂新国风 · 动画电影级)** aesthetic for adult Bilibili / YouTube audiences.
 
 Start at [SKILL.md](SKILL.md) for the complete 10-law production specification and workflow.
 
 ---
 
-## Key Capabilities (`v1.5` Golden Master)
+## Key Capabilities (`v1.6` Golden Master)
+
+- **Full-Poem Opening Recitation First → Warm Appreciation (`开篇先通读全诗词，再入娓娓赏析`)**: Opens with a `3.50 s` Guqin/title breathing curtain-raiser, then recites **100% of the complete poem/ci uninterrupted** in CCTV-1 baritone across `2–4` non-repeating cinematic beats before transitioning seamlessly into warm human storytelling appreciation — pinning the exact discussed verse in the upper-right dark-jade cinnabar rail (`.pinned-verse`) throughout each commentary section.
 
 - **Character-Sheet Face Lock (`人物定妆三视图 · 跨镜面容锁死`)**: Requires a canonical 3-view character turnaround sheet (`char_sheet_<poet>.jpg`) per poet, reference-conditions every character keyframe on that sheet, and enforces a side-by-side Face Likeness QA Grid before animation.
 - **ZERO-LOOP Hard Gate (`严禁画面循环 / 一镜不过十秒`)**: Every LTX-2 clip plays strictly forward once (`loops=1`, `max_stretch <= 1.42x`), enforced in code by `scripts/stabilize_and_conform.py` and `scripts/build_episode_master.py`. Long commentary beats split across 2–3 distinct camera scales, plus a dedicated serene finale shot.

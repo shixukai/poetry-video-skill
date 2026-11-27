@@ -3,11 +3,11 @@ name: poetry-video-production
 description: Plan, produce, review, and maintain exquisite 16:9 widescreen 2D classical Chinese poetry appreciation videos in a locked Cinema-Grade Painterly Guofeng (电影厚涂新国风 · 动画电影级) aesthetic for adult Bilibili/YouTube audiences — enforcing strict cross-episode visual, LTX-2 living animation, CCTV-1 dual-register dual-soundstage audio, seamless narrative bridge, and SIL OFL typographic consistency.
 ---
 
-# Classical Chinese Poetry 2D Video Production (`v1.5` Golden Master — Character-Sheet Face Lock + Multi-Colab Full-Throttle + Storytelling Narration + Zero-Loop + Full-Poem Finale)
+# Classical Chinese Poetry 2D Video Production (`v1.6` Golden Master — Full-Poem-First Opening + Character-Sheet Face Lock + Storytelling Narration + Zero-Loop + Full-Poem Finale)
 
 Use this skill to produce serialized `16:9` (`1920×1080`, `30 fps`) classical Chinese poetry appreciation videos for adult humanistic audiences on **Bilibili** and **YouTube**, guaranteeing museum-and-cinema consistency across consecutive episodes (e.g., EP01 苏轼《定风波》 → EP02 张继《枫桥夜泊》 → EP03 王维《使至塞上》).
 
-## 10 Non-Negotiable Production Laws (`v1.5` Locked)
+## 10 Non-Negotiable Production Laws (`v1.6` Locked)
 
 1. **Visual Aesthetic (`Direction B` Locked) + MANDATORY Character-Sheet Face Lock (`人物定妆三视图 · 跨镜面容锁死`):**
    - Pure hand-painted 2D animated-feature-film gouache & atmospheric ink brushwork (*长安三万里 / 中国奇谭* level): dramatic theatrical volumetric lighting, warm rim-light vs moody atmospheric mist, wet mirror reflections, optical-bokeh foreground foliage.
@@ -38,11 +38,10 @@ Use this skill to produce serialized `16:9` (`1920×1080`, `30 fps`) classical C
    - **Music & Ambience:** Commercial-safe `ACE-Step 1.5` minimalist classical Chinese instrumental BGM (Guqin/Xiao/Pipa matched to episode mood) + restrained natural ambience (rain / river / desert wind), mastered to **`-15.5 ± 1.5 LUFS`**, true peak **`<= -1.5 dBTP`**, `48 kHz` stereo.
    - **Cross-Episode Voice Identity Lock:** Synthesize via `Qwen3-TTS-12Hz-1.7B-Base` `generate_voice_clone` from the two frozen dry anchors so all episodes share 100% identical channel hosts.
 
-5. **Mandatory 3.5 s Breathing Lead-In + Quote-First Opening + Seamless Causal Bridge (`3.5秒音画呼吸落墨 · 名句破题 · 丝滑承接`):**
+5. **Mandatory 3.5 s Breathing Lead-In + FULL-POEM Opening Recitation First + Seamless Bridge into Warm Appreciation (`3.5秒落墨呼吸 · 开篇完整通读全诗词 · 再入娓娓赏析` — `v1.6` Locked):**
    - **NEVER ambush the viewer with speech at `0.5 s`!** Every episode opens with a serene **`3.5 s` Breathing Curtain-Raiser** (`voice_offset_s: 3.50`): deep ink fades smoothly up (`0.0–0.9 s`), classical Guqin/Xiao + subtle natural ambience breathe in first, and the brush-calligraphy title, Dynasty/Author, and cinnabar red seal settle unhurriedly over living moving clouds (`0.9–2.7 s`).
-   - At **`3.5 s`**, once the atmosphere has fully landed, the **Baritone begins reciting 2 iconic lines** of the poem/ci (`3.5–10.5 s`) alongside synced vertical calligraphy (use a `217 f / 9.04 s` opening clip so Beat 1 stays strictly single-pass ZERO-LOOP!).
-   - The **VERY FIRST sentence of the Female Narrator (`Beat 2`)** MUST explicitly anchor **WHO** wrote those lines, **WHEN**, and **WHY** the opening scene is happening — **ZERO omitted subjects, ZERO sudden unexplained jumps!**
-   - Every subsequent narration↔verse handoff must smoothly cue the incoming verse (`引诗`) and pick up a concrete image/word from the outgoing verse (`承诗`).
+   - **ACT I — Uninterrupted Full-Poem Opening Recitation (`先朗读全诗词`):** Starting at **`3.5 s`**, BEFORE any narration begins, the **Baritone (`role: poem`)** recites **100% of the ENTIRE poem / ci from first character to last character** without interruption, structured across `2–4` consecutive zero-loop visual beats (each synced with blooming vertical calligraphy over a distinct living painting shot that traces the emotional arc of the piece; use a `217 f / 9.04 s` clip for Beat 1 so the 3.5 s intro + first couplet stays strictly single-pass ZERO-LOOP!).
+   - **ACT II — Seamless Bridge into Warm Human Storytelling Appreciation (`再开始赏析`):** After a poised `1.3–1.6 s` Guqin breath following the final character of the opening recitation, the **Female Narrator (`role: narration`)** enters calmly, immediately anchoring **WHO** wrote the poem, **WHEN**, and **WHY**, and then unpacks the work section by section in warm conversational prose. During each appreciation section, pin the exact poetic lines being discussed in the upper-right `.pinned-verse` rail (`"pin_only": true` in `verse_overlays`, switching smoothly from section to section until the closing showcase)!
 
 6. **Mandatory Full-Poem Closing Showcase (`片尾全诗/全词完整典藏页`):**
    - Every episode MUST conclude with a dedicated **`5.5–7.5 s` Full-Poem Showcase** after the final narration line while the classical Guqin/Xiao fades peacefully out over the final horizon shot.

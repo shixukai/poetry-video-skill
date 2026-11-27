@@ -1,11 +1,11 @@
-# Script Craft & CCTV-1 Dual-Register Voice Architecture (`v1.4` Locked)
+# Script Craft & CCTV-1 Dual-Register Voice Architecture (`v1.6` Locked)
 
-## 1. Mandatory 3.5 s Breathing Lead-In + Quote-First Opening + Seamless Causal Bridge + Deep Literary Appreciation (`3.5秒音画呼吸落墨 · 名句破题 · 丝滑承接 · 深度赏析`)
+## 1. Mandatory 3.5 s Breathing Lead-In + FULL-POEM Opening Recitation First + Seamless Bridge into Warm Appreciation (`3.5秒落墨呼吸 · 开篇完整通读全诗词 · 再入娓娓赏析`)
 - **Opening Breathing Curtain-Raiser (`0.0–3.5 s`):** NEVER start speaking abruptly at `0.5 s`! Open with `3.5 s` of pure Guqin/Xiao + natural ambience over the living establishing shot while the brush title, Dynasty/Author, and cinnabar red seal settle unhurriedly over drifting sky/mist (`voice_offset_s: 3.50`, `217 f` clip for Beat 1).
-- **Opening Hook (`Beat 1`, starting at `3.5 s`):** Once the atmosphere has settled, the **Baritone (`role: poem`)** recites **2 iconic lines** of the poem/ci before ANY narration begins.
-- **Zero-Jump Bridge (`Beat 2`):** The VERY FIRST sentence spoken by the **Female Narrator (`role: narration`)** MUST explicitly state **WHO** wrote those lines, **WHEN** (historical year & turning point), and **WHY** the opening scene is taking place.
-  - *BANNED:* Jumping from *"一蓑烟雨任平生"* straight into *"春天去乡下看一块荒地"* without stating who went and why!
-  - *REQUIRED:* *"写下这两句词的，是四十六岁的苏轼。公元一〇八二年，他从乌台诗案死里逃生，被贬黄州已是第三年。"*
+- **Act I — Uninterrupted Full-Poem Opening Recitation (`先朗读全诗词`, starting at `3.5 s`):** Before ANY narration begins, the **Baritone (`role: poem`)** recites **100% of the complete original poem / ci from start to finish** across `2–4` consecutive zero-loop beats, with synced vertical calligraphy blooming gracefully over distinct cinema shots tracing the piece's visual arc.
+- **Act II — Zero-Jump Bridge into Appreciation (`再开始赏析`):** After a `1.3–1.6 s` Guqin breath once the complete poem finishes, the VERY FIRST sentence spoken by the **Female Narrator (`role: narration`)** MUST explicitly state **WHO** wrote the poem, **WHEN** (historical year & turning point), and **WHY** the scene took place, then unpack each section organically while the upper-right `.pinned-verse` rail displays the exact lines currently being discussed (`"pin_only": true` in `verse_overlays`).
+  - *BANNED:* Jumping into context without naming the poet/year, or chopping the opening full-poem reading mid-way!
+  - *REQUIRED:* *"刚刚这首《定风波》，写于公元一〇八二年的春天。那一年，四十六岁的苏轼刚从乌台诗案里死里逃生，被贬在黄州已是第三个年头。"*
 - **Warm Human Storytelling Exposition — NEVER Exam-Style Dissection (`娓娓道来式人文讲解 · 严禁死搬硬套鉴赏腔`):**
   - Speak like a deeply cultured friend sharing a story by a warm lamp — NOT a teacher reading a high-school exam grading rubric!
   - **STRICTLY BANNED textbook/exam dissection phrasing:** `开篇一个…`, `诗眼落在…`, `全藏在…字里`, `过片之后`, `颈联`, `尾联`, `以动衬静`, `以物自比`, `几何构图`, `用……典故收束全诗`, `表现了作者……`.

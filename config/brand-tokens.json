@@ -1,5 +1,6 @@
 {
-  "schema_version": "1.5.0",
+  "schema_version": "1.6.0",
+  "opening_structure": "full_poem_first_then_appreciation",
   "status": "golden_master_locked",
   "channel_aesthetic": "Direction B — Cinema-Grade Painterly Guofeng (电影厚涂新国风 · 动画电影级)",
   "active_route": "hybrid_dirB_ltx2_living_cinema_hyperframes",

@@ -378,6 +378,7 @@ def write_hyperframes_project(
     for idx_ov, ov in enumerate(raw_overlays):
         b_idx = int(ov["beat"]) - 1
         b_st, b_en = beat_ranges[b_idx]
+        pin_only = bool(ov.get("pin_only", False))
         # Find exact poem segment timestamps inside this beat
         p_segs = [s for s in voice_segs if int(s["beat"]) == int(ov["beat"]) and s["role"] == "poem"]
         v_st = (voice_offset + p_segs[0]["start"]) if p_segs else (b_st + 0.35)
@@ -389,24 +390,30 @@ def write_hyperframes_project(
         else:
             p_out = min(max_out, max(v_en + 0.10, b_en - 0.55))
 
-        # Persistent Pinned Verse Anchor during appreciation narration (stays fixed until the NEXT verse starts reciting!)
-        # Default: enabled for all body recitation beats (beat > 1); opening hook title fades cleanly before historical intro unless explicitly pinned.
-        pin_enabled = ov.get("pin_during_appreciation", int(ov["beat"]) > 1)
+        # Persistent Pinned Verse Anchor during appreciation narration:
+        #   - Normal recitation overlay: pins after recitation finishes until next overlay starts (if pin_during_appreciation=true).
+        #   - `pin_only: true` (v1.6 Full-Poem-First -> Appreciation): skips large center/side calligraphy panel and directly
+        #     pins the verse in the upper-right safe rail from this appreciation beat's start until the next overlay or finale!
+        pin_enabled = True if pin_only else ov.get("pin_during_appreciation", False)
         pin_start = None
         pin_end = None
         if pin_enabled:
-            pin_start = round(p_out + 0.15, 3)
-            if idx_ov + 1 < len(raw_overlays):
+            pin_start = round(b_st + 0.25, 3) if pin_only else round(p_out + 0.15, 3)
+            if ov.get("pin_until_beat") is not None:
+                end_b = int(ov["pin_until_beat"])
+                pin_end = round(max(pin_start + 0.80, beat_ranges[end_b - 1][1] - 0.45), 3)
+            elif idx_ov + 1 < len(raw_overlays):
                 nxt_ov = raw_overlays[idx_ov + 1]
                 nxt_b = int(nxt_ov["beat"])
                 nxt_p = [s for s in voice_segs if int(s["beat"]) == nxt_b and s["role"] == "poem"]
-                nxt_t = (voice_offset + nxt_p[0]["start"]) if nxt_p else beat_ranges[nxt_b - 1][0]
+                nxt_t = (voice_offset + nxt_p[0]["start"]) if (nxt_p and not nxt_ov.get("pin_only")) else beat_ranges[nxt_b - 1][0]
                 pin_end = round(max(pin_start + 0.80, nxt_t - 0.45), 3)
             else:
                 pin_end = round(max(pin_start + 0.80, finale_start - 0.45), 3)
 
         overlays_cfg.append({
             **ov,
+            "pin_only": pin_only,
             "panel_in": round(max(0.0, b_st + (0.0 if b_idx == 0 else 0.15)), 3),
             "panel_out": round(p_out, 3),
             "voice_start": round(v_st, 3),
@@ -563,6 +570,8 @@ def write_hyperframes_project(
       const tl = gsap.timeline({{ paused: true }});
 
       overlays.forEach(function (ov, idx) {{
+        const accentWords = ov.accents || [];
+        if (!ov.pin_only) {{
         const p = document.createElement("div");
         p.id = "ov-" + idx;
         p.className = "callig-panel";
@@ -605,7 +614,6 @@ def write_hyperframes_project(
         const vwrap = document.createElement("div");
         vwrap.className = "verse-wrap";
         const allChars = [];
-        const accentWords = ov.accents || [];
         (ov.columns || []).forEach(function (colText) {{
           const cEl = document.createElement("div");
           cEl.className = "verse-col";
@@ -653,6 +661,7 @@ def write_hyperframes_project(
         }});
 
         tl.to(p, {{ opacity: 0, duration: 0.58, ease: "sine.inOut" }}, ov.panel_out);
+        }}
 
         // Persistent Pinned Verse Anchor: stays fixed on screen through entire appreciation until next verse begins!
         if (ov.pin_start !== null && ov.pin_end !== null && ov.pin_end > ov.pin_start + 0.5) {{
