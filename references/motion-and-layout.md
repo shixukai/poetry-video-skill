@@ -1,0 +1,30 @@
+# Motion, ZERO-LOOP Multi-Shot Coverage, Anti-Jitter Stabilization, LTX-2 Animation & Full-Poem Finale (`v1.4` Locked)
+
+## Active Motion, ZERO-LOOP & Anti-Jitter Architecture (ZERO Loops, ZERO Slideshows, ZERO Camera Shake)
+- **Compute Policy (`colab_first`):** ALWAYS prefer **Google Colab Pro+** via the **`colab` CLI** (`$POETRY_COLAB_CLI` or `colab` on `PATH`) + `$POETRY_AIPIPE_ROOT/scripts/colab_node.py` running **`LTX-2.3 22B Distilled BF16 + 2× Spatial Latent Upscaler`** (`960×544` → `1920×1088` native 1080p, `24 fps`, `169–193` frames, `strength: 0.94–0.95`). Maintain persistent sessions via `colab exec -s <name>` heartbeats between shots and ALWAYS run `colab stop -s <name>` when done.
+- **IRON LAW — ZERO VIDEO LOOPING (`严禁画面循环 / 一镜不过十秒`):**
+  - Every `LTX-2` clip (`169–193 f @ 24 fps`, `7.04–8.04 s`) MUST play **strictly forward ONCE** (`max_stretch <= 1.42x`, single-shot screen duration `<= 10.5 s` for `193f` / `<= 9.5 s` for `169f`).
+  - **STRICTLY BANNED FOREVER:** forward `xfade` clip loops, reverse/ping-pong loops, duplicate clip reuse in the same episode, and freeze-frame tail holds (`> 0.15 s`). Both `stabilize_and_conform.py` and `build_episode_master.py` enforce a hard error on any violation!
+  - **Multi-Shot Coverage Budgeting:** Plan `total_shots >= ceil(total_dur / 9.2)` unique shots. Any deep-appreciation narration beat longer than `10.5 s` MUST be split into **2–3 distinct camera scales** (`宽景定场 → 意象特写/细节 → 情绪远景`) aligned to spoken clauses via `"beat": <N>` + optional `"weight"` in `episode_manifest.json`.
+  - **Dedicated Finale Shot:** Assign a dedicated serene scenic horizon shot (`"span": "finale"`) exclusively for the `6.8–7.0 s` Full-Poem Closing Showcase Card so the final narration shot NEVER loops under the closing poem!
+- **Mandatory Two-Pass Anti-Jitter + Smooth 30fps Conform (`scripts/stabilize_and_conform.py`):**
+  - **Pass 1 & 2 (`vidstab`):** `vidstabdetect=shakiness=5:accuracy=15` → `vidstabtransform=smoothing=30:optalgo=gauss:maxshift=36:maxangle=0.04:crop=black:zoom=3:optzoom=0:interpol=bicubic,unsharp=3:3:0.30:3:3:0.0` removes 100% of diffusion camera tremor/breathing while preserving crisp brushwork.
+  - **Fluid Temporal Conforming:** Always resample to `30 fps` via `framerate=fps=30:interp_start=0:interp_end=255:scene=100` AFTER `setpts`, NEVER bare `fps=30` nearest-neighbor frame duplication.
+- **Living Cinema Shots:** Every unique shot is animated from its locked Direction B keyframe, stabilized & fluid-conformed to `30 fps` CFR, and joined via `0.80 s` dissolves veiled by subtle HyperFrames mountain-mist sweeps.
+- **Action-to-Verse Rule:** Every LTX-2 prompt MUST physically enact the spoken poetic line.
+- **LTX-2 Prompt Discipline (`CFG = 1.0`, Pure-Positive Anti-Token-Bleed):** NEVER mention words like `"text / calligraphy / title / seal / blank / margin"`, NEVER write literal physical hardware nouns like `"tripod"` or `"camera"` in empty-sky landscape prompts (LTX-2 can literally paint a film camera on a tripod!), AND **NEVER write negated visual nouns like `"no mist"`, `"no smoke"`, `"no clouds"`, `"no dust"`, or `"no sun orb"`** in positive prompts (distilled LTX-2 text encoders positively attend to the noun itself and hallucinate opaque white fog puffs, beige dust cutouts, or extra orbs in the foreground!). Always use **purely positive, minimalist motion prompts** describing ONLY the gentle motion that should actually occur (e.g., `"Static steady wide framing; cloak, cap ribbons, and horse mane flutter gently in the light breeze while river sunlight shimmers softly"`).
+- **BANNED:** Static Ken-Burns slideshows; cutout bouncing; ANY video looping/ping-pong/freeze-padding; unstabilized LTX-2 clips; bare `fps=30` pulldown.
+
+## Mandatory Full-Poem Closing Showcase (`全诗/全词完整典藏尾页`)
+- Reserve the final **`5.5–7.5 s`** of every episode (after the last narration line, over the tranquil horizon shot + lingering Guqin/Xiao tail) for a **Full-Poem Showcase Card**:
+  - Soft translucent warm-mist / twilight veil (`rgba(248, 243, 232, 0.78)` radial vignette or refined smoky dark-jade veil for night poems like EP02) that keeps the living horizon breathing underneath while guaranteeing razor-sharp legibility for EVERY single character of the complete poem/ci.
+  - Arrange **100% of the original poem/ci** in classical Right-to-Left vertical columns (`Noto Serif SC`, `font-weight: 700`), paired with the `Ma Shan Zheng` brush title, Dynasty + Author (`宋·苏轼` / `唐·张继` / `唐·王维`), optional date/preface, and cinnabar red seal (`#9E2A2B`).
+  - Stagger columns smoothly right-to-left over `~1.8 s`, hold undisturbed for **`>= 4.0 s`** for comfortable reading & screenshotting, then fade gracefully to deep ink (`#121719`).
+
+## Commercial-Safe SIL OFL Typography & Safe Zones
+- **Fonts (`assets/fonts/`, 100% SIL OFL 1.1):**
+  - Brush Title & Seal (`定风波`, `东坡`): `MaShanZheng-Regular.ttf` (fallback `SourceHanSerifSC-Heavy.ttf`).
+  - Vertical Poetry Verses: `NotoSerifSC-VF.ttf` (`font-weight: 700`, `42–52 px`, cinnabar `#9E2A2B` highlight on poetic-eye keywords).
+  - Historical Annotations & Bottom Captions: `LXGWWenKai-Regular.ttf` / `LXGWWenKai-Medium.ttf` (`38 px`, `bottom: 48 px`, `left/right: 192 px`, over subtle bottom gradient scrim).
+- **Calligraphy Backlit Halo:** Place a subtle feathered radial light halo (`rgba(252, 244, 220, 0.52) -> transparent`) behind vertical ink panels so calligraphy stays razor-sharp over moving animated clouds without looking like an opaque box.
+- **Persistent Pinned Verse Anchor (`赏析期常驻诗签`):** Immediately after each body recitation beat finishes, transition the recited poetic lines into a compact vertical `.pinned-verse` rail (`top: 44px; right: 48px`, `27px Noto Serif SC`, warm-gold accent on poetic-eye keywords, subtle dark-ink translucent backdrop + cinnabar right border) that stays fixed on screen across ALL appreciation sub-shots until `0.45 s` before the NEXT poetic line starts reciting (or `0.45 s` before the Full-Poem Closing Showcase). Never drop the verse text during appreciation!

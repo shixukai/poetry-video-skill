@@ -1,0 +1,373 @@
+#!/usr/bin/env python3
+"""First-frame Image-to-Video generator for Cinema Painterly Guofeng 2D poetry clips.
+
+Compute Routing (`colab_first` by default):
+  1. Uses `aipipe` (from `PYTHONPATH` or `$POETRY_AIPIPE_ROOT` / `$AIPIPE_ROOT`) via `aipipe.compute.select_comfy`
+     to prefer **Google Colab Pro+ (RTX PRO 6000 Blackwell 96GB / H100 / A100 / L4)** whenever online,
+     automatically selecting **LTX-2.3 22B BF16** (`960x544 -> 2x 1920x1088` native 1080p)
+     or **LTX-2 19B** if present on the remote node.
+  2. Automatically handles Bearer authentication, cross-OS model path normalization, and
+     transient Cloudflare tunnel retries (or accepts direct `--colab-url` / `--colab-token` for multi-GPU workers).
+  3. Falls back cleanly to local heavy ComfyUI (`LTX-2 19B FP8`,
+     `768x448 -> 2x 1536x896 -> 1080p`) only when `--node auto` and Colab is offline.
+     Pass `--node colab` to enforce Colab-only execution without local fallback.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+_aipipe_env = os.environ.get("POETRY_AIPIPE_ROOT") or os.environ.get("AIPIPE_ROOT")
+if _aipipe_env:
+    AIPIPE_ROOT = Path(_aipipe_env)
+    if AIPIPE_ROOT.is_dir() and str(AIPIPE_ROOT) not in sys.path:
+        sys.path.insert(0, str(AIPIPE_ROOT))
+
+from aipipe import compute, config as aipipe_config  # noqa: E402
+
+DEFAULT_NEGATIVE = (
+    "text, chinese characters, calligraphy, watermark, seal stamp, border, frame, "
+    "scene cut, camera jump, morphing face, extra limbs, 3d cgi, glossy anime, "
+    "oversaturated neon, blurry, flicker, distorted painting style"
+)
+
+
+def build_ltx2_i2v_graph(
+    models: dict[str, Any],
+    image_ref: str,
+    prompt: str,
+    *,
+    negative: str = DEFAULT_NEGATIVE,
+    width: int = 768,
+    height: int = 448,
+    length: int = 169,
+    fps: float = 24.0,
+    seed: int = 1082,
+    strength: float = 0.95,
+    img_compression: int = 24,
+    upscale: bool = True,
+    prefix: str = "poetry/ltx2_i2v",
+) -> dict[str, Any]:
+    ckpt = models["ckpt"]
+    text_encoder = models["text_encoder"]
+    upscaler = models["upscaler"]
+    graph: dict[str, Any] = {
+        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt}},
+        "2": {
+            "class_type": "LTXAVTextEncoderLoader",
+            "inputs": {
+                "text_encoder": text_encoder,
+                "ckpt_name": ckpt,
+                "device": "default",
+            },
+        },
+        "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": prompt}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": negative}},
+        "5": {"class_type": "LTXVConditioning", "inputs": {"positive": ["3", 0], "negative": ["4", 0], "frame_rate": float(fps)}},
+        "40": {"class_type": "LoadImage", "inputs": {"image": image_ref}},
+        "41": {
+            "class_type": "ImageScale",
+            "inputs": {"image": ["40", 0], "upscale_method": "lanczos", "width": width, "height": height, "crop": "center"},
+        },
+        "42": {"class_type": "LTXVPreprocess", "inputs": {"image": ["41", 0], "img_compression": int(img_compression)}},
+        "6": {"class_type": "EmptyLTXVLatentVideo", "inputs": {"width": width, "height": height, "length": length, "batch_size": 1}},
+        "43": {
+            "class_type": "LTXVImgToVideoInplace",
+            "inputs": {
+                "vae": ["1", 2],
+                "image": ["42", 0],
+                "latent": ["6", 0],
+                "strength": float(strength),
+                "bypass": False,
+            },
+        },
+        "7": {"class_type": "LTXVAudioVAELoader", "inputs": {"ckpt_name": ckpt}},
+        "8": {"class_type": "LTXVEmptyLatentAudio", "inputs": {"frames_number": length, "frame_rate": float(fps), "batch_size": 1, "audio_vae": ["7", 0]}},
+        "9": {"class_type": "LTXVConcatAVLatent", "inputs": {"video_latent": ["43", 0], "audio_latent": ["8", 0]}},
+        "10": {"class_type": "CFGGuider", "inputs": {"model": ["1", 0], "positive": ["5", 0], "negative": ["5", 1], "cfg": 1.0}},
+        "11": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler_ancestral" if upscale else "euler"}},
+        "12": {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}},
+        "13": {
+            "class_type": "ManualSigmas",
+            "inputs": {"sigmas": "1., 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"},
+        },
+        "14": {
+            "class_type": "SamplerCustomAdvanced",
+            "inputs": {"noise": ["12", 0], "guider": ["10", 0], "sampler": ["11", 0], "sigmas": ["13", 0], "latent_image": ["9", 0]},
+        },
+        "15": {"class_type": "LTXVSeparateAVLatent", "inputs": {"av_latent": ["14", 1]}},
+    }
+
+    decode_src = "15"
+    if upscale:
+        up_w, up_h = width * 2, height * 2
+        graph.update({
+            "20": {"class_type": "LatentUpscaleModelLoader", "inputs": {"model_name": upscaler}},
+            "21": {
+                "class_type": "LTXVLatentUpsampler",
+                "inputs": {"samples": ["15", 0], "upscale_model": ["20", 0], "vae": ["1", 2]},
+            },
+            "44": {
+                "class_type": "ImageScale",
+                "inputs": {"image": ["40", 0], "upscale_method": "lanczos", "width": up_w, "height": up_h, "crop": "center"},
+            },
+            "45": {"class_type": "LTXVPreprocess", "inputs": {"image": ["44", 0], "img_compression": int(img_compression)}},
+            "46": {
+                "class_type": "LTXVImgToVideoInplace",
+                "inputs": {
+                    "vae": ["1", 2],
+                    "image": ["45", 0],
+                    "latent": ["21", 0],
+                    "strength": float(min(0.95, strength)),
+                    "bypass": False,
+                },
+            },
+            "22": {"class_type": "LTXVConcatAVLatent", "inputs": {"video_latent": ["46", 0], "audio_latent": ["15", 1]}},
+            "23": {"class_type": "RandomNoise", "inputs": {"noise_seed": int(seed) + 1}},
+            "24": {"class_type": "ManualSigmas", "inputs": {"sigmas": "0.909375, 0.725, 0.421875, 0.0"}},
+            "25": {
+                "class_type": "SamplerCustomAdvanced",
+                "inputs": {"noise": ["23", 0], "guider": ["10", 0], "sampler": ["11", 0], "sigmas": ["24", 0], "latent_image": ["22", 0]},
+            },
+            "26": {"class_type": "LTXVSeparateAVLatent", "inputs": {"av_latent": ["25", 1]}},
+        })
+        decode_src = "26"
+
+    graph.update({
+        "16": {
+            "class_type": "VAEDecodeTiled",
+            "inputs": {"samples": [decode_src, 0], "vae": ["1", 2], "tile_size": 512, "overlap": 64, "temporal_size": 64, "temporal_overlap": 8},
+        },
+        "17": {"class_type": "LTXVAudioVAEDecode", "inputs": {"samples": [decode_src, 1], "audio_vae": ["7", 0]}},
+        "18": {"class_type": "CreateVideo", "inputs": {"images": ["16", 0], "fps": float(fps), "audio": ["17", 0]}},
+        "19": {
+            "class_type": "SaveVideo",
+            "inputs": {
+                "video": ["18", 0],
+                "filename_prefix": prefix,
+                "format": "mp4",
+                "format.codec": "h264",
+                "format.codec.encoding": "auto",
+            },
+        },
+    })
+    return graph
+
+
+def resolve_ltx_i2v(
+    cfg: dict[str, Any],
+    *,
+    requested_model: str,
+    node: str,
+    prompt: str,
+    width: int,
+    height: int,
+    length: int,
+    fps: float,
+    seed: int,
+    strength: float,
+    upscale: bool,
+) -> tuple[str, dict[str, Any], compute.ResolvedNode]:
+    models_cfg = cfg.get("models") or {}
+    candidates: list[tuple[str, str]] = []
+    if requested_model in ("auto", "ltx2.3"):
+        candidates.append(("ltx2.3", "ltx2_3"))
+    if requested_model in ("auto", "ltx2"):
+        candidates.append(("ltx2", "ltx2"))
+
+    last_err: Exception | None = None
+    for variant_id, cfg_key in candidates:
+        if cfg_key not in models_cfg:
+            continue
+        models = models_cfg[cfg_key]
+        try:
+            resolved = compute.select_comfy(
+                cfg,
+                heavy=True,
+                node=node,
+                probe_graph_builder=lambda _info, m=models: build_ltx2_i2v_graph(
+                    m,
+                    "<uploaded>",
+                    prompt,
+                    width=width,
+                    height=height,
+                    length=length,
+                    fps=fps,
+                    seed=seed,
+                    strength=strength,
+                    upscale=upscale,
+                    prefix="poetry/preflight",
+                ),
+            )
+            return variant_id, models, resolved
+        except Exception as exc:
+            last_err = exc
+            if requested_model == variant_id:
+                raise SystemExit(f"LTX model ({variant_id}) unavailable on node={node}: {exc}") from None
+            print(f"[ltx-i2v] {cfg_key} unavailable on node={node} ({exc}); trying next variant...", file=sys.stderr)
+
+    raise SystemExit(str(last_err or f"No LTX I2V model available for node={node}"))
+
+
+def normalize_1080p(src: Path, dst: Path, fps: int = 24) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-i", str(src),
+        "-vf", "scale=1920:1080:force_original_aspect_ratio=increase:flags=lanczos,crop=1920:1080",
+        "-r", str(fps), "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p",
+        "-an", str(dst),
+    ], check=True)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--image", required=True, type=Path)
+    ap.add_argument("--prompt", required=True)
+    ap.add_argument("--output", required=True, type=Path)
+    ap.add_argument("--node", choices=["auto", "colab", "local"], default="auto",
+                    help="Compute node preference (default: auto = colab_first with local fallback; use colab for Colab-only)")
+    ap.add_argument("--colab-url", default="", help="Optional explicit Colab ComfyUI endpoint URL for multi-GPU parallel workers")
+    ap.add_argument("--colab-token", default="", help="Optional explicit Bearer token matching --colab-url")
+    ap.add_argument("--model", choices=["auto", "ltx2.3", "ltx2"], default="auto",
+                    help="Model family (default: auto selects LTX-2.3 22B BF16 on Colab, LTX-2 19B locally)")
+    ap.add_argument("--width", type=int, default=0, help="Base width (0 = auto: 960 on Colab >=32GB, 768 locally)")
+    ap.add_argument("--height", type=int, default=0, help="Base height (0 = auto: 544 on Colab >=32GB, 448 locally)")
+    ap.add_argument("--length", type=int, default=169)
+    ap.add_argument("--fps", type=float, default=24.0)
+    ap.add_argument("--seed", type=int, default=1082)
+    ap.add_argument("--strength", type=float, default=0.95)
+    ap.add_argument("--no-upscale", action="store_true")
+    ap.add_argument("--unload", action="store_true", help="Unload checkpoint from VRAM after this shot (default: keep cached for multi-shot speed)")
+    ap.add_argument("--timeout", type=float, default=900.0)
+    args = ap.parse_args()
+
+    t0 = time.time()
+    cfg = aipipe_config.load()
+
+    # Probe with conservative dimensions first, then scale up to native 960x544 on high-VRAM Colab if auto
+    probe_w = args.width or 768
+    probe_h = args.height or 448
+
+    if args.colab_url:
+        # Direct multi-worker Colab target (enables parallel Colab GPU sessions without clobbering colab-node.local.json)
+        from aipipe.comfy import Comfy  # noqa: E402
+        comfy = Comfy(args.colab_url.rstrip("/"), auth_token=(args.colab_token or None))
+        stats = comfy.stats(timeout=20.0)
+        info = comfy.object_info()
+        dev = (stats.get("devices") or [{}])[0]
+        vram_gb = round((dev.get("vram_total") or 0) / (1024**3), 1)
+        models_cfg = cfg.get("models") or {}
+        if args.model == "ltx2.3" or (args.model == "auto" and vram_gb >= 36.0 and "ltx2_3" in models_cfg):
+            variant_id, models = "ltx2.3", models_cfg["ltx2_3"]
+        else:
+            variant_id, models = "ltx2", models_cfg["ltx2"]
+        # Validate chosen model exists on this worker, fallback to ltx2 if auto
+        try:
+            ckpts = info.get("CheckpointLoaderSimple", {}).get("input", {}).get("required", {}).get("ckpt_name", [[]])[0]
+            if variant_id == "ltx2.3" and models["ckpt"] not in ckpts and args.model == "auto":
+                variant_id, models = "ltx2", models_cfg["ltx2"]
+        except Exception:
+            pass
+        class _DirectResolved:
+            is_remote = True
+            vram_total_gb = vram_gb
+            def __init__(self, c, i, url, d, v):
+                self.comfy = c; self.info = i; self._url = url; self._dev = d; self._v = v
+            def meta(self):
+                return {"requested": "colab_direct", "selected": "colab_direct", "is_remote": True, "endpoint": self._url, "gpu": self._dev.get("name"), "vram_total_gb": self._v}
+        resolved = _DirectResolved(comfy, info, args.colab_url.rstrip("/"), dev, vram_gb)
+    else:
+        variant_id, models, resolved = resolve_ltx_i2v(
+            cfg,
+            requested_model=args.model,
+            node=args.node,
+            prompt=args.prompt,
+            width=probe_w,
+            height=probe_h,
+            length=args.length,
+            fps=args.fps,
+            seed=args.seed,
+            strength=args.strength,
+            upscale=not args.no_upscale,
+        )
+
+    # Auto native-1080p base resolution on high-VRAM Colab GPUs (96GB G4 / 80GB H100 / A100)
+    if args.width == 0 or args.height == 0:
+        if resolved.is_remote and (resolved.vram_total_gb or 0) >= 36.0:
+            gen_w, gen_h = 960, 544
+        else:
+            gen_w, gen_h = 768, 448
+    else:
+        gen_w, gen_h = args.width, args.height
+
+    comfy = resolved.comfy
+    up_meta = comfy.upload(args.image, subfolder="poetry", overwrite=True)
+    sub = up_meta.get("subfolder") or ""
+    up_ref = f"{sub}/{up_meta['name']}" if sub else up_meta["name"]
+
+    raw_graph = build_ltx2_i2v_graph(
+        models,
+        up_ref,
+        args.prompt,
+        width=gen_w,
+        height=gen_h,
+        length=args.length,
+        fps=args.fps,
+        seed=args.seed,
+        strength=args.strength,
+        upscale=not args.no_upscale,
+        prefix=f"poetry/{args.output.stem}",
+    )
+    graph = compute.adapt_graph_for_info(raw_graph, resolved.info)
+
+    prompt_id = comfy.submit(graph)
+    entry = comfy.wait(prompt_id, timeout=args.timeout, interval=3.0)
+
+    raw_out = args.output.with_name(args.output.stem + "_raw.mp4")
+    with tempfile.TemporaryDirectory(prefix="poetry_ltx_dl_") as td:
+        saved = comfy.download(
+            entry,
+            td,
+            local_output_root=None if resolved.is_remote else cfg.get("comfy_output_dir"),
+            match_prefix=f"poetry/{args.output.stem}",
+            extensions=(".mp4",),
+        )
+        if not saved:
+            raise RuntimeError(f"No video output returned by ComfyUI for prompt {prompt_id}")
+        raw_out.parent.mkdir(parents=True, exist_ok=True)
+        raw_out.write_bytes(saved[0].read_bytes())
+
+    normalize_1080p(raw_out, args.output, fps=int(round(args.fps)))
+
+    try:
+        comfy._request("/free", {"unload_models": bool(args.unload), "free_memory": True})
+    except Exception:
+        pass
+
+    elapsed = round(time.time() - t0, 2)
+    print(json.dumps({
+        "status": "ok",
+        "node": resolved.meta(),
+        "model_variant": variant_id,
+        "base_res": [gen_w, gen_h],
+        "upscaled": not args.no_upscale,
+        "output": str(args.output),
+        "raw": str(raw_out),
+        "elapsed_s": elapsed,
+        "frames": args.length,
+        "fps": args.fps,
+    }, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

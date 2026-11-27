@@ -1,0 +1,31 @@
+# Python & OS clutter
+__pycache__/
+*.py[cod]
+*.pyo
+.DS_Store
+Thumbs.db
+
+# Local secrets & runtime state
+.env
+.env.*
+*.local.json
+credentials*.json
+*.pem
+*.key
+
+# Backup & scratch audio/files inside Skill tree
+*_bak.wav
+*.bak
+*.tmp
+
+# Production episode media (keep this repo focused on the reusable Skill)
+downloads/
+renders/
+output/
+exports/
+media/
+episodes/
+*.mp4
+*.mov
+*.mkv
+*.mp3

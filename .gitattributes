@@ -1,0 +1,8 @@
+# Canonical LF line endings for cross-platform Skill consistency
+* text=auto eol=lf
+*.ttf binary
+*.otf binary
+*.wav binary
+*.jpg binary
+*.jpeg binary
+*.png binary

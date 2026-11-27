@@ -1,0 +1,124 @@
+{
+  "schema_version": "1.5.0",
+  "status": "golden_master_locked",
+  "channel_aesthetic": "Direction B — Cinema-Grade Painterly Guofeng (电影厚涂新国风 · 动画电影级)",
+  "active_route": "hybrid_dirB_ltx2_living_cinema_hyperframes",
+  "character_consistency": {
+    "master_turnaround_sheet_required": true,
+    "reference_image_conditioning_required": true,
+    "face_likeness_qa_sheet_required": true,
+    "text_only_character_shots_banned": true
+  },
+  "narration_craft": {
+    "style": "warm_human_storytelling_exposition",
+    "banned_exam_jargon": ["诗眼落在", "全藏在", "过片之后", "颈联", "尾联", "以动衬静", "以物自比", "几何构图", "典故收束全诗"]
+  },
+  "zero_loop_policy": {
+    "looping_strictly_banned": true,
+    "ping_pong_strictly_banned": true,
+    "freeze_hold_strictly_banned": true,
+    "duplicate_clip_reuse_banned": true,
+    "max_single_pass_stretch": 1.42,
+    "recommended_shot_span_s": [6.5, 10.2],
+    "dedicated_finale_shot_required": true
+  },
+  "delivery_env_vars": {
+    "review_dir": "POETRY_VIDEO_REVIEW_DIR",
+    "publish_dir": "POETRY_VIDEO_PUBLISH_DIR",
+    "fallback_root": "POETRY_VIDEO_DELIVERY_ROOT",
+    "hardcoded_paths_banned": true
+  },
+  "compute_routing": {
+    "policy": "colab_first",
+    "cli_launcher_env": "POETRY_COLAB_CLI",
+    "cli_launcher_default": "colab",
+    "priority_order": ["Google Colab Pro+ (G4 96GB / H100 / A100 / L4 via colab CLI + colab_node.py)", "Local Heavy ComfyUI (16GB+ VRAM fallback only)"],
+    "colab_preferred_video_model": "LTX-2.3 22B Distilled BF16 + 2x Spatial Upscaler (960x544 -> 1920x1088 native 1080p)",
+    "local_fallback_video_model": "LTX-2 19B Distilled FP8 + 2x Spatial Upscaler (768x448 -> 1536x896 -> 1080p)",
+    "colab_bgm_model": "ACE-Step 1.5 (commercial_safe, routed via --node auto / colab_first)",
+    "aipipe_root_env": "POETRY_AIPIPE_ROOT",
+    "colab_state_file_env": "POETRY_COLAB_STATE_FILE"
+  },
+  "video": {
+    "width": 1920,
+    "height": 1080,
+    "aspect_ratio": "16:9",
+    "fps": 30,
+    "ltx2_gen_fps": 24,
+    "ltx2_colab_base_res": [960, 544],
+    "ltx2_colab_upscaled_res": [1920, 1088],
+    "ltx2_local_base_res": [768, 448],
+    "ltx2_local_upscaled_res": [1536, 896],
+    "anti_jitter_stabilization": {
+      "enabled": true,
+      "script": "scripts/stabilize_and_conform.py",
+      "vidstab_smoothing": 30,
+      "vidstab_zoom_pct": 3.0,
+      "temporal_resample": "framerate=fps=30:interp_start=0:interp_end=255:scene=100 (NEVER bare fps=30 pulldown)"
+    },
+    "xfade_dissolve_s": 0.80,
+    "codec": "h264",
+    "pix_fmt": "yuv420p"
+  },
+  "composition_laws": {
+    "narrative_shots": "100% edge-to-edge full-bleed 16:9, ZERO blank beige margin",
+    "calligraphy_shots": "integrated organically over living luminous sky/clouds with soft backlit halo, ZERO opaque rectangle",
+    "opening_breathing_lead_in_s": 3.50,
+    "quote_first_opening": true,
+    "pinned_verse_during_appreciation": true,
+    "seamless_causal_bridge_required": true,
+    "full_poem_closing_showcase_required": true,
+    "full_poem_closing_hold_s": [5.5, 7.5]
+  },
+  "palette_shared": {
+    "ink_primary": "#192024",
+    "ink_secondary": "#2B3538",
+    "seal_cinnabar": "#9E2A2B",
+    "caption_ivory": "#F6F1E6",
+    "caption_verse_gold": "#F0E6CF",
+    "calligraphy_halo": "rgba(252, 244, 220, 0.85)"
+  },
+  "episode_palettes": {
+    "EP01_dingfengbo": "Emerald bamboo rain & brooding slate-teal clouds -> radiant amber-gold twilight clearing",
+    "EP02_fengqiaoyebo": "Deep midnight indigo frost river & misty temple silhouette -> glowing warm amber fishing lantern & autumn maple",
+    "EP03_shizhisaishang": "Vast ochre-gold desert expanse & cool slate twilight horizon -> incandescent crimson-gold setting sun over Yellow River"
+  },
+  "fonts_commercial_safe_ofl": {
+    "license": "SIL Open Font License 1.1",
+    "brush_title": "MaShanZheng-Regular.ttf",
+    "display_heavy": "SourceHanSerifSC-Heavy.ttf",
+    "verse_serif": "NotoSerifSC-VF.ttf",
+    "annotation_regular": "LXGWWenKai-Regular.ttf",
+    "caption_medium": "LXGWWenKai-Medium.ttf",
+    "banned_proprietary": ["simkai", "simfang", "simsun", "simhei", "msyh", "kaiti", "fangsong", "stsong", "pingfang"]
+  },
+  "audio_cctv1_locked": {
+    "scheme": "CCTV_1_MalePoem_FemaleNarration_Guqin",
+    "engine": "Qwen3-TTS-12Hz-1.7B-Base (voice-locked from frozen VoiceDesign anchors)",
+    "polyphone_fallback": "IndexTTS-2.5 <字|PINYIN> cloned from identical dry anchor",
+    "poem_voice_anchor": "assets/voice-anchors/anchor_male_poem_cctv1_dry.wav",
+    "narration_voice_anchor": "assets/voice-anchors/anchor_female_narr_cctv1_dry.wav",
+    "poem_dsp": {
+      "target_cps": [1.8, 2.2],
+      "chest_eq": "+2.6dB @ 145Hz",
+      "stereo_hall_reverb": { "wet": 0.20, "rt60_s": 1.55, "predelay_ms": 28.0 },
+      "target_lufs": -18.5
+    },
+    "narration_dsp": {
+      "target_cps": [2.45, 3.05],
+      "clarity_eq": "highpass=85Hz, +1.5dB @ 3200Hz",
+      "stereo_hall_reverb": { "wet": 0.06, "rt60_s": 0.42, "predelay_ms": 12.0 },
+      "target_lufs": -18.0
+    },
+    "bgm": {
+      "engine": "ACE-Step 1.5 (commercial_safe)",
+      "mix_volume": 0.17
+    },
+    "master_targets": {
+      "sample_rate": 48000,
+      "channels": 2,
+      "integrated_lufs": [-17.0, -14.0],
+      "true_peak_max_dbtp": -1.5
+    }
+  }
+}

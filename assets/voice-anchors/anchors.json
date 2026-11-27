@@ -1,0 +1,17 @@
+{
+  "version": "1.2.0",
+  "scheme": "CCTV_1_MalePoem_FemaleNarration",
+  "license": "100% original synthetic AI voice sculpted via Apache-2.0 Qwen3-TTS-1.7B-VoiceDesign (zero celebrity voice infringement)",
+  "male_poem": {
+    "file": "anchor_male_poem_cctv1_dry.wav",
+    "ref_text": "竹杖芒鞋轻胜马，谁怕？一蓑烟雨任平生。",
+    "duration_s": 8.533
+  },
+  "female_narration": {
+    "file": "anchor_female_narr_cctv1_dry.wav",
+    "ref_text": "穿林打叶本是急骤的雨声，他偏用徐行二字稳稳压住。雨越急，心越慢，这正是东坡的定力。",
+    "duration_s": 14.67,
+    "chars_per_sec": 2.45,
+    "style": "Unhurried poised CCTV-1 literary appreciation host (target 2.55-2.85 chars/s)"
+  }
+}

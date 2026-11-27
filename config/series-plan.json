@@ -1,0 +1,40 @@
+{
+  "series_id": "song-silk-poetry-trilogy-01",
+  "positioning": "16:9 widescreen New Song Dynasty silk gongbi classical Chinese poetry appreciation for adult Bilibili/YouTube viewers",
+  "consistency_test_strategy": "Produce 3 consecutive episodes across 3 sharply contrasting poetic moods (rainy bamboo -> frosty moonlit river -> vast frontier desert dusk) while locking substrate, linework, typography shell, voice, and pacing.",
+  "episodes": [
+    {
+      "episode_id": "EP01",
+      "status": "calibration_benchmark",
+      "poem_title": "定风波·莫听穿林打叶声",
+      "dynasty": "宋",
+      "author": "苏轼",
+      "year_context": "公元1082年（元丰五年三月，贬谪黄州第三年）",
+      "mood_accent_key": "celadon_rain",
+      "visual_arc": "烟雨竹林长卷（冷青绿+淡墨） → 芒鞋竹杖湿苔泥道特写 → 山头斜照破云微金",
+      "humanistic_hook": "乌台诗案劫后余生、贬居黄州看荒地时突遇大雨，同行人皆狼狈奔逃，四十六岁的苏轼反而放慢脚步。"
+    },
+    {
+      "episode_id": "EP02",
+      "status": "planned",
+      "poem_title": "枫桥夜泊",
+      "dynasty": "唐",
+      "author": "张继",
+      "year_context": "安史之乱后漂泊江南，孤舟夜泊姑苏城外",
+      "mood_accent_key": "indigo_frost_night",
+      "visual_arc": "满天秋霜落月与乌鸦（花青夜墨） → 江枫渔火孤舟孤灯（一点微赭暖光） → 远山寒山寺钟声水纹荡开",
+      "humanistic_hook": "落榜与乱世交织的失眠之夜，诗里没写一个‘愁’字之外的哭诉，却把整夜冷空气都冻进了二十八个字里。"
+    },
+    {
+      "episode_id": "EP03",
+      "status": "planned",
+      "poem_title": "使至塞上",
+      "dynasty": "唐",
+      "author": "王维",
+      "year_context": "公元737年（开元二十五年，遭排挤奉命出塞宣慰边军）",
+      "mood_accent_key": "ochre_frontier_dusk",
+      "visual_arc": "单车出关与风滚征蓬（苍青微赭） → 大漠孤烟直上云霄（极简构图留白） → 长河落日圆沉入赭金地平线",
+      "humanistic_hook": "一场本像变相流放的苦差，却让仕途失意的王维，在天地最荒凉的尽头写出了中国诗史上最壮阔的一根直线与一个圆。"
+    }
+  ]
+}

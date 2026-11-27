@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""CCTV-grade dual-register & dual-soundstage classical Chinese poetry voice synthesizer.
+
+Implements authentic broadcast separation between:
+  - `role == "poem"` (诗词原句吟诵): chest-resonant EQ, slower poetic cadence,
+    and wide warm stereo hall reverb (28ms pre-delay, 1.6s silky damped decay) for immersive poetic space.
+  - `role == "narration"` (人文背景叙述): intimate close-mic dry center soundstage (0% hall reverb),
+    clean intelligibility EQ, restrained natural storytelling cadence.
+
+Supports both `Qwen3-TTS-12Hz-1.7B-VoiceDesign` (bespoke original broadcast voices)
+and `Qwen3-TTS-12Hz-1.7B-CustomVoice` (locked multi-episode speakers), plus optional
+subtle Guqin broadcast mix preview.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+import torch
+
+MODELS_ROOT = Path(os.environ.get("POETRY_QWEN3_TTS_DIR") or os.environ.get("AI_MODELS_ROOT") or "./models")
+VD_MODEL_DIR = Path(os.environ.get("QWEN3_TTS_VD_DIR") or (MODELS_ROOT / "Qwen3-TTS-12Hz-1.7B-VoiceDesign"))
+CV_MODEL_DIR = Path(os.environ.get("QWEN3_TTS_CV_DIR") or (MODELS_ROOT / "Qwen3-TTS-12Hz-1.7B-CustomVoice"))
+BASE_MODEL_DIR = Path(os.environ.get("QWEN3_TTS_BASE_DIR") or (MODELS_ROOT / "Qwen3-TTS-12Hz-1.7B-Base"))
+ANCHOR_DIR = Path(__file__).resolve().parent.parent / "assets" / "voice-anchors"
+FFMPEG = Path(os.environ.get("FFMPEG_BIN") or shutil.which("ffmpeg") or "ffmpeg")
+HANZI_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def format_srt_ts(seconds: float) -> str:
+    ms_total = max(0, int(round(seconds * 1000)))
+    hrs, rem = divmod(ms_total, 3_600_000)
+    mins, rem = divmod(rem, 60_000)
+    secs, ms = divmod(rem, 1000)
+    return f"{hrs:02d}:{mins:02d}:{secs:02d},{ms:03d}"
+
+
+def trim_edges(audio: np.ndarray, sr: int, thresh: float = 0.004, pad_s: float = 0.08) -> np.ndarray:
+    if audio.size == 0:
+        return audio
+    idx = np.where(np.abs(audio) > thresh)[0]
+    if idx.size == 0:
+        return audio
+    s = max(0, int(idx[0]) - int(sr * 0.03))
+    e = min(audio.size, int(idx[-1]) + int(sr * pad_s))
+    return audio[s:e]
+
+
+def apply_warm_stereo_hall(mono_48k: np.ndarray, sr: int = 48000, wet: float = 0.19, rt60: float = 1.55, predelay_ms: float = 28.0) -> np.ndarray:
+    """Silky, non-metallic classical Chinese studio hall reverb via FFT convolution (preserves crisp vocal attack)."""
+    rng = np.random.default_rng(108201)
+    ir_len = int(sr * (rt60 + 0.35))
+    pd = int(sr * predelay_ms / 1000.0)
+    t = np.arange(ir_len, dtype=np.float32) / float(sr)
+
+    # Smooth exponential decay envelope starting after pre-delay
+    env = np.zeros(ir_len, dtype=np.float32)
+    active = t >= (predelay_ms / 1000.0)
+    t_rel = t[active] - (predelay_ms / 1000.0)
+    # Gentle attack ramp over 35ms so reverb blooms smoothly behind consonants
+    attack = np.minimum(1.0, t_rel / 0.035)
+    env[active] = attack * np.exp(-6.9078 * t_rel / rt60)
+
+    def make_ch(seed_offset: int) -> np.ndarray:
+        r = np.random.default_rng(108201 + seed_offset)
+        noise = r.standard_normal(ir_len).astype(np.float32)
+        ir = noise * env
+        # Warm low-pass damping (~3.8 kHz) via simple multi-pass moving average for silk-hall warmth
+        for _ in range(3):
+            kernel = np.array([0.2, 0.6, 0.2], dtype=np.float32)
+            ir = np.convolve(ir, kernel, mode="same")
+        # Normalize IR energy cleanly
+        norm = np.sqrt(np.sum(ir * ir)) + 1e-8
+        return ir / norm
+
+    ir_l = make_ch(1)
+    ir_r = make_ch(2)
+
+    # Pad mono input so reverb tail rings cleanly out (0.9s tail kept)
+    tail_pad = int(sr * 0.90)
+    x = np.concatenate([mono_48k, np.zeros(tail_pad, dtype=np.float32)])
+    n_fft = 1 << int(np.ceil(np.log2(len(x) + ir_len)))
+    X = np.fft.rfft(x, n=n_fft)
+    wet_l = np.fft.irfft(X * np.fft.rfft(ir_l, n=n_fft), n=n_fft)[: len(x)]
+    wet_r = np.fft.irfft(X * np.fft.rfft(ir_r, n=n_fft), n=n_fft)[: len(x)]
+
+    # Balance dry center + wide silky stereo hall tail
+    dry_gain = 1.0 - wet * 0.35
+    out_l = x * dry_gain + wet_l * (wet * 1.45)
+    out_r = x * dry_gain + wet_r * (wet * 1.45)
+    stereo = np.stack([out_l, out_r], axis=-1)
+    peak = np.max(np.abs(stereo)) + 1e-8
+    if peak > 0.92:
+        stereo = stereo * (0.92 / peak)
+    return stereo.astype(np.float32)
+
+
+def process_segment_dsp(in_wav: Path, out_stereo_48k: Path, role: str) -> float:
+    """Apply role-specific broadcast EQ & soundstage (poem = chest + stereo hall; narration = dry intimate center)."""
+    ff = str(FFMPEG) if FFMPEG.is_file() else "ffmpeg"
+    tmp_mono = in_wav.with_name(in_wav.stem + "_eq48.wav")
+
+    if role == "poem":
+        # Chest resonance (+2.6dB @ 145Hz), smooth upper warmth, gentle dynamics, normalize segment to -18.5 LUFS
+        af = (
+            "highpass=f=60,"
+            "equalizer=f=145:t=q:w=1.0:g=2.6,"
+            "equalizer=f=2900:t=q:w=1.4:g=-1.2,"
+            "equalizer=f=8500:t=q:w=1.0:g=1.2,"
+            "acompressor=threshold=-22dB:ratio=1.5:attack=25:release=180,"
+            "loudnorm=I=-18.5:TP=-2.5:LRA=8.0"
+        )
+    else:
+        # Intimate close-mic documentary narration: clean low-cut, crisp presence (+1.6dB @ 3.2kHz), 0% hall reverb
+        af = (
+            "highpass=f=85,"
+            "equalizer=f=200:t=q:w=1.2:g=0.8,"
+            "equalizer=f=3200:t=q:w=1.3:g=1.5,"
+            "equalizer=f=9000:t=q:w=1.0:g=0.8,"
+            "acompressor=threshold=-20dB:ratio=1.8:attack=18:release=140,"
+            "loudnorm=I=-18.0:TP=-2.5:LRA=7.0"
+        )
+
+    subprocess.run(
+        [ff, "-y", "-v", "error", "-i", str(in_wav), "-af", af, "-ar", "48000", "-ac", "1", "-c:a", "pcm_f32le", str(tmp_mono)],
+        check=True,
+    )
+    mono, sr = sf.read(str(tmp_mono), dtype="float32")
+    speech_dur = len(mono) / float(sr)
+
+    if role == "poem":
+        stereo = apply_warm_stereo_hall(mono, sr=sr, wet=0.20, rt60=1.55, predelay_ms=28.0)
+    else:
+        # Subtle 6% intimate warm studio-room presence (zero harsh clinical dryness, zero hall echo)
+        stereo = apply_warm_stereo_hall(mono, sr=sr, wet=0.06, rt60=0.42, predelay_ms=12.0)
+
+    sf.write(str(out_stereo_48k), stereo, sr, subtype="PCM_16")
+    return speech_dur
+
+
+def assemble_overlapping_stereo(
+    rendered_parts: list[tuple[Path, float, float, str, str]],
+    out_voice_wav: Path,
+    bgm_wav: Path | None,
+    out_mix_wav: Path | None,
+) -> tuple[float, list[dict]]:
+    """Place stereo segments on a single timeline so poetic hall reverb tails decay organically into gaps!"""
+    sr = 48000
+    # Compute exact start offset of each segment (based on DRY speech duration + gap_after, so hall tails bleed naturally!)
+    cursor = 0.0
+    placed = []
+    max_samples = 0
+    for wav_p, speech_dur, gap_after, role, txt in rendered_parts:
+        data, s = sf.read(str(wav_p), dtype="float32")
+        assert s == sr
+        st_idx = int(round(cursor * sr))
+        en_idx = st_idx + len(data)
+        max_samples = max(max_samples, en_idx)
+        placed.append((st_idx, data, cursor, cursor + speech_dur, role, txt))
+        cursor += speech_dur + gap_after
+
+    total_samples = max(max_samples, int(round((cursor + 0.6) * sr)))
+    canvas = np.zeros((total_samples, 2), dtype=np.float32)
+    seg_records = []
+    for st_idx, data, st_s, en_s, role, txt in placed:
+        canvas[st_idx : st_idx + len(data)] += data
+        n_hz = len(HANZI_RE.findall(txt))
+        dur = en_s - st_s
+        seg_records.append({
+            "role": role,
+            "text": txt,
+            "start": round(st_s, 3),
+            "end": round(en_s, 3),
+            "speech_dur_s": round(dur, 3),
+            "chars_per_sec": round(n_hz / dur, 2) if dur > 0 else 0.0,
+        })
+
+    # Gentle safety ceiling on assembled voice master
+    peak = np.max(np.abs(canvas)) + 1e-8
+    if peak > 0.90:
+        canvas *= (0.90 / peak)
+    out_voice_wav.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(str(out_voice_wav), canvas, sr, subtype="PCM_16")
+    total_dur = total_samples / float(sr)
+
+    if bgm_wav and out_mix_wav and bgm_wav.is_file():
+        ff = str(FFMPEG) if FFMPEG.is_file() else "ffmpeg"
+        out_mix_wav.parent.mkdir(parents=True, exist_ok=True)
+        # Subtle broadcast Guqin bed (-21dB under voice, fades smoothly) mixed cleanly to -16 LUFS
+        fade_out_st = max(0.5, total_dur - 2.2)
+        subprocess.run(
+            [
+                ff, "-y", "-v", "error",
+                "-i", str(out_voice_wav),
+                "-stream_loop", "-1", "-i", str(bgm_wav),
+                "-filter_complex",
+                f"[0:a]adelay=500|500[v];"
+                f"[1:a]atrim=0:{total_dur + 0.8:.3f},volume=0.17,afade=t=in:st=0:d=1.0,afade=t=out:st={fade_out_st:.3f}:d=2.2[b];"
+                f"[v][b]amix=inputs=2:duration=longest:normalize=0,loudnorm=I=-16.0:TP=-1.8:LRA=8.0[out]",
+                "-map", "[out]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out_mix_wav),
+            ],
+            check=True,
+        )
+
+    return total_dur, seg_records
+
+
+def run_plan(plan_path: Path) -> None:
+    from qwen_tts import Qwen3TTSModel
+
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    bgm_wav = Path(plan["bgm_wav"]) if plan.get("bgm_wav") else None
+
+    loaded_models: dict[str, Qwen3TTSModel] = {}
+
+    def get_model(kind: str) -> Qwen3TTSModel:
+        if kind not in loaded_models:
+            # Free any previously loaded model first so 16GB VRAM stays super clean
+            for old_k in list(loaded_models.keys()):
+                del loaded_models[old_k]
+            torch.cuda.empty_cache()
+            if kind == "voice_design":
+                mdir = VD_MODEL_DIR
+            elif kind == "voice_clone_base":
+                mdir = BASE_MODEL_DIR
+            else:
+                mdir = CV_MODEL_DIR
+            print(f"Loading {kind} from {mdir} ...", flush=True)
+            loaded_models[kind] = Qwen3TTSModel.from_pretrained(
+                str(mdir),
+                device_map="cuda:0",
+                dtype=torch.bfloat16,
+                attn_implementation="eager",
+                local_files_only=True,
+            )
+        return loaded_models[kind]
+
+    clone_prompt_cache: dict[str, object] = {}
+
+    def get_clone_prompt(model: Qwen3TTSModel, role: str, anchors_meta: dict) -> object:
+        if role not in clone_prompt_cache:
+            key = "male_poem" if role == "poem" else "female_narration"
+            info = anchors_meta[key]
+            ref_wav = ANCHOR_DIR / info["file"]
+            print(f"Building locked voice_clone_prompt for {role} from {ref_wav} ...", flush=True)
+            clone_prompt_cache[role] = model.create_voice_clone_prompt(
+                ref_audio=str(ref_wav),
+                ref_text=info["ref_text"],
+            )
+        return clone_prompt_cache[role]
+
+    results = []
+    anchors_meta = json.loads((ANCHOR_DIR / "anchors.json").read_text(encoding="utf-8")) if (ANCHOR_DIR / "anchors.json").is_file() else {}
+    for job in plan["jobs"]:
+        name = job["name"]
+        engine = job["engine"]  # "voice_clone_base", "voice_design", or "custom_voice"
+        seed = int(job.get("seed", 1082))
+        out_voice = Path(job["out_voice_wav"])
+        out_mix = Path(job["out_mix_wav"]) if job.get("out_mix_wav") else None
+        out_srt = Path(job["out_srt"]) if job.get("out_srt") else None
+        seg_dir_opt = Path(job["segments_dir"]) if job.get("segments_dir") else None
+        print(f"=== Synthesizing CCTV Dual-Register Job: {name} ({engine}) ===", flush=True)
+
+        model = get_model(engine)
+        torch.manual_seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+
+        if seg_dir_opt:
+            seg_dir_opt.mkdir(parents=True, exist_ok=True)
+
+        with tempfile.TemporaryDirectory(prefix=f"cctv_{name}_") as td:
+            td_p = seg_dir_opt if seg_dir_opt else Path(td)
+            rendered_parts = []
+            for idx, seg in enumerate(job["segments"]):
+                role = seg["role"]  # "poem" or "narration"
+                txt = seg["text"]
+                tts_txt = seg.get("tts_text", txt)
+                inst = seg.get("instruct", "")
+                temp = float(seg.get("temperature", 0.72))
+                base_seg_seed = int(seg["seed"]) if seg.get("seed") is not None else (seed + idx * 17)
+                n_hz = max(1, len(HANZI_RE.findall(txt)))
+
+                # Automatic cadence/runaway guard: retries up to 5 takes for poised, unhurried CCTV cultural broadcast pacing
+                # Poem: 1.55-2.30 字/秒 (target 1.95); Narration: 2.30-3.15 字/秒 (target 2.75, NEVER hurried >= 3.4!)
+                min_cps, max_cps, target_cps = (1.55, 2.30, 1.95) if role == "poem" else (2.30, 3.15, 2.75)
+                best_arr, best_sr, best_err = None, 24000, 1e9
+                for attempt in range(5):
+                    cur_seed = base_seg_seed + attempt * 101
+                    torch.manual_seed(cur_seed)
+                    if torch.cuda.is_available():
+                        torch.cuda.manual_seed_all(cur_seed)
+                    if engine == "voice_clone_base":
+                        vcp = get_clone_prompt(model, role, anchors_meta)
+                        wavs, sr = model.generate_voice_clone(
+                            text=tts_txt,
+                            language="Chinese",
+                            voice_clone_prompt=vcp,
+                            non_streaming_mode=True,
+                            do_sample=True,
+                            temperature=temp,
+                            top_p=0.92,
+                            repetition_penalty=1.05,
+                            max_new_tokens=2048,
+                        )
+                    elif engine == "voice_design":
+                        wavs, sr = model.generate_voice_design(
+                            text=tts_txt,
+                            language="Chinese",
+                            instruct=inst,
+                            non_streaming_mode=True,
+                            do_sample=True,
+                            temperature=temp,
+                            top_p=0.92,
+                            repetition_penalty=1.05,
+                            max_new_tokens=2048,
+                        )
+                    else:
+                        wavs, sr = model.generate_custom_voice(
+                            text=tts_txt,
+                            language="Chinese",
+                            speaker=seg["speaker"],
+                            instruct=inst,
+                            non_streaming_mode=True,
+                            do_sample=True,
+                            temperature=temp,
+                            top_p=0.92,
+                            repetition_penalty=1.05,
+                            max_new_tokens=2048,
+                        )
+                    cand = trim_edges(np.asarray(wavs[0], dtype=np.float32), sr)
+                    cand_dur = max(0.1, len(cand) / float(sr))
+                    cand_cps = n_hz / cand_dur
+                    err = abs(cand_cps - target_cps)
+                    if err < best_err:
+                        best_arr, best_sr, best_err = cand, sr, err
+                    if min_cps <= cand_cps <= max_cps:
+                        best_arr, best_sr = cand, sr
+                        break
+                    print(f"    [retry {attempt+1}/4] ({role}) cps={cand_cps:.2f} outside [{min_cps},{max_cps}] for: {txt}", flush=True)
+
+                arr, sr = best_arr, best_sr
+                raw_p = td_p / f"raw_{idx:02d}.wav"
+                dsp_p = td_p / f"dsp_{idx:02d}.wav"
+                sf.write(str(raw_p), arr, sr, subtype="PCM_16")
+                speech_dur = process_segment_dsp(raw_p, dsp_p, role=role)
+                cps = round(n_hz / speech_dur, 2) if speech_dur > 0 else 0.0
+                print(f"  [{idx+1}/{len(job['segments'])}] ({role:9s}) {speech_dur:.2f}s ({cps} 字/秒) | {txt}", flush=True)
+                rendered_parts.append((dsp_p, speech_dur, float(seg.get("gap_after", 0.55)), role, txt))
+
+            total_dur, seg_records = assemble_overlapping_stereo(rendered_parts, out_voice, bgm_wav, out_mix)
+            if out_srt:
+                out_srt.parent.mkdir(parents=True, exist_ok=True)
+                lines = [
+                    f"{i}\n{format_srt_ts(s['start'])} --> {format_srt_ts(s['end'])}\n{s['text']}\n"
+                    for i, s in enumerate(seg_records, start=1)
+                ]
+                out_srt.write_text("\n".join(lines), encoding="utf-8")
+
+            rec = {
+                "name": name,
+                "engine": engine,
+                "out_voice_wav": str(out_voice),
+                "out_mix_wav": str(out_mix) if out_mix else None,
+                "duration_s": round(total_dur, 3),
+                "segments": seg_records,
+            }
+            results.append(rec)
+            print(json.dumps(rec, ensure_ascii=False), flush=True)
+
+    if plan.get("summary_out"):
+        sp = Path(plan["summary_out"])
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        sp.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--plan", required=True, type=Path)
+    args = ap.parse_args()
+    run_plan(args.plan)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

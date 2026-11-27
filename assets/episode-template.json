@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "episode_id": "EP01",
+  "poem": {
+    "title": "",
+    "dynasty": "",
+    "author": "",
+    "full_text": []
+  },
+  "route": "route2_pure_25d",
+  "mood_accent_key": "celadon_rain",
+  "brand_tokens_ref": "config/brand-tokens.json",
+  "style_anchor_ref": "assets/style-anchor/kf01_anchor.png",
+  "audio": {
+    "script_file": "script/narration.txt",
+    "master_wav": "audio/narration_master.wav",
+    "captions_srt": "script/captions.srt",
+    "ambient_bed": "audio/ambient_bed.wav"
+  },
+  "beats": [
+    {
+      "beat_id": "B01",
+      "start_s": 0.0,
+      "end_s": 6.0,
+      "keyframe": "keyframes/kf01.png",
+      "i2v_clip": null,
+      "negative_space_side": "right",
+      "verse_lines": [],
+      "highlight_words": [],
+      "narration_summary": ""
+    }
+  ],
+  "qa": {
+    "g1_script_passed": false,
+    "g2_voice_passed": false,
+    "g3_visual_passed": false,
+    "g4_render_passed": false,
+    "g5_cross_episode_passed": false
+  }
+}
