@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
+from channel_storage import episode_transfer_paths, exclusive_file_lock, resolve_storage as resolve_dirs, status_paths
 from poem_index import (
     PUBLISHED_INDEX_FILENAME, STRIP_WRAPPERS as _STRIP_WRAP_RE,
     match_poem, norm_author, parse_slug_author_title, read_published_index, split_poem_title,
@@ -53,43 +54,12 @@ EDITION_LABELS = {
 }
 
 
-def resolve_dirs() -> dict[str, Any]:
-    root_env = (os.environ.get("POETRY_VIDEO_DELIVERY_ROOT") or "").strip()
-    rev_env = (os.environ.get("POETRY_VIDEO_REVIEW_DIR") or "").strip()
-    pub_env = (os.environ.get("POETRY_VIDEO_PUBLISH_DIR") or "").strip()
-    arc_env = (os.environ.get("POETRY_VIDEO_ARCHIVE_DIR") or "").strip()
-
-    rev = Path(rev_env) if rev_env else (Path(root_env) / "待评审" if root_env else None)
-    pub = Path(pub_env) if pub_env else (Path(root_env) / "待发布" if root_env else None)
-
-    arc_source = "unset"
-    if arc_env:
-        arc = Path(arc_env)
-        arc_source = "POETRY_VIDEO_ARCHIVE_DIR"
-    elif root_env:
-        arc = Path(root_env) / "已发布"
-        arc_source = "POETRY_VIDEO_DELIVERY_ROOT"
-    elif pub is not None and pub.name == "待发布":
-        arc = pub.parent / "已发布"
-        arc_source = "inferred_sibling_of_publish_dir"
-    else:
-        arc = None
-
-    return {
-        "review_dir": rev,
-        "publish_dir": pub,
-        "archive_dir": arc,
-        "archive_dir_source": arc_source,
-    }
-
-
 def _escape_cell(value: str) -> str:
     return (value or "").replace("|", "｜").replace("\r", " ").replace("\n", " ").strip()
 
 
 def write_published_index(index_path: Path, rows: list[dict[str, str]]) -> None:
     """Atomically write 已发布诗词索引.md (SMB-safe temp write + fsync + replace)."""
-    index_path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         "# 已发布古诗词索引",
         "",
@@ -109,15 +79,18 @@ def write_published_index(index_path: Path, rows: list[dict[str, str]]) -> None:
             _escape_cell(r.get("platforms", "")),
         ]
         lines.append("| " + " | ".join(vals) + " |")
-    content = "\n".join(lines) + "\n"
+    write_text_atomic(index_path, "\n".join(lines) + "\n")
 
-    tmp = index_path.parent / f".{index_path.name}.{os.getpid()}.tmp"
+
+def write_text_atomic(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.tmp"
     try:
         with tmp.open("w", encoding="utf-8", newline="\n") as f:
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, index_path)
+        os.replace(tmp, path)
     except Exception:
         if tmp.exists():
             try:
@@ -248,13 +221,15 @@ def list_masters(ep_dir: Path) -> list[dict[str, Any]]:
     return out
 
 
-def verified_copy_file(src: Path, dst: Path, *, force: bool = False) -> dict[str, Any]:
+def verified_copy_file(src: Path, dst: Path, *, force: bool = False, expected_sha: str | None = None) -> dict[str, Any]:
     """Cross-volume & SMB-safe copy via sibling .part file + full read-back SHA-256 verification."""
     if not src.is_file():
         raise FileNotFoundError(f"Source file not found: {src}")
     src_id = file_identity(src)
     src_size = src.stat().st_size
     src_sha = sha256_file(src)
+    if expected_sha and src_sha != expected_sha:
+        raise RuntimeError(f"delivery_receipt.json sha256 mismatch for {src.name}")
 
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.exists():
@@ -346,17 +321,19 @@ def load_json_if_exists(path: Path) -> dict[str, Any] | None:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def delivery_hashes(ep_dir: Path) -> dict[str, str]:
+    rec = load_json_if_exists(ep_dir / "delivery_receipt.json") or {}
+    hashes = {rec.get("master_file"): rec.get("master_sha256")}
+    hashes.update((m.get("file"), m.get("sha256")) for m in rec.get("extra_masters") or [])
+    return {name: sha for name, sha in hashes.items() if name and sha}
+
+
 def check_receipt_hashes(ep_dir: Path, masters_with_sha: dict[str, str]) -> list[str]:
-    issues: list[str] = []
-    rec = load_json_if_exists(ep_dir / "delivery_receipt.json")
-    if rec:
-        m_name, m_sha = rec.get("master_file"), rec.get("master_sha256")
-        if m_name and m_sha and m_name in masters_with_sha and masters_with_sha[m_name] != m_sha:
-            issues.append(f"delivery_receipt.json sha256 mismatch for {m_name}")
-        for em in (rec.get("extra_masters") or []):
-            en, es = em.get("file"), em.get("sha256")
-            if en and es and en in masters_with_sha and masters_with_sha[en] != es:
-                issues.append(f"delivery_receipt.json sha256 mismatch for {en}")
+    issues = [
+        f"delivery_receipt.json sha256 mismatch for {name}"
+        for name, sha in delivery_hashes(ep_dir).items()
+        if name in masters_with_sha and masters_with_sha[name] != sha
+    ]
     arc = load_json_if_exists(ep_dir / "archive_receipt.json")
     if arc:
         for item in (arc.get("archived_masters") or []):
@@ -393,9 +370,7 @@ def cmd_status(_args: argparse.Namespace) -> int:
     idx_rows = read_published_index(idx_path) if idx_path is not None else []
 
     out = {
-        "POETRY_VIDEO_REVIEW_DIR": str(dirs["review_dir"]) if dirs["review_dir"] else None,
-        "POETRY_VIDEO_PUBLISH_DIR": str(dirs["publish_dir"]) if dirs["publish_dir"] else None,
-        "POETRY_VIDEO_ARCHIVE_DIR": str(arc_dir) if arc_dir else None,
+        **status_paths(dirs),
         "archive_dir_source": dirs["archive_dir_source"],
         "publish_dir_accessible": bool(dirs["publish_dir"] and dirs["publish_dir"].is_dir()),
         "archive_dir_accessible": bool(arc_dir and arc_dir.is_dir()),
@@ -689,7 +664,7 @@ def _update_archive_receipt(
         "stage": stage,
         "platforms": args.platforms or [],
     })
-    rec_path.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_text_atomic(rec_path, json.dumps(existing, ensure_ascii=False, indent=2))
     return rec_path
 
 
@@ -707,7 +682,11 @@ def cmd_archive(args: argparse.Namespace) -> int:
         }, ensure_ascii=False))
         return 2
 
-    src_ep = pub_dir / args.slug
+    try:
+        src_ep, dst_ep = episode_transfer_paths(pub_dir, arc_dir, args.slug)
+    except (ValueError, OSError) as exc:
+        print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
+        return 2
     if not src_ep.is_dir():
         print(json.dumps({"status": "error", "message": f"Pending publish folder not found: {src_ep}"}, ensure_ascii=False))
         return 2
@@ -721,8 +700,7 @@ def cmd_archive(args: argparse.Namespace) -> int:
     all_src_masters = list_masters(src_ep)
     target_names = {t["file"] for t in targets}
     remaining_masters = [m["file"] for m in all_src_masters if m["file"] not in target_names]
-    full_move = (args.edition == "all") or (len(remaining_masters) == 0)
-    dst_ep = arc_dir / args.slug
+    full_move = not remaining_masters
 
     parsed_author, parsed_title = parse_slug_author_title(args.slug)
     idx_author = (args.author or parsed_author).strip()
@@ -742,15 +720,14 @@ def cmd_archive(args: argparse.Namespace) -> int:
         return 0
 
     try:
-        arc_dir.mkdir(parents=True, exist_ok=True)
-        dst_ep.mkdir(parents=True, exist_ok=True)
-
         # 1. Verified copy of target master MP4(s)
+        approved_hashes = delivery_hashes(src_ep)
         archived_records: list[dict[str, Any]] = []
         src_identities: dict[Path, tuple[int, int, int, int]] = {}
         for t in targets:
             src_file = Path(t["full_path"])
-            rec = verified_copy_file(src_file, dst_ep / src_file.name, force=args.force)
+            rec = verified_copy_file(src_file, dst_ep / src_file.name, force=args.force,
+                                     expected_sha=approved_hashes.get(src_file.name))
             src_identities[src_file] = rec["src_identity"]
             archived_records.append({
                 "file": t["file"],
@@ -791,6 +768,16 @@ def cmd_archive(args: argparse.Namespace) -> int:
             if file_identity(src_m) != src_identities[src_m]:
                 raise RuntimeError(f"Source file changed before removal; leaving source untouched: {src_m}")
 
+        # Save the index and archive metadata before removing anything from the queue.
+        index_update = upsert_published_index(
+            arc_dir,
+            author=idx_author,
+            poem_title=idx_title,
+            slug=args.slug,
+            editions=[r["edition"] for r in archived_records],
+            published_at=args.published_at or "",
+            platforms=args.platforms or [],
+        )
         stage = "archived_published" if full_move else "partially_archived"
         _update_archive_receipt(
             dst_ep,
@@ -808,27 +795,16 @@ def cmd_archive(args: argparse.Namespace) -> int:
                 dr["stage"] = "archived_published"
                 dr["archived_at_utc"] = datetime.now(timezone.utc).isoformat()
                 dr["destination_dir"] = str(dst_ep)
-                dr_dst.write_text(json.dumps(dr, ensure_ascii=False, indent=2), encoding="utf-8")
+                write_text_atomic(dr_dst, json.dumps(dr, ensure_ascii=False, indent=2))
             shutil.rmtree(src_ep)
         else:
             for rec in archived_records:
                 (src_ep / rec["file"]).unlink()
 
-        # 4. Update <archive_dir>/已发布诗词索引.md automatically
-        index_update = upsert_published_index(
-            arc_dir,
-            author=idx_author,
-            poem_title=idx_title,
-            slug=args.slug,
-            editions=[r["edition"] for r in archived_records],
-            published_at=args.published_at or "",
-            platforms=args.platforms or [],
-        )
-
     except Exception as exc:
         print(json.dumps({
             "status": "error",
-            "message": f"Archive aborted; source left untouched in {src_ep}: {exc}",
+            "message": f"Archive did not finish for {src_ep}: {exc}",
         }, ensure_ascii=False, indent=2))
         return 3
 
@@ -932,6 +908,16 @@ def main() -> int:
     p_ver.set_defaults(func=cmd_verify)
 
     args = ap.parse_args()
+    if args.cmd in ("archive", "init-index", "index-add") and not getattr(args, "dry_run", False):
+        archive = resolve_dirs()["archive_dir"]
+        if archive is not None:
+            try:
+                archive.mkdir(parents=True, exist_ok=True)
+                with exclusive_file_lock(archive / ".poetry-publishing.lock"):
+                    return args.func(args)
+            except OSError as exc:
+                print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
+                return 3
     return args.func(args)
 
 

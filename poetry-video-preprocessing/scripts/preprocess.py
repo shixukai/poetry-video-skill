@@ -3,20 +3,18 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
 import unicodedata
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from tempfile import NamedTemporaryFile
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
+from channel_storage import DELIVERY_DIRS, PREPROCESS_DIR, exclusive_file_lock, resolve_storage
+
 EDITIONS = ("recitation", "appreciation")
-PREPROCESS_DIR = "POETRY_VIDEO_PREPROCESS_DIR"
-DELIVERY_DIRS = ("POETRY_VIDEO_DELIVERY_ROOT", "POETRY_VIDEO_REVIEW_DIR",
-                 "POETRY_VIDEO_PUBLISH_DIR", "POETRY_VIDEO_ARCHIVE_DIR")
 
 
 def read_json(path):
@@ -45,35 +43,18 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def path_setting(name):
-    if name in os.environ or os.name != "nt":
-        return os.environ.get(name, "").strip()
-    # An already-running desktop app can predate a change to the Windows user environment.
-    import winreg
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
-            value, kind = winreg.QueryValueEx(key, name)
-    except FileNotFoundError:
-        return ""
-    if kind == winreg.REG_EXPAND_SZ:
-        return winreg.ExpandEnvironmentStrings(value).strip()
-    return str(value).strip()
-
-
 def episode_directory(requested):
     if requested.is_absolute():
         return requested.resolve()
-    value = path_setting(PREPROCESS_DIR)
-    if not value:
-        return requested.resolve()
-    if len(requested.parts) != 1 or requested.anchor or requested.name == "..":
+    root = resolve_storage()["preprocess_dir"]
+    if root is None or len(requested.parts) != 1 or requested.anchor or requested.name == "..":
         legacy = requested.resolve()
         if (legacy / "preprocess.json").is_file() or (legacy / "qa" / "preprocess" / "dedup.json").is_file():
             return legacy
+        require(root is not None, f"Set {PREPROCESS_DIR} or POETRY_VIDEO_DELIVERY_ROOT for new episode names")
         raise ValueError(f"Supply one episode name under {PREPROCESS_DIR}, or an explicit absolute episode path")
     require(not any(c in requested.name for c in '\\/:*?"<>|') and not requested.name.endswith((" ", ".")),
             f"Invalid episode folder name: {requested.name!r}")
-    root = Path(value)
     require(root.is_absolute() and root.is_dir(), f"{PREPROCESS_DIR} is not an accessible absolute directory: {root}")
     root = root.resolve(strict=True)
     episode = (root / requested.name).resolve()
@@ -92,39 +73,12 @@ def production_root(override):
 
 def production_query(root, *arguments):
     command = [sys.executable, "-B", "-X", "utf8", str(root / "scripts" / "deliver_episode.py"), *arguments]
-    env = os.environ.copy()
-    if os.name == "nt" and not any(name in env for name in DELIVERY_DIRS):
-        for name in DELIVERY_DIRS:
-            value = path_setting(name)
-            if value:
-                env[name] = value
-    proc = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", env=env)
+    proc = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
     if proc.returncode not in (0, 1) or not proc.stdout.strip():
         raise ValueError(proc.stderr.strip() or f"Production query failed ({proc.returncode})")
     result = json.loads(proc.stdout)
     require(proc.returncode == 0 or result.get("duplicate") is True, "Production query did not complete")
     return result
-
-
-@contextmanager
-def selection_lock(area):
-    # Release the OS lock on process exit, including interrupted checks on a shared volume.
-    with (area / ".poetry-preprocessing.lock").open("a+b") as stream:
-        stream.seek(0)
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(stream, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            if os.name == "nt":
-                stream.seek(0)
-                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(stream, fcntl.LOCK_UN)
 
 
 def deduplicate(args, episode, qa, root, area):
@@ -311,7 +265,7 @@ def main():
         if args.command == "dedup":
             area = episode.parent
             area.mkdir(parents=True, exist_ok=True)
-            with selection_lock(area):
+            with exclusive_file_lock(area / ".poetry-preprocessing.lock"):
                 report = deduplicate(args, episode, qa, root, area)
         else:
             shots, orders, size, bible, refs = load_plan(episode, qa, args.command != "plan")

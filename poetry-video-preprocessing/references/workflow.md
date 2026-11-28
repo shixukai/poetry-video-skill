@@ -1,6 +1,6 @@
 # Working files and commands
 
-`K` denotes the preprocessing skill directory, `P` the production skill directory and `E` the resolved episode workspace. Set `POETRY_VIDEO_PREPROCESS_DIR` to the absolute shared materials directory. Pass an episode name to any command to use `<root>/<episode>/`. Each command reports `episode_dir`. An already-running Windows app can read the current user's saved setting. An absolute path also opens an existing workspace directly. The CLI locates the sibling production skill, with an optional `--production <P>` override. Use Python 3.10+ and Pillow for review boards.
+`K` denotes the preprocessing skill directory, `P` the production skill directory and `E` the resolved episode workspace. Set `POETRY_VIDEO_PREPROCESS_DIR` to the absolute shared materials directory, or set `POETRY_VIDEO_DELIVERY_ROOT` to use its `预处理` folder. Pass an episode name to use `<preprocess_dir>/<episode>/`. Each command reports `episode_dir`. An open Windows app can read the current user's saved settings. An absolute path also opens an existing workspace directly. The CLI locates the sibling production skill, with an optional `--production <P>` override. Use Python 3.10+ and Pillow for review boards.
 
 ## Duplicate check
 

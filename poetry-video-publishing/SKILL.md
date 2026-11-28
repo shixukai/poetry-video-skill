@@ -92,14 +92,15 @@ Once an authorized submit/schedule click is dispatched — or a ready composer i
 
 ## 4. Verified archive lifecycle (`待发布` → `已发布`)
 
-Never hardcode NAS or local paths. Resolve storage directories strictly from environment variables via `scripts/archive_episode.py`:
+Use `scripts/archive_episode.py status` to read the channel directories from the environment. On Windows this includes saved current-user settings. The [environment table](../poetry-video-production/README.md#environment-variables) lists all six channel directories.
 - **Pending publication (`publish_dir`):** `$POETRY_VIDEO_PUBLISH_DIR` (fallback: `<POETRY_VIDEO_DELIVERY_ROOT>/待发布`).
 - **Published archive (`archive_dir`):** `$POETRY_VIDEO_ARCHIVE_DIR` (fallback: `<POETRY_VIDEO_DELIVERY_ROOT>/已发布`, or sibling `已发布` beside `$POETRY_VIDEO_PUBLISH_DIR` when its folder name is `待发布`).
 - **Published poems index (`<archive_dir>/已发布诗词索引.md`, mandatory):** Persistent Markdown table recording every published poem's **`作者` + `诗词题目`** (along with episode slug, published edition(s), date, and platforms). `poetry-video-production` queries this index before planning new episodes so poems are never duplicated.
 
 Lifecycle rules:
 - **Pending publication:** Approved episode folders (`赏析版` + `朗诵版` + `publish_kit/` + `qa/` + `materials/` + `delivery_receipt.json`) stay in `待发布/<slug>/`. Scheduled or moderation-pending editions stay in `待发布`.
-- **After user confirms publication:** Move the confirmed published edition(s) — or the entire episode folder once all editions are confirmed published — into `已发布/<slug>/` (archive confirmed editions independently of pending ones; user confirmation suffices without a separate receipt ceremony). `scripts/archive_episode.py archive` automatically updates `<archive_dir>/已发布诗词索引.md` with `作者` + `诗词题目`; for direct standalone releases outside `待发布/`, run `index-add` so the index stays complete:
+- **After confirmation of publication.** Run `archive` for the confirmed edition under `$POETRY_VIDEO_PUBLISH_DIR/<slug>/`. Creator confirmation is sufficient. The script checks the archived master's SHA-256, records the edition in `$POETRY_VIDEO_ARCHIVE_DIR/已发布诗词索引.md`, then removes the queued copy. Keep other editions pending until their publication is confirmed. When the final edition is archived, the companion files move into `$POETRY_VIDEO_ARCHIVE_DIR/<slug>/` with the masters.
+- **Standalone masters.** Before submitting a standalone release, place a verified copy of its approved master in the configured publish queue under its episode slug. After publication, use `archive --file <exact_filename>` to archive that edition. Use `index-add` for historical index corrections.
 
 ```bash
 # Inspect queues, index path, and SHA-256 hashes
@@ -117,7 +118,7 @@ python -X utf8 "<skill_dir>/scripts/archive_episode.py" archive --slug "<episode
 python -X utf8 "<skill_dir>/scripts/archive_episode.py" archive --slug "<episode_slug>" --edition recitation
 python -X utf8 "<skill_dir>/scripts/archive_episode.py" archive --slug "<episode_slug>" --edition all
 
-# Manually record a direct standalone release in 已发布诗词索引.md (when not moved from 待发布)
+# Correct a historical published-poem index entry
 python -X utf8 "<skill_dir>/scripts/archive_episode.py" index-add --author "<作者>" --poem-title "<诗词题目>" --edition 赏析版 --platforms douyin xigua toutiao
 
 # Verify archived files offline against recorded SHA-256 hashes

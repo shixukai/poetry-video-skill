@@ -21,13 +21,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
+from channel_storage import episode_transfer_paths, resolve_storage, status_paths
 from poem_index import (
     PUBLISHED_INDEX_FILENAME, STRIP_WRAPPERS as _STRIP_WRAP_RE,
     match_poem as _match_poem, norm_author as _norm_author, parse_slug_author_title as _parse_slug_author_title,
@@ -36,27 +36,12 @@ from poem_index import (
 
 
 def resolve_dirs() -> tuple[Path | None, Path | None]:
-    root_env = (os.environ.get("POETRY_VIDEO_DELIVERY_ROOT") or "").strip()
-    rev_env = (os.environ.get("POETRY_VIDEO_REVIEW_DIR") or "").strip()
-    pub_env = (os.environ.get("POETRY_VIDEO_PUBLISH_DIR") or "").strip()
-
-    rev = Path(rev_env) if rev_env else (Path(root_env) / "待评审" if root_env else None)
-    pub = Path(pub_env) if pub_env else (Path(root_env) / "待发布" if root_env else None)
-    return rev, pub
+    storage = resolve_storage()
+    return storage["review_dir"], storage["publish_dir"]
 
 
 def resolve_archive_dir(pub: Path | None = None) -> Path | None:
-    arc_env = (os.environ.get("POETRY_VIDEO_ARCHIVE_DIR") or "").strip()
-    root_env = (os.environ.get("POETRY_VIDEO_DELIVERY_ROOT") or "").strip()
-    if arc_env:
-        return Path(arc_env)
-    if root_env:
-        return Path(root_env) / "已发布"
-    if pub is None:
-        _, pub = resolve_dirs()
-    if pub is not None and pub.name == "待发布":
-        return pub.parent / "已发布"
-    return None
+    return resolve_storage(pub)["archive_dir"]
 
 
 def sha256_file(p: Path) -> str:
@@ -210,7 +195,11 @@ def cmd_approve(args: argparse.Namespace) -> int:
         }, ensure_ascii=False))
         return 2
 
-    src_sub = rev_dir / args.slug
+    try:
+        src_sub, dst_sub = episode_transfer_paths(rev_dir, pub_dir, args.slug)
+    except (ValueError, OSError) as exc:
+        print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
+        return 2
     if not src_sub.is_dir():
         print(json.dumps({"status": "error", "message": f"Review folder not found: {src_sub}"}, ensure_ascii=False))
         return 2
@@ -231,7 +220,6 @@ def cmd_approve(args: argparse.Namespace) -> int:
             return 2
 
     pub_dir.mkdir(parents=True, exist_ok=True)
-    dst_sub = pub_dir / args.slug
     if dst_sub.exists():
         if not args.force:
             print(json.dumps({
@@ -291,8 +279,8 @@ def cmd_approve(args: argparse.Namespace) -> int:
 
 
 def cmd_status(_args: argparse.Namespace) -> int:
-    rev_dir, pub_dir = resolve_dirs()
-    arc_dir = resolve_archive_dir(pub_dir)
+    storage = resolve_storage()
+    rev_dir, pub_dir, arc_dir = (storage[key] for key in ("review_dir", "publish_dir", "archive_dir"))
     idx_path = (arc_dir / PUBLISHED_INDEX_FILENAME) if arc_dir is not None else None
     idx_rows = _read_published_index(idx_path)
 
@@ -302,9 +290,7 @@ def cmd_status(_args: argparse.Namespace) -> int:
         return sorted(p.name for p in d.iterdir() if p.is_dir() and not p.name.startswith("."))
 
     print(json.dumps({
-        "POETRY_VIDEO_REVIEW_DIR": str(rev_dir) if rev_dir else None,
-        "POETRY_VIDEO_PUBLISH_DIR": str(pub_dir) if pub_dir else None,
-        "POETRY_VIDEO_ARCHIVE_DIR": str(arc_dir) if arc_dir else None,
+        **status_paths(storage),
         "review_dir_accessible": bool(rev_dir and rev_dir.is_dir()),
         "publish_dir_accessible": bool(pub_dir and pub_dir.is_dir()),
         "archive_dir_accessible": bool(arc_dir and arc_dir.is_dir()),

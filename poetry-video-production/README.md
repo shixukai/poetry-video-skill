@@ -37,11 +37,12 @@ All external paths and tool locations are configurable via environment variables
 
 | Variable | Purpose | Default / Fallback |
 | :--- | :--- | :--- |
-| `POETRY_VIDEO_PREPROCESS_DIR` | Shared root for each episode's source images, references, first/last frames and visual review (`<root>/<episode>/`) | Windows current-user setting when absent from the process; explicit episode paths are also accepted |
+| `POETRY_VIDEO_DELIVERY_ROOT` | Parent directory for all channel storage | Set in the environment or configure the stage paths individually |
+| `POETRY_VIDEO_PREPROCESS_DIR` | Shared root for each episode's source images, references, first/last frames and visual review | `<POETRY_VIDEO_DELIVERY_ROOT>/预处理` |
 | `POETRY_VIDEO_REVIEW_DIR` | Target directory for rendered episodes awaiting review (`<dir>/<slug>/`) | `<POETRY_VIDEO_DELIVERY_ROOT>/待评审` |
 | `POETRY_VIDEO_PUBLISH_DIR` | Target directory for user-approved episodes ready to publish | `<POETRY_VIDEO_DELIVERY_ROOT>/待发布` |
 | `POETRY_VIDEO_ARCHIVE_DIR` | Target directory for confirmed published episodes & `已发布诗词索引.md` | `<POETRY_VIDEO_DELIVERY_ROOT>/已发布` or sibling `已发布` of `待发布` |
-| `POETRY_VIDEO_DELIVERY_ROOT` | Optional parent root when review/publish/archive dirs aren't set separately | *(disabled if unset)* |
+| `POETRY_VIDEO_EXPORT_DIR` | Channel-level artwork exports such as avatars and banners | `<POETRY_VIDEO_DELIVERY_ROOT>/exports` |
 | `HYPERFRAMES_CMD` | Path to HyperFrames CLI binary | `hyperframes` on `PATH` |
 | `FFMPEG_BIN` | Path to `ffmpeg` executable | `ffmpeg` on `PATH` |
 | `POETRY_AIPIPE_ROOT` | Path to `ai-pipeline` (`aipipe`) directory for Colab/ComfyUI compute routing | `PYTHONPATH` |
@@ -57,6 +58,7 @@ All external paths and tool locations are configurable via environment variables
 
 ```bash
 # Check published index (已发布诗词索引.md) & queued folders before planning a new poem
+python scripts/deliver_episode.py status
 python scripts/deliver_episode.py check-duplicate --author "<作者>" --poem-title "<诗词题目>"
 
 # Validate narration script (blocks textbook & exam-style jargon), polyphones, and SIL OFL fonts

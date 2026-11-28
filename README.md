@@ -20,11 +20,17 @@ Install the three named skill directories and `shared/` as siblings, or link the
 
 ## Episode storage
 
-| Environment variable | Contents |
-| --- | --- |
-| `POETRY_VIDEO_PREPROCESS_DIR` | Per-episode source images, references, first/last frames, edit lists and visual review |
-| `POETRY_VIDEO_REVIEW_DIR` | Finished episodes awaiting review |
-| `POETRY_VIDEO_PUBLISH_DIR` | Approved episodes awaiting publication |
-| `POETRY_VIDEO_ARCHIVE_DIR` | Confirmed publications and the published-poem index |
+| Environment variable | Contents | Folder under the delivery root |
+| --- | --- | --- |
+| `POETRY_VIDEO_DELIVERY_ROOT` | Parent directory for the channel | — |
+| `POETRY_VIDEO_PREPROCESS_DIR` | Source images, references, first/last frames, edit lists and visual review | `预处理` |
+| `POETRY_VIDEO_REVIEW_DIR` | Finished episodes awaiting review | `待评审` |
+| `POETRY_VIDEO_PUBLISH_DIR` | Approved episodes awaiting publication | `待发布` |
+| `POETRY_VIDEO_ARCHIVE_DIR` | Confirmed editions, archive receipts and the published-poem index | `已发布` |
+| `POETRY_VIDEO_EXPORT_DIR` | Channel-level exports such as avatars and banners | `exports` |
 
-Keep actual storage locations, episode media and account-specific publishing profiles in the configured workspaces. See the [production environment table](poetry-video-production/README.md#environment-variables) for fallback rules and tool settings.
+Set absolute paths in the environment. Each stage directory can override its folder under the delivery root. All three skills use the [same path resolver](shared/scripts/channel_storage.py). An open Windows app fills missing variables from saved current-user settings. Redirecting the delivery root or a review, publish or archive directory in the process selects an independent delivery configuration. Episode-relative paths such as `frames/` and `publish_kit/` follow their episode.
+
+After publication is confirmed, the publishing skill moves each released edition from the publish queue into the matching archive episode folder. Other editions stay in the queue. The publisher verifies the archived master against the source SHA-256 and records the edition in the published-poem index before removing the queued copy.
+
+Keep storage addresses, episode media and account-specific publishing profiles in the configured workspaces. See the [production environment table](poetry-video-production/README.md#environment-variables) for tool settings.

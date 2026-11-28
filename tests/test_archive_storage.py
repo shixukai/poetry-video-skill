@@ -1,0 +1,121 @@
+"""Exercise the queue-to-archive transition using isolated directories."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+
+REPO = Path(__file__).resolve().parents[1]
+PUBLISHER = REPO / "poetry-video-publishing" / "scripts" / "archive_episode.py"
+PRODUCER = REPO / "poetry-video-production" / "scripts" / "deliver_episode.py"
+sys.path.insert(0, str(REPO / "shared" / "scripts"))
+import channel_storage
+
+
+class ArchiveStorageTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("POETRY_VIDEO_")}
+        self.env["POETRY_VIDEO_DELIVERY_ROOT"] = str(self.root)
+        self.slug = "EP99_作者_样片"
+        self.pending = self.root / "待发布" / self.slug
+        self.archive = self.root / "已发布" / self.slug
+        self.index = self.archive.parent / "已发布诗词索引.md"
+        self.pending.mkdir(parents=True)
+        self.masters = ("sample_赏析版_master.mp4", "sample_朗诵版_master.mp4")
+        for name in self.masters:
+            (self.pending / name).write_bytes(name.encode())
+        first, last = self.masters
+        receipt = {
+            "master_file": first, "master_sha256": hashlib.sha256(first.encode()).hexdigest(),
+            "extra_masters": [{"file": last, "sha256": hashlib.sha256(last.encode()).hexdigest()}],
+        }
+        (self.pending / "delivery_receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
+        (self.pending / "publish_kit").mkdir()
+        (self.pending / "publish_kit" / "publish_copy.md").write_bytes(b"copy")
+
+    def cli(self, *args, script=PUBLISHER, code=0):
+        proc = subprocess.run([sys.executable, "-B", "-X", "utf8", str(script), *args],
+                              env=self.env, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(proc.returncode, code, (proc.stdout, proc.stderr))
+        return json.loads(proc.stdout)
+
+    def test_process_configuration_and_sibling_fallback(self):
+        self.env["POETRY_VIDEO_EXPORT_DIR"] = str(self.root / "art")
+        for script in (PRODUCER, PUBLISHER):
+            state = self.cli("status", script=script)
+            for key, folder in (("PREPROCESS_DIR", "预处理"), ("REVIEW_DIR", "待评审"),
+                                ("PUBLISH_DIR", "待发布"), ("ARCHIVE_DIR", "已发布"), ("EXPORT_DIR", "art")):
+                self.assertEqual(state["POETRY_VIDEO_" + key], str(self.root / folder))
+        del self.env["POETRY_VIDEO_DELIVERY_ROOT"]
+        self.env["POETRY_VIDEO_PUBLISH_DIR"] = str(self.pending.parent)
+        status = self.cli("status")
+        self.assertEqual(status["POETRY_VIDEO_ARCHIVE_DIR"], str(self.archive.parent))
+        self.assertEqual(status["archive_dir_source"], "inferred_sibling_of_publish_dir")
+        self.assertIsNone(status["POETRY_VIDEO_REVIEW_DIR"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows saved user environment")
+    def test_already_open_app_reads_new_user_paths(self):
+        saved = {"POETRY_VIDEO_DELIVERY_ROOT": str(self.root),
+                 "POETRY_VIDEO_REVIEW_DIR": str(self.root / "待评审"),
+                 "POETRY_VIDEO_ARCHIVE_DIR": str(self.root / "archive-override")}
+        with patch.dict(os.environ, {"POETRY_VIDEO_REVIEW_DIR": saved["POETRY_VIDEO_REVIEW_DIR"]}, clear=True), \
+                patch.object(channel_storage, "_saved_windows_paths", return_value=saved):
+            self.assertEqual(channel_storage.resolve_storage()["archive_dir"], self.root / "archive-override")
+            os.environ["POETRY_VIDEO_DELIVERY_ROOT"] = str(self.root / "redirected")
+            self.assertEqual(channel_storage.resolve_storage()["archive_dir"], self.root / "redirected" / "已发布")
+
+    def test_only_confirmed_file_then_final_edition(self):
+        first, last = self.masters
+        first_args = ("archive", "--slug", self.slug, "--edition", "all", "--file", first)
+        self.assertEqual(self.cli(*first_args, "--dry-run")["mode"], "single_edition_archive")
+        self.assertFalse(self.archive.parent.exists())
+        self.assertEqual(self.cli(*first_args)["status"], "partially_archived")
+        self.assertFalse((self.pending / first).exists())
+        self.assertTrue((self.pending / last).is_file())
+        self.assertFalse((self.archive / last).exists())
+        row = self.cli("check-duplicate", "--author", "作者", "--poem-title", "样片", code=1)
+        self.assertTrue(row["duplicate"])
+        self.assertIn("赏析版", self.index.read_text(encoding="utf-8"))
+        self.assertNotIn("朗诵版", self.index.read_text(encoding="utf-8"))
+        final = self.cli("archive", "--slug", self.slug, "--edition", "recitation")
+        self.assertEqual(final["status"], "archived_published")
+        self.assertEqual(final["published_index"]["total_indexed"], 1)
+        self.assertIn("朗诵版", final["published_index"]["entry"]["editions"])
+        self.assertFalse(self.pending.exists())
+        self.assertEqual((self.archive / "publish_kit" / "publish_copy.md").read_bytes(), b"copy")
+        self.assertEqual(self.cli("verify", "--slug", self.slug)["status"], "passed")
+        for name in self.masters:
+            self.assertEqual((self.archive / name).read_bytes(), name.encode())
+
+    def test_failed_index_write_can_be_retried(self):
+        self.index.mkdir(parents=True)
+        args = ("archive", "--slug", self.slug, "--edition", "all")
+        self.assertEqual(self.cli(*args, code=3)["status"], "error")
+        for name in self.masters:
+            self.assertEqual((self.pending / name).read_bytes(), name.encode())
+        self.index.rmdir()
+        self.assertEqual(self.cli(*args)["status"], "archived_published")
+        self.assertFalse(self.pending.exists())
+
+    def test_receipt_and_path_guards_preserve_source(self):
+        first, _ = self.masters
+        (self.pending / first).write_bytes(b"changed")
+        result = self.cli("archive", "--slug", self.slug, code=3)
+        self.assertIn("sha256 mismatch", result["message"])
+        self.assertFalse((self.archive / first).exists())
+        self.assertFalse(self.index.exists())
+        self.env["POETRY_VIDEO_ARCHIVE_DIR"] = str(self.pending.parent)
+        self.assertIn("overlap", self.cli("archive", "--slug", self.slug, code=2)["message"])
+        self.assertEqual((self.pending / first).read_bytes(), b"changed")
+
+
+if __name__ == "__main__":
+    unittest.main()
