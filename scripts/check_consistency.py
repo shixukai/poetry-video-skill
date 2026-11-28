@@ -23,6 +23,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -924,14 +926,34 @@ def cmd_continuity_sheet(args: argparse.Namespace) -> int:
     return 0 if not missing else 1
 
 
-def _extract_frame(video: Path, out_png: Path, *, at_s: float | None = None, from_end_s: float | None = None) -> bool:
-    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
-    if from_end_s is not None:
-        cmd += ["-sseof", f"-{from_end_s:.3f}"]
-    elif at_s is not None:
-        cmd += ["-ss", f"{max(0.0, at_s):.3f}"]
-    cmd += ["-i", str(video), "-frames:v", "1", "-update", "1", str(out_png)]
-    return subprocess.run(cmd, capture_output=True).returncode == 0 and out_png.is_file()
+def _clip_endpoints(video: Path, prefix: Path, trim_end: float | None) -> dict[str, Path]:
+    """Select by decoded presentation-frame index, including for a one-frame or trimmed shot."""
+    probe = ["ffprobe", "-v", "error", "-select_streams", "v:0"]
+    streams = _run_json(probe + ["-show_entries", "stream=nb_frames", "-of", "json", str(video)])["streams"]
+    count = (streams[0].get("nb_frames") if streams else None) or ""
+    if trim_end is None and count.isdigit():
+        last = int(count) - 1
+    else:
+        timeline = _run_json(probe + ["-show_frames", "-show_entries", "stream=time_base:frame=best_effort_timestamp",
+                                      "-of", "json", str(video)])
+        frames = timeline.get("frames", [])
+        last = len(frames) - 1
+        if frames and trim_end is not None:
+            origin = int(frames[0]["best_effort_timestamp"])
+            end_pts = origin + Fraction(str(trim_end)) / Fraction(timeline["streams"][0]["time_base"])
+            last = max((i for i, f in enumerate(frames)
+                        if int(f["best_effort_timestamp"]) < end_pts), default=-1)
+    if last < 0:
+        raise ValueError(f"{video.name}: no video frame before the trim")
+    select = f"select='eq(n,0)+eq(n,{last})'"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(video), "-map", "0:v:0", "-vf", select,
+                    "-fps_mode", "passthrough", "-frames:v", "2", "-start_number", "1",
+                    str(prefix) + "_%d.png"], check=True, capture_output=True)
+    first = Path(str(prefix) + "_1.png")
+    end = first if last == 0 else Path(str(prefix) + "_2.png")
+    if not (first.is_file() and end.is_file()):
+        raise ValueError(f"{video.name}: could not decode requested first/last frames")
+    return {"first": first, "last": end}
 
 
 def _lab_stats(png: Path) -> dict[str, Any]:
@@ -978,25 +1000,35 @@ def cmd_continuity_clips(args: argparse.Namespace) -> int:
         print(json.dumps({"status": "error", "message": "manifest shots carry no 'scene' keys; add the keyframe "
                           "spec's scene id (and 'keyframe') to every shot"}, ensure_ascii=False))
         return 2
-    breaks: dict[str, str] = {}
-    if args.spec:  # declared continuity breaks (scene/costume state changes) are labelled instead of flagged
+    spec_by_key: dict[str, dict] = {}
+    metadata_errors = []
+    if args.spec:
         spec_shots = json.loads(Path(args.spec).read_text(encoding="utf-8")).get("shots", [])
-        breaks = {s["key"]: s["continuity_break"] for s in spec_shots if s.get("continuity_break")}
-    tmp = qa_dir / "_continuity_tmp"
-    tmp.mkdir(parents=True, exist_ok=True)
+        spec_by_key = {s["key"]: s for s in spec_shots}
+        for s in shots:
+            source = spec_by_key.get(s.get("keyframe"))
+            if not source or not s.get("scene") or source.get("scene") != s["scene"]:
+                metadata_errors.append(f"{s['file']}: keyframe and scene must match the supplied spec")
+    edit = [spec_by_key.get(s.get("keyframe"), {}) for s in shots]
+    state_rows = _cont().action_state_issues(edit)
+    qa_dir.mkdir(parents=True, exist_ok=True)
+    scratch = tempfile.TemporaryDirectory(prefix="continuity-", dir=qa_dir)
+    tmp = Path(scratch.name)
     frames: list[dict[str, Any]] = []
     missing = []
+    decode_errors = []
     for i, s in enumerate(shots):
         f = clips_dir / s["file"]
         if not f.is_file():
             missing.append(s["file"])
             frames.append({})
             continue
-        first, last = tmp / f"{i:02d}_first.png", tmp / f"{i:02d}_last.png"
-        ok1 = _extract_frame(f, first, at_s=0.05)
-        ok2 = (_extract_frame(f, last, at_s=float(s["trim_end"]) - 0.06) if s.get("trim_end")
-               else _extract_frame(f, last, from_end_s=0.12))
-        frames.append({"first": first if ok1 else None, "last": last if ok2 else None})
+        try:
+            trim_end = float(s["trim_end"]) if s.get("trim_end") is not None else None
+            frames.append(_clip_endpoints(f, tmp / f"{i:02d}", trim_end))
+        except (RuntimeError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+            decode_errors.append(f"{s['file']}: {exc}")
+            frames.append({})
 
     in_clip, cuts = [], []
     warn_count = 0
@@ -1012,21 +1044,24 @@ def cmd_continuity_clips(args: argparse.Namespace) -> int:
     for i in range(len(shots) - 1):
         a, b = shots[i], shots[i + 1]
         same = a.get("scene") and a.get("scene") == b.get("scene")
-        if not same and not args.all_cuts:
+        if not same and not args.all_cuts and not state_rows[i + 1]:
             continue
         fa, fb = frames[i].get("last"), frames[i + 1].get("first")
         if not fa or not fb:
             continue
         m = _lab_compare(_lab_stats(fa), _lab_stats(fb))
         w = []
-        declared = breaks.get(b.get("keyframe", ""))
+        declared = edit[i + 1].get("continuity_break")
         if same and not declared:
             w = [k for k, lk in (("delta_e", "warn_cut_delta_e"), ("top_delta_e", "warn_cut_top_delta_e"),
                                  ("hist_dist", "warn_cut_hist_dist")) if m[k] > lim[lk]]
+        if state_rows[i + 1]:
+            w.append("action_state")
         warn_count += bool(w)
         cuts.append({"from": a["file"], "to": b["file"], "scene": a.get("scene") if same else
                      f"{a.get('scene')} -> {b.get('scene')}", "same_scene": bool(same), **m, "warnings": w,
                      "declared_break": declared,
+                     "exit_state": edit[i].get("exit_state", {}), "entry_state": edit[i + 1].get("entry_state", {}),
                      "_a": fa, "_b": fb})
 
     def pair(p1: Path, p2: Path) -> Image.Image:
@@ -1056,14 +1091,19 @@ def cmd_continuity_clips(args: argparse.Namespace) -> int:
     out_png = Path(args.output) if args.output else qa_dir / "continuity_cuts_qa.png"
     if groups:
         _group_sheet(groups, out_png, int(args.tile_width), 2, tile_aspect=32 / 9)
-    shutil.rmtree(tmp, ignore_errors=True)
+    scratch.cleanup()
     for cu in cuts:
         cu.pop("_a", None)
         cu.pop("_b", None)
+    action_issues = [problem for row in state_rows for problem in row]
+    failed = bool(missing or decode_errors or metadata_errors)
     report = {
-        "status": "failed" if missing else ("review" if warn_count else "passed"),
+        "status": "failed" if failed else ("review" if warn_count or action_issues else "passed"),
         "limits": lim,
         "missing_clips": missing,
+        "decode_errors": decode_errors,
+        "metadata_errors": metadata_errors,
+        "action_state_issues": action_issues,
         "warning_count": warn_count,
         "cuts": cuts,
         "in_clip": in_clip,
@@ -1073,7 +1113,7 @@ def cmd_continuity_clips(args: argparse.Namespace) -> int:
     qa_dir.mkdir(parents=True, exist_ok=True)
     (qa_dir / "continuity_clips_qa.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 1 if missing else 0
+    return 1 if failed else 0
 
 
 def main() -> int:

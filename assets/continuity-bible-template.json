@@ -6,6 +6,7 @@
     "persistent=true + owner: the item is auto-added whenever its owner is in frame (worn costume pieces, carried props) unless the owner's current state lists it in removes.",
     "Character states: default plus named variants; a state change between shots must carry continuity_break in the keyframe spec. removes/adds name item ids.",
     "Scenes: one per physical set. master = the shot key of the approved wide establishing frame; every other shot of the scene references it. states override time_of_day/weather/light/palette and also need continuity_break.",
+    "When the same set supplies several empty inserts, choose an unoccupied master. Describe landmarks and the physical source of light. Put character travel, gaze and changing prop positions in the relevant shot. Reuse an approved sheet for this poet at the depicted age; include a full-length rear view if back shots recur.",
     "item_sheet: one approved object turnaround sheet (all recurring props/vehicles on a neutral plate, generated from the style anchor). Paths are relative to this file. Keys starting with _ are ignored."
   ],
   "schema_version": "1.0",
@@ -56,7 +57,7 @@
       "weather": "<e.g. fine drizzle, low mist on the far ridges>",
       "light": "<e.g. soft overcast key light from screen-left, cool silver-jade ambient>",
       "palette": "<mood_palette_presets id>",
-      "screen_direction": "<e.g. the poet walks screen-left to screen-right; the river flows screen-right to screen-left>",
+      "screen_direction": "<e.g. the river flows toward the stone bridge, screen-right to screen-left from this bank>",
       "master": "kf01_<scene>_wide",
       "allowed_items": ["<item ids that may appear in this set>"],
       "states": {

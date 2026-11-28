@@ -5,8 +5,10 @@
     "continuity_bible (relative to this file or absolute) locks sets, costumes, props and vehicles: assets/continuity-bible-template.json, references/continuity-bible.md.",
     "Continuity shots: scene (bible scene id), use_char, optional characters/char_state/scene_state, items (bible item ids visible in frame), framing, action (what happens - never re-describe locked objects), seed. The script composes the prompt and attaches style anchor + character sheet + approved scene master + object sheet.",
     "derive=true (coverage of the same set): the approved scene master becomes image_1 and is re-framed - strongest background/set lock. ref_shots: extra approved keyframes to match (e.g. reverse angle).",
-    "continuity_break: required (a short reason tied to the verse) whenever char_state or scene_state differs from the previous shot of that character/scene.",
-    "continuity=false + prompt: bootstrap shots (character sheet, object sheet) that ignore the bible. Order: style anchor -> char sheet + object sheet (approve) -> --masters-only (approve) -> all coverage shots.",
+    "For a set with recurring landscape inserts, make its wide master an approved unoccupied view (use_char=false). Add actor sheets on character shots. Use only empty earlier views as extra references on landscape inserts.",
+    "Optional entry_state and exit_state map stable fact keys to short visible English phrases. Track only the hand, object position, gaze or pose that matters across a cut. Copy the same phrase while a fact holds. entry_state supplies the keyframe's opening pose, and I2V also receives exit_state. An omitted fact stays on the scene ledger across inserts. Use a separate scene for a memory.",
+    "continuity_break: give the reason for a change of char_state or scene_state. For a deliberate ellipsis in an action, also list the affected fact keys in reset_facts, e.g. [\"cup_pose\"]. A change of weather alone preserves the last known pose.",
+    "continuity=false + prompt: bootstrap shots (character sheet, object sheet) that ignore the bible. Order: style anchor -> approved character and object sheets -> --masters-only (approve) -> --coverage-only.",
     "use_char=true shots also attach the character sheet; scenic shots must set use_char=false.",
     "Keys starting with _ are ignored by the script."
   ],
@@ -25,10 +27,10 @@
     {
       "key": "kf01_<scene>_wide",
       "scene": "s1_<set>",
-      "use_char": true,
+      "use_char": false,
       "items": ["<vehicle id>"],
       "framing": "wide establishing shot",
-      "action": "<the poet physically enacting the first verse inside the set>",
+      "action": "<visible landscape motion at the opening of the verse>",
       "seed": 108201
     },
     {
@@ -38,6 +40,8 @@
       "derive": true,
       "items": ["<vehicle id>"],
       "framing": "medium shot, slightly lower angle",
+      "entry_state": {"poet_gaze": "the poet looks down at the path"},
+      "exit_state": {"poet_gaze": "the poet looks toward the far ridge"},
       "action": "<the next physical beat of the verse>",
       "seed": 108202
     },
@@ -49,8 +53,21 @@
       "use_char": true,
       "derive": true,
       "framing": "medium wide shot",
+      "entry_state": {"poet_gaze": "the poet looks toward the far ridge"},
+      "exit_state": {"poet_gaze": "the poet looks toward the far ridge"},
       "action": "<the beat that motivates the change>",
       "seed": 108203
+    },
+    {
+      "key": "kf04_<scene>_detail",
+      "scene": "s1_<set>",
+      "scene_state": "<state_id e.g. clearing>",
+      "use_char": true,
+      "derive": true,
+      "framing": "close profile",
+      "entry_state": {"poet_gaze": "the poet looks toward the far ridge"},
+      "action": "<the next physical action in this framing>",
+      "seed": 108204
     },
     {
       "key": "kf_finale_horizon",

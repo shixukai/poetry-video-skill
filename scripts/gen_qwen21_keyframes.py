@@ -241,8 +241,10 @@ def main() -> int:
     ap.add_argument("--seed-offset", type=int, default=0)
     ap.add_argument("--max-refs", type=int, default=6,
                     help="Max reference slots per shot (TextEncodeQwenImage21 accepts 16); extras are tiled into one board")
-    ap.add_argument("--masters-only", action="store_true",
-                    help="Generate only scene master shots (approve them before generating coverage shots)")
+    phase = ap.add_mutually_exclusive_group()
+    phase.add_argument("--masters-only", action="store_true", help="Generate scene masters for approval")
+    phase.add_argument("--coverage-only", action="store_true",
+                       help="Generate coverage shots using the existing scene masters and sheets")
     ap.add_argument("--skip-lint", action="store_true", help="Do not abort on continuity-bible lint issues")
     ap.add_argument("--dry-run", action="store_true",
                     help="Print the final prompts and reference plan without contacting ComfyUI")
@@ -254,6 +256,8 @@ def main() -> int:
     cfg = args.cfg if args.cfg is not None else prof["cfg"]
 
     spec, bible, bible_path = cont.load_spec_and_bible(args.spec)
+    if args.coverage_only and bible is None:
+        ap.error("--coverage-only needs a continuity_bible to identify the scene masters")
     out_dir = Path(spec["out_dir"])
     style_anchor = Path(spec["style_anchor"])
     char_sheet = Path(spec["char_sheet"]) if spec.get("char_sheet") else None
@@ -287,21 +291,13 @@ def main() -> int:
         # shot in the same run can reference what it depends on.
         boot = [s for s in shots if not cont.uses_continuity(s, bible)]
         rest = [s for s in shots if cont.uses_continuity(s, bible)]
-        shots = boot + [s for s in rest if s["key"] in masters] + [s for s in rest if s["key"] not in masters]
-
-    def wants_char(shot: dict) -> bool:
-        # Default: character shots when a char sheet exists; scenic shots must set "use_char": false explicitly.
-        return bool(shot.get("use_char", char_sheet is not None))
-
-    for s in shots:
-        s.setdefault("use_char", wants_char(s))
+        coverage = [s for s in rest if s["key"] not in masters]
+        shots = coverage if args.coverage_only else boot + [s for s in rest if s["key"] in masters] + coverage
 
     def plan(shot: dict) -> tuple[str, list[tuple[Path, str]]]:
         if cont.uses_continuity(shot, bible):
             refs = cont.shot_reference_plan(shot, bible, bible_path, style_anchor=style_anchor,
                                             spec_char_sheet=char_sheet, keyframes_dir=out_dir)
-            if shot["use_char"] and len(refs) < 2:
-                raise SystemExit(f"{shot['key']}: use_char=true but no character sheet (text-only character shots are banned).")
             refs = fit_refs(refs, max(2, args.max_refs), tmp_dir, shot["key"])
             return cont.compose_keyframe_prompt(shot, bible, [r for _, r in refs]), refs
         # Legacy / bootstrap path: style anchor (+ char sheet), prompt used verbatim.
@@ -322,7 +318,7 @@ def main() -> int:
     def upload_ref(path: Path) -> str:
         if not path.is_file():
             raise SystemExit(f"Reference image not found: {path} (generate and approve it first; scene masters "
-                             f"must exist before their coverage shots: run --masters-only, review, then the rest)")
+                             f"must exist before their coverage shots: run --masters-only, review, then --coverage-only)")
         st = path.stat()
         digest = hashlib.sha1(f"{path.resolve()}|{st.st_mtime_ns}|{st.st_size}".encode()).hexdigest()[:12]
         if digest not in upload_cache:

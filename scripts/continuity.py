@@ -50,6 +50,8 @@ def load_spec_and_bible(spec_path: str | Path, bible_override: str | Path | None
     """Return (spec, bible | None, bible_path | None). Relative bible paths resolve from the spec's folder."""
     spec_path = Path(spec_path)
     spec = load_json(spec_path)
+    for shot in spec.get("shots", []):
+        shot.setdefault("use_char", bool(spec.get("char_sheet")))
     ref = bible_override or spec.get("continuity_bible")
     if not ref:
         return spec, None, None
@@ -201,12 +203,16 @@ def shot_reference_plan(
                                   "landmarks, objects, lighting and rendering style, and re-frame it as described"))
     else:
         refs.append((style_anchor, "the film's rendering style, lighting and lens reference"))
-    for cid in shot_characters(shot, bible):
+    characters = shot_characters(shot, bible)
+    if shot.get("use_char") and not characters:
+        raise ValueError(f"{shot['key']}: a character shot must identify a character in the bible")
+    for cid in characters:
         sheet = character_sheet_for(cid, bible, bible_path, spec_char_sheet)
-        if sheet is not None:
-            label = (bible["characters"].get(cid) or {}).get("label", cid)
-            refs.append((sheet, f"the character sheet of {label} - same face, hair, beard, headwear, costume "
-                                f"cut and colors"))
+        if sheet is None:
+            raise ValueError(f"{shot['key']}: character {cid} needs an approved sheet")
+        label = (bible["characters"].get(cid) or {}).get("label", cid)
+        refs.append((sheet, f"the character sheet of {label} - same face, hair, beard, headwear, costume "
+                            f"cut and colors"))
     if master_path is not None and not is_master and not derive:
         refs.append((master_path, "the approved master frame of this scene - keep the identical set geography, "
                                   "background landmarks, objects and lighting direction"))
@@ -225,17 +231,73 @@ def roles_sentence(roles: list[str]) -> str:
 
 def compose_keyframe_prompt(shot: dict, bible: dict, roles: list[str]) -> str:
     body = shot.get("prompt")
+    entry = state_description(shot, "entry_state")
     if not body:
         lead = ", ".join(x for x in (STYLE_PREFIX, shot.get("framing", "").strip()) if x)
-        body = f"{lead}, {shot['action'].strip()}"
+        body = lead if entry else f"{lead}, {shot['action'].strip()}"
+    if entry:
+        body = f"{body.rstrip('. ')}. At the opening instant, {entry}"
     return (f"{body.rstrip('. ')}. Continuity lock - {continuity_clause(shot, bible)}. "
             f"{roles_sentence(roles)} Full-bleed 16:9.")
 
 
 def i2v_clause(shot: dict, bible: dict) -> str:
     """Appended to the positive LTX motion prompt so the clip keeps the locked objects stable."""
+    entry = state_description(shot, "entry_state")
+    exit_pose = state_description(shot, "exit_state")
+    if entry or exit_pose:
+        parts = [f"Retain the appearance of the setting, costumes and objects. {continuity_clause(shot, bible)}."]
+        if entry:
+            parts.append(f"At the start, {entry}.")
+        if exit_pose:
+            parts.append(f"By the end, {exit_pose}.")
+        return " ".join(parts)
     return (f"Everything stays exactly as in the first frame and consistent with the rest of the sequence - "
             f"{continuity_clause(shot, bible)}.")
+
+
+def state_description(shot: dict, field: str) -> str:
+    facts = shot.get(field, {})
+    if not isinstance(facts, dict):
+        return ""
+    return ". ".join(v.strip().rstrip(".") for v in facts.values() if isinstance(v, str) and v.strip())
+
+
+def action_state_issues(shots: list[dict]) -> list[list[str]]:
+    """Check the given edit order. A scenic insert can leave an action unobserved until the return."""
+    memory: dict[str, dict[str, tuple[str, str]]] = {}
+    issues: list[list[str]] = [[] for _ in shots]
+    for shot, row in zip(shots, issues):
+        scene = shot.get("scene")
+        if not scene or shot.get("continuity") is False:
+            continue
+        key = shot.get("key", "?")
+        known = memory.setdefault(scene, {})
+        resets = shot.get("reset_facts", [])
+        if not isinstance(resets, list) or any(not isinstance(f, str) or not f.strip() for f in resets):
+            row.append(f"{key}: reset_facts needs a list of fact keys")
+        elif resets:
+            if not isinstance(shot.get("continuity_break"), str) or not shot["continuity_break"].strip():
+                row.append(f"{key}: reset_facts needs a continuity_break explaining the jump")
+            else:
+                for fact in resets:
+                    known.pop(fact, None)
+        for field in ("entry_state", "exit_state"):
+            facts = shot.get(field, {})
+            if not isinstance(facts, dict):
+                row.append(f"{key}: {field} needs a JSON object mapping fact keys to visible phrases")
+                continue
+            for fact, value in facts.items():
+                if not isinstance(fact, str) or not fact.strip() or not isinstance(value, str) or not value.strip():
+                    row.append(f"{key}: {field} needs a nonempty fact key and a nonempty phrase for each fact")
+                    continue
+                phrase = " ".join(value.split()).rstrip(".").casefold()
+                if field == "entry_state" and fact in known:
+                    prev_key, prev_value = known[fact]
+                    if phrase != " ".join(prev_value.split()).rstrip(".").casefold():
+                        row.append(f"{key}: {fact} enters as '{value}', last seen in {prev_key} as '{prev_value}'")
+                known[fact] = (key, value)
+    return issues
 
 
 # ---------------------------------------------------------------- lint
@@ -311,7 +373,8 @@ def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, chec
     for k, n in Counter(all_keys).items():
         if n > 1:
             issues.append(f"duplicate shot key {k}")
-    key_set = set(all_keys)
+    shot_by_key = {s.get("key"): s for s in spec.get("shots", [])}
+    issues.extend(problem for row in action_state_issues(spec.get("shots", [])) for problem in row)
 
     per_scene: dict[str, list[str]] = {}
     item_usage: Counter = Counter()
@@ -340,10 +403,15 @@ def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, chec
             issues.append(f"{k}: scene {sid} changes state {prev_scene_state[sid]} -> {sst} without "
                           f"continuity_break (time/weather/light would jump at the cut)")
         prev_scene_state[sid] = sst
-        for cid in shot_characters(s, bible):
+        on_screen = shot_characters(s, bible)
+        if s.get("use_char") and not on_screen:
+            issues.append(f"{k}: use_char=true needs a character in the bible")
+        for cid in on_screen:
             if cid not in chars:
                 issues.append(f"{k}: unknown character '{cid}'")
                 continue
+            if not (chars[cid].get("sheet") or spec.get("char_sheet")):
+                issues.append(f"{k}: no approved character sheet specified for {cid}")
             cst = char_state_id(s, cid)
             if cst != "default" and cst not in (chars[cid].get("states") or {}):
                 issues.append(f"{k}: unknown char_state '{cst}' for {cid}")
@@ -360,7 +428,12 @@ def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, chec
         for iid in eff:
             if iid in items:
                 item_usage[iid] += 1
-        text = " ".join(str(s.get(f, "")) for f in ("prompt", "action", "framing")).lower()
+        shot_text = [str(s.get(f, "")) for f in ("prompt", "action", "framing")]
+        for field in ("entry_state", "exit_state"):
+            description = state_description(s, field)
+            issues += _lock_problems(f"{k}.{field}", description)
+            shot_text.append(description)
+        text = " ".join(shot_text).lower()
         for iid, it in items.items():
             for bad in it.get("forbid", []):
                 if _mentions(bad, text):
@@ -372,8 +445,10 @@ def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, chec
                                       f"(undeclared objects are free-drawn and drift)")
                         break
         for rk in s.get("ref_shots", []):
-            if rk not in key_set:
+            if rk not in shot_by_key:
                 issues.append(f"{k}: ref_shots '{rk}' is not a shot key")
+            elif not s.get("use_char") and shot_by_key[rk].get("use_char"):
+                warnings.append(f"{k}: scenic shot references occupied view {rk}; check for a stray figure")
         if s.get("derive") and not scenes[sid].get("master"):
             issues.append(f"{k}: derive=true needs a master for scene {sid}")
 
@@ -384,6 +459,9 @@ def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, chec
                           f"first and reference it from the rest)")
         if m and m not in ks:
             issues.append(f"scene {sid}: master '{m}' is not one of its shots {ks}")
+        if shot_by_key.get(m, {}).get("use_char") and any(not shot_by_key.get(k, {}).get("use_char") for k in ks):
+            warnings.append(f"scene {sid}: scenic coverage references a master with a character. Consider an "
+                            "approved empty wide of this set as master to keep landscape inserts unoccupied.")
     for sid in scenes:
         if sid not in per_scene:
             warnings.append(f"scene {sid} is defined but unused")

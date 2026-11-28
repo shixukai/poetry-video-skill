@@ -209,6 +209,23 @@ def cmd_stage(args: argparse.Namespace) -> int:
             n_qa += 1
         copied["counts"]["qa_images"] = n_qa
 
+    review_dirs = ([Path(args.qa_dir)] if args.qa_dir else []) + [Path(d) for d in args.cut_review_dir]
+    if review_dirs:
+        qa_dst = dest_sub / "qa"
+        qa_dst.mkdir(parents=True, exist_ok=True)
+        n_files = 0
+        for edition in [master, *(Path(p) for p in (args.extra_masters or []))]:
+            for source in review_dirs:
+                index = source / f"{edition.stem}_cuts.json"
+                if index.is_file():
+                    movie = index.with_suffix(".mp4")
+                    for p in (index, movie):
+                        if p.is_file():
+                            shutil.copy2(p, qa_dst / p.name)
+                            n_files += 1
+                    break
+        copied["counts"]["cut_review_files"] = n_files
+
     if args.script_dir:
         copied["counts"]["scripts"] = copy_tree_clean(Path(args.script_dir), materials / "script", {".txt", ".json"})
 
@@ -453,6 +470,8 @@ def main() -> int:
     p_st.add_argument("--master", required=True, help="Primary master MP4 (e.g. <slug>_赏析版_master.mp4)")
     p_st.add_argument("--extra-masters", nargs="*", default=[], help="Additional edition masters (e.g. <slug>_朗诵版_master.mp4)")
     p_st.add_argument("--qa-dir", default=None)
+    p_st.add_argument("--cut-review-dir", action="append", default=[],
+                      help="Additional QA directory for an edition's named cut reel and frame index; repeat as needed")
     p_st.add_argument("--script-dir", default=None)
     p_st.add_argument("--audio-dir", default=None)
     p_st.add_argument("--keyframes-dir", default=None)

@@ -8,6 +8,7 @@
     "Clips must be 30 fps and at least as long as their span: run build_episode_master.py --manifest <m> --plan-clips after voice synthesis and generate each shot with gen_ltx2_i2v.py --length <ltx_length>.",
     "Per-shot optional keys: stabilize = off (default) | tripod | smooth (smoothing/zoom apply only to smooth/tripod); trim_end. Keep stabilize only if check_consistency.py motion shows lower shake.",
     "Per-shot continuity keys: scene = the keyframe spec's scene id, keyframe = source keyframe key. check_consistency.py continuity-clips --manifest <m> uses them to pair every same-scene cut (outgoing last frame | incoming first frame).",
+    "Give each edition its own manifest, out_master_mp4 and qa_dir. For a different shot order run continuity-clips with that manifest and --spec. The master build writes <master_stem>_cuts.mp4 (silent, one second either side of each actual edit) and its frame index in qa_dir.",
     "allow_fps_conversion=true is ONLY for rebuilding legacy 24 fps episodes; it blends frames (judder) and turns the motion gate into a report."
   ],
   "schema_version": "2.2.0",

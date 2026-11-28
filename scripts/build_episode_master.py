@@ -27,6 +27,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -143,7 +144,7 @@ def shot_target_durs(manifest: dict, shot_spans: list[tuple[float, float]]) -> l
     return out
 
 
-def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], total_dur: float, out_mp4: Path, tmp_dir: Path) -> None:
+def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], total_dur: float, out_mp4: Path, tmp_dir: Path) -> list[float]:
     """Native-30fps conform every unique LTX-2 clip (ZERO LOOPS, no fps conversion), judder-gate it, then chain via xfade."""
     xfade_d = float(manifest.get("xfade_d", 0.80))
     clips_dir = Path(manifest["clips_dir"])
@@ -234,6 +235,7 @@ def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], tota
         else:
             raise RuntimeError(msg)
 
+    cut_centers = []
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
     for p in conformed:
         cmd += ["-i", str(p)]
@@ -247,6 +249,7 @@ def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], tota
             offset = cum - xfade_d
             out_lbl = f"[v{i}]" if i < len(conformed) - 1 else "[vout]"
             fparts.append(f"{cur}[{i}:v]xfade=transition=fade:duration={xfade_d:.2f}:offset={offset:.4f}{out_lbl}")
+            cut_centers.append(float(f"{offset:.4f}") + float(f"{xfade_d:.2f}") * 0.5)
             cum = offset + clip_durs[i]
             cur = out_lbl
         cmd += ["-filter_complex", ";".join(fparts), "-map", "[vout]"]
@@ -260,6 +263,62 @@ def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], tota
     subprocess.run(cmd, check=True)
     mode = "LEGACY fps-converted (judder expected)" if allow_fps_conv else "native-30fps"
     print(f"Built ZERO-LOOP {mode} base video: {out_mp4} ({probe_dur(out_mp4):.3f}s)", flush=True)
+    return cut_centers
+
+
+def write_cut_review(master: Path, qa_dir: Path, shots: list[dict], centers: list[float]) -> Path | None:
+    """Make one silent, normal-speed reel per edition from the encoded master, including its dissolves."""
+    if len(centers) != len(shots) - 1:
+        raise ValueError("Cut centers must correspond to the adjacent shots in this edition")
+    qa_dir.mkdir(parents=True, exist_ok=True)
+    reel = qa_dir / f"{master.stem}_cuts.mp4"
+    index = qa_dir / f"{master.stem}_cuts.json"
+    probe = ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=nb_frames", "-of", "csv=p=0"]
+    total = int(subprocess.check_output(probe + [str(master)]))
+    fps = 30  # The master has passed the native 30 fps gate.
+    windows = []
+    reel_frame = 0
+    for i, seconds in enumerate(centers):
+        center = round(seconds * fps)
+        if not 0 < center < total:
+            raise ValueError(f"Cut {i + 1} at frame {center} falls outside {master.name}")
+        first, end = max(0, center - fps), min(total, center + fps)
+        review_cut = reel_frame + center - first
+        windows.append({"from": shots[i]["file"], "to": shots[i + 1]["file"],
+                        "master_cut_s": round(center / fps, 3), "reel_cut_s": round(review_cut / fps, 3),
+                        "master_cut_frame": center, "master_range": [first, end],
+                        "reel_cut_frame": review_cut, "reel_range": [reel_frame, reel_frame + end - first]})
+        reel_frame += end - first
+    with tempfile.TemporaryDirectory(prefix="cut-review-", dir=qa_dir) as temp:
+        scratch = Path(temp)
+        if windows:
+            movie = scratch / "review.mp4"
+            segments = []
+            for i, window in enumerate(windows):
+                first, end = window["master_range"]
+                seek, skip = divmod(first, fps)
+                vf = f"trim=start_frame={skip}:end_frame={skip + end - first},setpts=PTS-STARTPTS,scale=960:540"
+                part = scratch / f"cut_{i:03d}.mp4"
+                subprocess.run(["ffmpeg", "-v", "error", "-ss", str(seek), "-i", str(master),
+                                "-map", "0:v:0", "-vf", vf, "-fps_mode", "passthrough", "-an",
+                                "-c:v", "libx264", "-preset", "fast", "-crf", "17", str(part)], check=True)
+                segments.extend([f"file {part.name}", f"duration {(end - first) / fps:.9f}"])
+            playlist = scratch / "cuts.ffconcat"
+            playlist.write_text("\n".join(segments) + "\n", encoding="ascii")
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "concat", "-i", str(playlist),
+                            "-map", "0:v:0", "-c", "copy", "-movflags", "+faststart", str(movie)], check=True)
+            if int(subprocess.check_output(probe + [str(movie)])) != reel_frame:
+                raise RuntimeError(f"Incomplete cut review for {master.name}")
+            movie.replace(reel)
+        else:
+            reel.unlink(missing_ok=True)
+        report = {"master": master.name, "reel": reel.name if windows else None, "fps": fps,
+                  "frame_ranges": "zero-based, end exclusive", "cuts": windows}
+        payload = scratch / "index.json"
+        payload.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        payload.replace(index)
+    return reel if windows else None
 
 
 def write_hyperframes_project(
@@ -1033,7 +1092,8 @@ def main() -> int:
         build_ambience_wav(aud_dir / "ambience.wav", manifest["ambience"], float(manifest["ambience_dur_s"]), fade_zero_at=fade_zero)
 
     # 2. Build ZERO-LOOP native-30fps base video (+ per-shot motion/judder gate)
-    build_base_video(manifest, shot_spans, total_dur, proj_dir / "assets" / "video" / "base_30fps.mp4", tmp_dir)
+    cut_centers = build_base_video(manifest, shot_spans, total_dur,
+                                   proj_dir / "assets" / "video" / "base_30fps.mp4", tmp_dir)
 
     # 3. Write complete HyperFrames project (with Full-Poem Closing Showcase!)
     write_hyperframes_project(manifest, voice_segs, beat_ranges, shot_cuts, total_dur, finale_start, proj_dir)
@@ -1065,6 +1125,7 @@ def main() -> int:
     # 7. Extract decoded QA grid (every unique shot midpoint + Full-Poem Finale Showcase frame!)
     qa_dir = Path(manifest["qa_dir"])
     qa_dir.mkdir(parents=True, exist_ok=True)
+    cut_review = write_cut_review(out_master, qa_dir, shots, cut_centers)
     sample_ts = [round((st + en) * 0.5, 2) for st, en in shot_spans]
     sample_ts[-1] = round(min(total_dur - 2.2, finale_start + 3.2), 2)  # Guarantee Finale Showcase is captured!
     # Also save dedicated full-resolution finale card screenshot for crisp inspection
@@ -1132,6 +1193,7 @@ def main() -> int:
         "status": "ok",
         "master": str(out_master),
         "qa_grid": str(grid_out),
+        "cut_review": str(cut_review) if cut_review else None,
         "finale_card": str(finale_png),
         "delivery": delivery_info,
     }, ensure_ascii=False))
