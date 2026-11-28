@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""First-frame Image-to-Video generator for Cinema Painterly Guofeng 2D poetry clips.
+"""First-frame Image-to-Video generator for Light Chaser 3D Guofeng poetry clips.
 
 Compute Routing (`colab_first` by default):
   1. Uses `aipipe` (from `PYTHONPATH` or `$POETRY_AIPIPE_ROOT` / `$AIPIPE_ROOT`) via `aipipe.compute.select_comfy`
@@ -48,11 +48,11 @@ def build_ltx2_i2v_graph(
     negative: str = DEFAULT_NEGATIVE,
     width: int = 768,
     height: int = 448,
-    length: int = 169,
+    length: int = 193,
     fps: float = 24.0,
     seed: int = 1082,
     strength: float = 0.95,
-    img_compression: int = 24,
+    img_compression: int = 18,
     upscale: bool = True,
     prefix: str = "poetry/ltx2_i2v",
 ) -> dict[str, Any]:
@@ -174,6 +174,7 @@ def resolve_ltx_i2v(
     fps: float,
     seed: int,
     strength: float,
+    img_compression: int,
     upscale: bool,
 ) -> tuple[str, dict[str, Any], compute.ResolvedNode]:
     models_cfg = cfg.get("models") or {}
@@ -203,6 +204,7 @@ def resolve_ltx_i2v(
                     fps=fps,
                     seed=seed,
                     strength=strength,
+                    img_compression=img_compression,
                     upscale=upscale,
                     prefix="poetry/preflight",
                 ),
@@ -241,10 +243,11 @@ def main() -> int:
                     help="Model family (default: auto selects LTX-2.3 22B BF16 on Colab, LTX-2 19B locally)")
     ap.add_argument("--width", type=int, default=0, help="Base width (0 = auto: 960 on Colab >=32GB, 768 locally)")
     ap.add_argument("--height", type=int, default=0, help="Base height (0 = auto: 544 on Colab >=32GB, 448 locally)")
-    ap.add_argument("--length", type=int, default=169)
+    ap.add_argument("--length", type=int, default=193)
     ap.add_argument("--fps", type=float, default=24.0)
     ap.add_argument("--seed", type=int, default=1082)
     ap.add_argument("--strength", type=float, default=0.95)
+    ap.add_argument("--img-compression", type=int, default=18)
     ap.add_argument("--no-upscale", action="store_true")
     ap.add_argument("--unload", action="store_true", help="Unload checkpoint from VRAM after this shot (default: keep cached for multi-shot speed)")
     ap.add_argument("--timeout", type=float, default=900.0)
@@ -297,6 +300,7 @@ def main() -> int:
             fps=args.fps,
             seed=args.seed,
             strength=args.strength,
+            img_compression=args.img_compression,
             upscale=not args.no_upscale,
         )
 
@@ -324,6 +328,7 @@ def main() -> int:
         fps=args.fps,
         seed=args.seed,
         strength=args.strength,
+        img_compression=args.img_compression,
         upscale=not args.no_upscale,
         prefix=f"poetry/{args.output.stem}",
     )

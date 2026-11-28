@@ -3,13 +3,17 @@
 
 Implements authentic broadcast separation between:
   - `role == "poem"` (诗词原句吟诵): chest-resonant EQ, slower poetic cadence,
-    and wide warm stereo hall reverb (28ms pre-delay, 1.6s silky damped decay) for immersive poetic space.
-  - `role == "narration"` (人文背景叙述): intimate close-mic dry center soundstage (0% hall reverb),
+    and wide warm stereo hall reverb (28ms pre-delay, 1.55s silky damped decay) for immersive poetic space.
+  - `role == "narration"` (人文赏析叙述): intimate close-mic center soundstage (6% small-room air, no hall),
     clean intelligibility EQ, restrained natural storytelling cadence.
 
-Supports both `Qwen3-TTS-12Hz-1.7B-VoiceDesign` (bespoke original broadcast voices)
-and `Qwen3-TTS-12Hz-1.7B-CustomVoice` (locked multi-episode speakers), plus optional
-subtle Guqin broadcast mix preview.
+Engines: `voice_clone_base` (production default — Qwen3-TTS Base cloned from the frozen anchors in
+assets/voice-anchors), `voice_design`, or `custom_voice`. Cadence windows are read from
+config/brand-tokens.json; each segment gets up to MAX_TAKES takes to land inside its window.
+
+A segment may set `patch_wav` (e.g. an IndexTTS-2.5 <字|PINYIN> polyphone fix rendered with
+synthesize_poetry_emo_voice.py and "skip_polish": true); it skips TTS but receives the identical role DSP
+and timeline placement. Plan schema: assets/voice-plan-template.json
 """
 from __future__ import annotations
 
@@ -33,6 +37,20 @@ BASE_MODEL_DIR = Path(os.environ.get("QWEN3_TTS_BASE_DIR") or (MODELS_ROOT / "Qw
 ANCHOR_DIR = Path(__file__).resolve().parent.parent / "assets" / "voice-anchors"
 FFMPEG = Path(os.environ.get("FFMPEG_BIN") or shutil.which("ffmpeg") or "ffmpeg")
 HANZI_RE = re.compile(r"[\u4e00-\u9fff]")
+TOKENS_PATH = Path(__file__).resolve().parent.parent / "config" / "brand-tokens.json"
+MAX_TAKES = 5
+_DEFAULT_CADENCE = {"poem": (1.55, 2.30, 1.95), "narration": (2.30, 3.15, 2.75)}
+
+
+def cadence_window(role: str) -> tuple[float, float, float]:
+    """Return (min, max, target) chars/sec for a role from brand-tokens.json, falling back to locked defaults."""
+    key = "poem" if role == "poem" else "narration"
+    try:
+        dsp = json.loads(TOKENS_PATH.read_text(encoding="utf-8"))["audio_cctv1_locked"][f"{key}_dsp"]
+        lo, hi = dsp["target_cps"]
+        return float(lo), float(hi), float(dsp.get("ideal_cps", (float(lo) + float(hi)) / 2))
+    except (OSError, KeyError, ValueError, TypeError):
+        return _DEFAULT_CADENCE[key]
 
 
 def format_srt_ts(seconds: float) -> str:
@@ -289,11 +307,19 @@ def run_plan(plan_path: Path) -> None:
                 base_seg_seed = int(seg["seed"]) if seg.get("seed") is not None else (seed + idx * 17)
                 n_hz = max(1, len(HANZI_RE.findall(txt)))
 
-                # Automatic cadence/runaway guard: retries up to 5 takes for poised, unhurried CCTV cultural broadcast pacing
-                # Poem: 1.55-2.30 字/秒 (target 1.95); Narration: 2.30-3.15 字/秒 (target 2.75, NEVER hurried >= 3.4!)
-                min_cps, max_cps, target_cps = (1.55, 2.30, 1.95) if role == "poem" else (2.30, 3.15, 2.75)
+                # Automatic cadence/runaway guard: up to MAX_TAKES takes toward the brand-token cadence window
+                min_cps, max_cps, target_cps = cadence_window(role)
                 best_arr, best_sr, best_err = None, 24000, 1e9
-                for attempt in range(5):
+                takes = MAX_TAKES
+                if seg.get("patch_wav"):
+                    # Pre-rendered patch (e.g. IndexTTS-2.5 polyphone fix) gets identical role DSP + timeline placement
+                    patch_data, patch_sr = sf.read(str(seg["patch_wav"]), dtype="float32")
+                    if patch_data.ndim > 1:
+                        patch_data = patch_data.mean(axis=1)
+                    best_arr, best_sr = trim_edges(patch_data, patch_sr), patch_sr
+                    takes = 0
+                    print(f"    [patch] ({role}) using {seg['patch_wav']}", flush=True)
+                for attempt in range(takes):
                     cur_seed = base_seg_seed + attempt * 101
                     torch.manual_seed(cur_seed)
                     if torch.cuda.is_available():
@@ -345,7 +371,7 @@ def run_plan(plan_path: Path) -> None:
                     if min_cps <= cand_cps <= max_cps:
                         best_arr, best_sr = cand, sr
                         break
-                    print(f"    [retry {attempt+1}/4] ({role}) cps={cand_cps:.2f} outside [{min_cps},{max_cps}] for: {txt}", flush=True)
+                    print(f"    [take {attempt+1}/{takes}] ({role}) cps={cand_cps:.2f} outside [{min_cps},{max_cps}] for: {txt}", flush=True)
 
                 arr, sr = best_arr, best_sr
                 raw_p = td_p / f"raw_{idx:02d}.wav"

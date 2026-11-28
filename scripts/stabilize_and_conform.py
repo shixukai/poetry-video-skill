@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Anti-jitter stabilization + smooth 30fps sub-frame temporal conforming for LTX-2 2D poetry clips (v1.4 ZERO-LOOP).
+"""Anti-jitter stabilization + smooth 30fps sub-frame temporal conforming for living poetry I2V clips (v2.1 ZERO-LOOP).
 
-Enforces three strict cinema invariants on every living 2D poetry shot:
+Enforces three strict cinema invariants on every living poetry shot:
   1. Two-pass `vidstabdetect` -> `vidstabtransform` (Gaussian smoothing=30, 3% safe edge zoom,
-     bicubic interpolation) eliminates LTX-2's 1-4px frame-to-frame camera tremor/breathing.
+     bicubic interpolation) eliminates 1-4px frame-to-frame diffusion tremor/breathing.
   2. Smooth sub-frame temporal resampling (`framerate=fps=30:interp_start=0:interp_end=255:scene=100`)
      replaces hard nearest-neighbor `fps=30` pulldown (eliminates 2-2-2-3 frame-duplication stutter
-     with zero block-warp artifacts on fine ink lines).
+     with zero block-warp artifacts on fine 3D textures).
   3. ZERO-LOOP HARD GATE: Every shot plays strictly forward ONCE (`stretch <= max_stretch`, default 1.42).
      Forward loops, reverse/ping-pong loops, and freeze-frame holds are STRICTLY BANNED. If a narration
      beat exceeds `src_dur * max_stretch`, this script FAILS IMMEDIATELY so the storyboard splits that

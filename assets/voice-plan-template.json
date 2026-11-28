@@ -1,0 +1,29 @@
+{
+  "_notes": [
+    "Input for scripts/synthesize_cctv_dual_register.py --plan; build_episode_master.py reads jobs[0] and the summary_out list.",
+    "One job per episode. Every segment needs role (poem|narration) and beat; beats must be contiguous 1..N.",
+    "Recite the whole poem first (role=poem beats), leave a 1.3-1.6 s gap_after the final poem line, then start narration with WHO/WHEN/WHY.",
+    "tts_text (optional) overrides the spoken text while text stays the clean caption; patch_wav (optional) injects a pre-rendered IndexTTS polyphone fix.",
+    "Keys starting with _ are ignored by the scripts."
+  ],
+  "summary_out": "<episode_dir>/audio/voice_summary.json",
+  "bgm_wav": null,
+  "jobs": [
+    {
+      "name": "<episode_slug>",
+      "engine": "voice_clone_base",
+      "seed": 1082,
+      "out_voice_wav": "<episode_dir>/audio/voice_stereo.wav",
+      "out_mix_wav": null,
+      "out_srt": "<episode_dir>/audio/captions.srt",
+      "segments_dir": "<episode_dir>/audio/segments",
+      "segments": [
+        { "beat": 1, "role": "poem", "text": "<首句，次句。>", "gap_after": 1.10 },
+        { "beat": 2, "role": "poem", "text": "<第三句，第四句。>", "gap_after": 1.50 },
+        { "beat": 3, "role": "narration", "text": "<WHO/WHEN/WHY 桥接句>", "gap_after": 0.60 },
+        { "beat": 3, "role": "narration", "text": "<娓娓赏析>", "tts_text": "<可选：为 TTS 调整读音的文本>", "gap_after": 0.80 },
+        { "beat": 4, "role": "narration", "text": "<经 IndexTTS 修补读音的句子>", "patch_wav": "<episode_dir>/audio/patches/beat4_fix.wav", "gap_after": 0.80 }
+      ]
+    }
+  ]
+}

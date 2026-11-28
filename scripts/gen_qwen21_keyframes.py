@@ -7,14 +7,17 @@ Profiles:
       * Full uncompressed BF16 Vision-Language Encoder: qwen3vl_8b_bf16.safetensors
       * Full BF16 VAE: qwen_image_2.1_vae_bf16.safetensors
       * Native 2K resolution=1536 (2048x1152 for 16:9), steps=36, lossless GPU KV cache!
-  - local_16gb (Offline local RTX 5060 Ti fallback):
+  - local_16gb (Offline local 16GB VRAM GPU fallback):
       * Quantized GGUF UNet: qwen-image-2.1-UC-Q6_K.gguf (UnetLoaderGGUF)
       * INT8 Encoder: qwen3vl_8b_int8_convrot.safetensors
       * resolution=1024 (1376x768 -> Lanczos 1920x1080), steps=24, int8 KV cache.
 
 Strictly enforces Cross-Shot Face Lock:
-  - Character shots attach BOTH image_1 (locked Style Anchor) AND image_2 (3-view Character Sheet).
-  - Pure landscape shots attach ONLY image_1 (locked Style Anchor) so no stray figure intrudes.
+  - Character shots attach BOTH image_1 (character-free Style Anchor) AND image_2 (3-view Character Sheet).
+  - Pure landscape shots ("use_char": false) attach ONLY image_1 so no stray figure intrudes.
+  - "char_sheet" may be omitted from the spec only when every shot is scenic, e.g. while generating the
+    character sheet itself from the style anchor; any use_char=true shot without a sheet aborts.
+Spec schema: assets/keyframes-spec-template.json
 """
 from __future__ import annotations
 
@@ -209,30 +212,41 @@ def main() -> int:
     out_dir = Path(spec["out_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
     style_anchor = Path(spec["style_anchor"])
-    char_sheet = Path(spec["char_sheet"])
+    char_sheet = Path(spec["char_sheet"]) if spec.get("char_sheet") else None
     negative = spec.get(
         "negative_prompt",
         "text, watermark, signature, logo, 2d flat cartoon, heavy dark shadows, neon teal orange, "
         "greasy shiny plastic skin, photorealistic real human photography, deformed hands, extra limbs",
     )
 
+    shots = [s for s in spec["shots"] if not args.only or s["key"] in args.only]
+
+    def wants_char(shot: dict) -> bool:
+        # Default: character shots when a char sheet exists; scenic shots must set "use_char": false explicitly.
+        return bool(shot.get("use_char", char_sheet is not None))
+
+    need_char = any(wants_char(s) for s in shots)
+    if need_char and char_sheet is None:
+        bad = [s["key"] for s in shots if wants_char(s)]
+        raise SystemExit(f"Shots {bad} request use_char=true but spec has no char_sheet (text-only character shots are banned).")
+
     tmp_dir = out_dir.parent / "_qwen21_refs"
     tmp_dir.mkdir(exist_ok=True)
     style_ref = tmp_dir / "ref_style_anchor.jpg"
     char_ref = tmp_dir / "ref_char_sheet.jpg"
-    for src, dst in [(style_anchor, style_ref), (char_sheet, char_ref)]:
+    refs = [(style_anchor, style_ref)] + ([(char_sheet, char_ref)] if need_char else [])
+    for src, dst in refs:
         im = Image.open(src).convert("RGB")
         im.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
         im.save(dst, quality=96)
 
     style_up = upload_image(args.url, args.token, style_ref, "poetry_ref_style_anchor.jpg")
-    char_up = upload_image(args.url, args.token, char_ref, "poetry_ref_char_sheet.jpg")
+    char_up = upload_image(args.url, args.token, char_ref, "poetry_ref_char_sheet.jpg") if need_char else None
     print(f"[{args.profile}] Uploaded refs to {args.url}: image_1={style_up}, image_2={char_up}", flush=True)
 
-    shots = [s for s in spec["shots"] if not args.only or s["key"] in args.only]
     for idx, s in enumerate(shots, 1):
         t0 = time.time()
-        use_char = bool(s.get("use_char", True))
+        use_char = wants_char(s)
         print(f"[{idx}/{len(shots)}] {s['key']} (use_char={use_char}, res={res}, steps={steps}, cfg={cfg}) ...", flush=True)
         g = build_graph(
             prof,
@@ -250,10 +264,25 @@ def main() -> int:
         im = Image.open(io.BytesIO(raw_png)).convert("RGB")
         # Keep >= 1920x1080 native 2K crispness (ensure clean exact 16:9 >= 1920x1080)
         if im.width < 1920 or im.height < 1080:
-            im = im.resize((1920, 1080), Image.Resampling.LANCZOS)
+            # Upscale preserving aspect ratio (cover), then center-crop to exact 1920x1080 (never stretch faces)
+            scale = max(1920 / im.width, 1080 / im.height)
+            im = im.resize((round(im.width * scale), round(im.height * scale)), Image.Resampling.LANCZOS)
+            left, top = (im.width - 1920) // 2, (im.height - 1080) // 2
+            im = im.crop((left, top, left + 1920, top + 1080))
         out_path = out_dir / f"{s['key']}.jpg"
         im.save(out_path, quality=96, subsampling=0)
         print(f"  -> SAVED {out_path.name} ({im.size[0]}x{im.size[1]}, {out_path.stat().st_size//1024} KB) in {time.time()-t0:.1f}s", flush=True)
+        # Clear ComfyUI VRAM cache between shots to prevent fragmentation spill on 16GB cards
+        try:
+            freq = urllib.request.Request(
+                f"{args.url.rstrip('/')}/free",
+                data=json.dumps({"unload_models": False, "free_memory": True}).encode("utf-8"),
+                headers={**_headers(args.token), "Content-Type": "application/json"},
+                method="POST",
+            )
+            urllib.request.urlopen(freq, timeout=10).read()
+        except Exception:
+            pass
     return 0
 
 

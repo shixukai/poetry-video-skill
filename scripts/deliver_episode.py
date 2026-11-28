@@ -10,7 +10,8 @@ Subcommands:
   stage    Copy rendered master MP4, QA contact sheets, script, SRT, audio, keyframes, and clips into
            <POETRY_VIDEO_REVIEW_DIR>/<slug>/
   approve  Move an approved episode subfolder from <POETRY_VIDEO_REVIEW_DIR>/<slug>/ to
-           <POETRY_VIDEO_PUBLISH_DIR>/<slug>/ (SMB-safe copy + verify + remove)
+           <POETRY_VIDEO_PUBLISH_DIR>/<slug>/ (SMB-safe copy + file/size + master sha256 verify + remove).
+           Refuses to overwrite an existing publish folder unless --force is given.
   status   Show currently configured environment variables and staged/approved episode folders
 """
 from __future__ import annotations
@@ -92,11 +93,14 @@ def cmd_stage(args: argparse.Namespace) -> int:
         qa_dst = dest_sub / "qa"
         qa_dst.mkdir(parents=True, exist_ok=True)
         n_qa = 0
-        for name in ("master_qa_grid.png", "finale_full_poem_card.png"):
-            p = qa_src / name
-            if p.is_file():
-                shutil.copy2(p, qa_dst / name)
-                n_qa += 1
+        # Copy every QA sheet (master grid, finale card, face/style QA) but skip intermediate tiles/rows
+        for p in sorted(qa_src.iterdir()) if qa_src.is_dir() else []:
+            if not p.is_file() or p.suffix.lower() not in {".png", ".jpg", ".jpeg"}:
+                continue
+            if p.name.startswith(("tile_", "qa_row_")):
+                continue
+            shutil.copy2(p, qa_dst / p.name)
+            n_qa += 1
         copied["counts"]["qa_images"] = n_qa
 
     if args.script_dir:
@@ -118,6 +122,13 @@ def cmd_stage(args: argparse.Namespace) -> int:
 
     if args.clips_dir:
         copied["counts"]["clips"] = copy_tree_clean(Path(args.clips_dir), materials / "clips", {".mp4"})
+
+    if args.publish_kit_dir:
+        copied["counts"]["publish_kit"] = copy_tree_clean(
+            Path(args.publish_kit_dir),
+            dest_sub / "publish_kit",
+            {".jpg", ".jpeg", ".png", ".md", ".txt", ".json"},
+        )
 
     receipt = {
         "schema_version": 1,
@@ -149,15 +160,58 @@ def cmd_approve(args: argparse.Namespace) -> int:
         print(json.dumps({"status": "error", "message": f"Review folder not found: {src_sub}"}, ensure_ascii=False))
         return 2
 
+    if not args.allow_no_publish_kit:
+        pk_dir = src_sub / "publish_kit"
+        pk_covers = [p for p in pk_dir.iterdir() if p.is_file() and p.suffix.lower() in {".jpg", ".jpeg", ".png"}] if pk_dir.is_dir() else []
+        pk_copy = pk_dir / "publish_copy.md"
+        if len(pk_covers) < 3 or not pk_copy.is_file():
+            print(json.dumps({
+                "status": "error",
+                "message": (
+                    f"Mandatory publish_kit incomplete in {src_sub}: expected >=3 cover images and publish_copy.md "
+                    f"(found {len(pk_covers)} covers, publish_copy.md={pk_copy.is_file()}). "
+                    "Stage publish_kit first (deliver_episode.py stage --publish-kit-dir ...) or pass --allow-no-publish-kit only with explicit user approval."
+                ),
+            }, ensure_ascii=False))
+            return 2
+
     pub_dir.mkdir(parents=True, exist_ok=True)
     dst_sub = pub_dir / args.slug
     if dst_sub.exists():
+        if not args.force:
+            print(json.dumps({
+                "status": "error",
+                "message": f"Publish folder already exists: {dst_sub}. Re-run with --force only if replacing it is intended.",
+            }, ensure_ascii=False))
+            return 2
         shutil.rmtree(dst_sub)
 
-    # SMB-safe move: copytree -> verify receipt/files -> rmtree source
+    # SMB-safe move: copytree -> verify file list/sizes + master sha256 -> only then remove source
     shutil.copytree(src_sub, dst_sub)
 
+    def _tree(d: Path) -> dict[str, int]:
+        return {p.relative_to(d).as_posix(): p.stat().st_size for p in d.rglob("*") if p.is_file()}
+
+    problems: list[str] = []
+    if _tree(src_sub) != _tree(dst_sub):
+        problems.append("file list or sizes differ after copy")
     rec_p = dst_sub / "delivery_receipt.json"
+    if rec_p.is_file():
+        rec_chk = json.loads(rec_p.read_text(encoding="utf-8"))
+        m_name, m_sha = rec_chk.get("master_file"), rec_chk.get("master_sha256")
+        if m_name and m_sha:
+            m_path = dst_sub / m_name
+            if not m_path.is_file() or sha256_file(m_path) != m_sha:
+                problems.append(f"master sha256 mismatch for {m_name}")
+    if problems:
+        shutil.rmtree(dst_sub, ignore_errors=True)
+        print(json.dumps({
+            "status": "error",
+            "message": "Copy verification failed; source left untouched in review dir",
+            "problems": problems,
+        }, ensure_ascii=False, indent=2))
+        return 3
+
     if rec_p.is_file():
         rec = json.loads(rec_p.read_text(encoding="utf-8"))
         rec["stage"] = "ready_to_publish"
@@ -205,10 +259,13 @@ def main() -> int:
     p_st.add_argument("--audio-dir", default=None)
     p_st.add_argument("--keyframes-dir", default=None)
     p_st.add_argument("--clips-dir", default=None)
+    p_st.add_argument("--publish-kit-dir", default=None, help="Directory containing commercial-safe covers + publish_copy.md")
     p_st.set_defaults(func=cmd_stage)
 
     p_ap = sub.add_parser("approve", help="Move approved <slug>/ from $POETRY_VIDEO_REVIEW_DIR to $POETRY_VIDEO_PUBLISH_DIR")
     p_ap.add_argument("--slug", required=True)
+    p_ap.add_argument("--force", action="store_true", help="Replace an existing publish folder with the same slug")
+    p_ap.add_argument("--allow-no-publish-kit", action="store_true", help="Bypass mandatory publish_kit check (explicit user override only)")
     p_ap.set_defaults(func=cmd_approve)
 
     p_stat = sub.add_parser("status", help="Show env-configured delivery directories and episode queues")

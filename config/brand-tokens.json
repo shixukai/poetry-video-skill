@@ -1,18 +1,32 @@
 {
-  "schema_version": "2.0.0",
+  "schema_version": "2.2.0",
   "opening_structure": "full_poem_first_then_appreciation",
   "status": "golden_master_locked",
   "channel_aesthetic": "Light Chaser Theatrical 3D Guofeng Animation (追光院线级3D新国风动画 · 《长安三万里 / 白蛇：浮生》质感)",
-  "active_route": "google_flow_nano_banana_veo_hyperframes",
+  "active_route": "colab_highspec_qwen21_ltx23_hyperframes",
   "character_consistency": {
+    "character_free_style_anchor_required": true,
     "master_turnaround_sheet_required": true,
     "reference_image_conditioning_required": true,
     "face_likeness_qa_sheet_required": true,
+    "whole_episode_style_qa_sheet_required": true,
     "text_only_character_shots_banned": true
   },
   "narration_craft": {
     "style": "warm_human_storytelling_exposition",
-    "banned_exam_jargon": ["诗眼落在", "全藏在", "过片之后", "颈联", "尾联", "以动衬静", "以物自比", "几何构图", "典故收束全诗"]
+    "banned_exam_jargon": [
+      "开篇一个",
+      "诗眼落在",
+      "全藏在",
+      "过片之后",
+      "颈联",
+      "尾联",
+      "以动衬静",
+      "以物自比",
+      "几何构图",
+      "典故收束全诗",
+      "表现了作者"
+    ]
   },
   "zero_loop_policy": {
     "looping_strictly_banned": true,
@@ -33,13 +47,21 @@
     "hardcoded_paths_banned": true
   },
   "compute_routing": {
-    "policy": "google_flow_first",
-    "primary_cloud_web": "https://flow.google.com/",
-    "primary_image_model": "Nano Banana 2.1 (Thinking High, 16:9, 2K/4K, multi-image Face+Style conditioning)",
-    "primary_video_model": "Veo 3.1 - Fast / Quality or Omni 1.2 Flash (Frames I2V, strictly 1080p Upscaled, physical foley only)",
-    "cli_cloud_alternative": "gemini-api CLI (gemini-nano-banana-2.1 + gemini-omni-1.2-flash + lyria-3.5)",
-    "fallback_colab_cli_env": "POETRY_COLAB_CLI",
-    "fallback_colab_video_model": "LTX-2.3 22B Distilled BF16 / LTX-2 19B + ACE-Step 1.5 BGM",
+    "policy": "colab_highspec_first",
+    "primary_gpu_tier": "Google Colab Pro+ G4 96GB (fallback H100 80GB / A100 80GB)",
+    "primary_image_model": "Comfy-Org/Qwen-Image-2.1 Full BF16 (2048x1152 2K, steps=36, lossless GPU BF16 KV cache, dual-reference Style+Face)",
+    "primary_video_model": "LTX-2.3 22B Distilled BF16 (960x544 -> 2x 1920x1088, 193f @ 24fps, strength=0.95, img_compression=18)",
+    "co_flagship_video_models": [
+      "Wan 2.2 I2V A14B Full FP16 (1280x720, 121f, 24-28 un-distilled steps, cfg=3.5 + SeedVR2 7B FP16 1080p)",
+      "HunyuanVideo 1.5 720p FP16 I2V + Native 1080p SR Distilled FP16"
+    ],
+    "optional_cloud_alternatives": [
+      "gemini-api CLI (Nano Banana 2 + Veo 3.1 / Omni 1080p, zero browser)",
+      "Manual desktop Chrome Google Flow (Nano Banana 2.1 + Veo 3.1 1080p)"
+    ],
+    "offline_local_fallback": "16GB VRAM GPU (Qwen-Image-2.1 Q6_K/INT8 1024px 24 steps + LTX-2 19B FP8 768x448 -> 2x)",
+    "colab_cli_env": "POETRY_COLAB_CLI",
+    "colab_models_dir_env": "POETRY_COLAB_MODELS_DIR",
     "aipipe_root_env": "POETRY_AIPIPE_ROOT",
     "colab_state_file_env": "POETRY_COLAB_STATE_FILE"
   },
@@ -49,6 +71,8 @@
     "aspect_ratio": "16:9",
     "fps": 30,
     "ltx2_gen_fps": 24,
+    "ltx2_default_frames": 193,
+    "ltx2_img_compression": 18,
     "ltx2_colab_base_res": [960, 544],
     "ltx2_colab_upscaled_res": [1920, 1088],
     "ltx2_local_base_res": [768, 448],
@@ -68,7 +92,6 @@
     "narrative_shots": "100% edge-to-edge full-bleed 16:9, ZERO blank beige margin",
     "calligraphy_shots": "integrated organically over living luminous sky/clouds with soft backlit halo, ZERO opaque rectangle",
     "opening_breathing_lead_in_s": 3.50,
-    "quote_first_opening": true,
     "pinned_verse_during_appreciation": true,
     "seamless_causal_bridge_required": true,
     "full_poem_closing_showcase_required": true,
@@ -82,10 +105,11 @@
     "caption_verse_gold": "#F0E6CF",
     "calligraphy_halo": "rgba(252, 244, 220, 0.85)"
   },
-  "episode_palettes": {
-    "EP01_dingfengbo": "Emerald bamboo rain & brooding slate-teal clouds -> radiant amber-gold twilight clearing",
-    "EP02_fengqiaoyebo": "Deep midnight indigo frost river & misty temple silhouette -> glowing warm amber fishing lantern & autumn maple",
-    "EP03_shizhisaishang": "Vast ochre-gold desert expanse & cool slate twilight horizon -> incandescent crimson-gold setting sun over Yellow River"
+  "mood_palette_presets": {
+    "rainy_emerald_clearing": "Translucent misty emerald foliage & overcast silver-jade rain -> warm amber-gold clearing sunbeams",
+    "midnight_frost_lantern": "Deep midnight indigo frost river & misty moonlight -> glowing warm amber boat lanterns & crimson autumn maples",
+    "frontier_ochre_dusk": "Vast luminous ochre desert & cool slate twilight air -> incandescent crimson-gold setting sun over river horizon",
+    "spring_ink_blossom": "Soft morning celadon mist & pale willow-green waters -> delicate peach-ivory blossom warmth"
   },
   "fonts_commercial_safe_ofl": {
     "license": "SIL Open Font License 1.1",
@@ -99,17 +123,19 @@
   "audio_cctv1_locked": {
     "scheme": "CCTV_1_MalePoem_FemaleNarration_Guqin",
     "engine": "Qwen3-TTS-12Hz-1.7B-Base (voice-locked from frozen VoiceDesign anchors)",
-    "polyphone_fallback": "IndexTTS-2.5 <字|PINYIN> cloned from identical dry anchor",
+    "polyphone_fallback": "IndexTTS-2.5 <字|PINYIN> cloned from identical dry anchor via scripts/synthesize_poetry_emo_voice.py",
     "poem_voice_anchor": "assets/voice-anchors/anchor_male_poem_cctv1_dry.wav",
     "narration_voice_anchor": "assets/voice-anchors/anchor_female_narr_cctv1_dry.wav",
     "poem_dsp": {
-      "target_cps": [1.8, 2.2],
+      "target_cps": [1.55, 2.30],
+      "ideal_cps": 1.95,
       "chest_eq": "+2.6dB @ 145Hz",
       "stereo_hall_reverb": { "wet": 0.20, "rt60_s": 1.55, "predelay_ms": 28.0 },
       "target_lufs": -18.5
     },
     "narration_dsp": {
-      "target_cps": [2.45, 3.05],
+      "target_cps": [2.30, 3.15],
+      "ideal_cps": 2.75,
       "clarity_eq": "highpass=85Hz, +1.5dB @ 3200Hz",
       "stereo_hall_reverb": { "wet": 0.06, "rt60_s": 0.42, "predelay_ms": 12.0 },
       "target_lufs": -18.0
@@ -118,11 +144,27 @@
       "engine": "ACE-Step 1.5 (commercial_safe)",
       "mix_volume": 0.17
     },
+    "ambience_presets": ["rain", "midnight_river", "frontier_wind"],
     "master_targets": {
       "sample_rate": 48000,
       "channels": 2,
       "integrated_lufs": [-17.0, -14.0],
       "true_peak_max_dbtp": -1.5
     }
+  },
+  "publish_kit": {
+    "required_before_approval": true,
+    "cover_generator_script": "scripts/build_publish_covers.py",
+    "cover_spec_template": "assets/publish-covers-template.json",
+    "mandatory_covers": {
+      "cover_16x9_poetic_A": [1920, 1080],
+      "cover_16x9_emotional_B": [1920, 1080],
+      "cover_3x4_vertical": [1080, 1440]
+    },
+    "heavy_serif_pure_hanzi_only": true,
+    "visual_inspection_required": true,
+    "banned_public_studio_names": ["追光", "Light Chaser", "LightChaser", "皮克斯", "Pixar", "吉卜力", "Ghibli"],
+    "copy_file": "publish_copy.md",
+    "mandatory_platforms": ["Bilibili", "YouTube", "小红书/微信视频号"]
   }
 }

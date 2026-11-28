@@ -2,9 +2,13 @@
 """Consistency validator for poetry-video-production.
 
 Subcommands:
-  script         Screen narration text for textbook clichés, AI tone, and banned phrases.
-  video          Verify 1920x1080 resolution, CFR fps, audio streams, and LUFS loudness via ffmpeg/ffprobe.
-  contact-sheet  Build a multi-video visual consistency comparison grid (e.g., Route 1 vs Route 2, or EP01-03).
+  script         Screen narration text for textbook clichés, exam-style jargon, AI tone, and banned phrases.
+  polyphone      Audit & apply IndexTTS-2.5 <字|PINYIN> polyphone annotations from config/polyphone-glossary.json.
+  fonts          Audit HyperFrames project for commercial-safe SIL OFL fonts only and verify local font files exist.
+  video          Verify resolution, fps, codec, pix_fmt, sample rate, channels, LUFS and true peak against brand tokens.
+  contact-sheet  Build a multi-episode visual consistency comparison grid from rendered videos.
+  keyframe-sheet Build character_face_qa.png / all_keyframes_qa.png grids from keyframe images.
+  publish-kit    Audit mandatory 16:9 A/B + 3:4 covers and multi-platform publish_copy.md before delivery.
 """
 
 from __future__ import annotations
@@ -68,6 +72,19 @@ BANNED_GROUPS: dict[str, list[str]] = {
         "原因如下：",
         "第一点：",
         "第二点：",
+    ],
+    "exam_style_appreciation": [
+        "开篇一个",
+        "诗眼落在",
+        "全藏在",
+        "过片之后",
+        "颈联",
+        "尾联",
+        "以动衬静",
+        "以物自比",
+        "几何构图",
+        "典故收束全诗",
+        "表现了作者",
     ],
 }
 
@@ -153,13 +170,32 @@ def cmd_video(args: argparse.Namespace) -> int:
         issues.append("missing_video_stream")
     else:
         w, h = int(v_stream.get("width", 0)), int(v_stream.get("height", 0))
-        if (w, h) != (tokens["video"]["width"], tokens["video"]["height"]):
-            issues.append(f"resolution_mismatch:{w}x{h}!=1920x1080")
+        vt = tokens["video"]
+        if (w, h) != (vt["width"], vt["height"]):
+            issues.append(f"resolution_mismatch:{w}x{h}!={vt['width']}x{vt['height']}")
+        fr = str(v_stream.get("r_frame_rate") or "0/1")
+        try:
+            num, _, den = fr.partition("/")
+            fps_val = float(num) / float(den or 1)
+        except (ValueError, ZeroDivisionError):
+            fps_val = 0.0
+        if abs(fps_val - float(vt.get("fps", 30))) > 0.01:
+            issues.append(f"fps_mismatch:{fr}!={vt.get('fps', 30)}")
+        if vt.get("codec") and v_stream.get("codec_name") != vt["codec"]:
+            issues.append(f"codec_mismatch:{v_stream.get('codec_name')}!={vt['codec']}")
+        if vt.get("pix_fmt") and v_stream.get("pix_fmt") != vt["pix_fmt"]:
+            issues.append(f"pix_fmt_mismatch:{v_stream.get('pix_fmt')}!={vt['pix_fmt']}")
 
     lufs = {"input_i": None, "input_tp": None, "input_lra": None}
     if not a_stream:
         issues.append("missing_audio_stream")
     else:
+        mt_fmt = (tokens.get("audio_cctv1_locked") or {}).get("master_targets") or {}
+        want_sr, want_ch = int(mt_fmt.get("sample_rate", 48000)), int(mt_fmt.get("channels", 2))
+        if int(a_stream.get("sample_rate") or 0) != want_sr:
+            issues.append(f"sample_rate_mismatch:{a_stream.get('sample_rate')}!={want_sr}")
+        if int(a_stream.get("channels") or 0) != want_ch:
+            issues.append(f"channels_mismatch:{a_stream.get('channels')}!={want_ch}")
         lufs = _measure_lufs(path)
         aud_cfg = tokens.get("audio") or {}
         if "final_mix_target_lufs" in aud_cfg:
@@ -186,6 +222,7 @@ def cmd_video(args: argparse.Namespace) -> int:
             "height": v_stream.get("height") if v_stream else None,
             "r_frame_rate": v_stream.get("r_frame_rate") if v_stream else None,
             "codec": v_stream.get("codec_name") if v_stream else None,
+            "pix_fmt": v_stream.get("pix_fmt") if v_stream else None,
         },
         "audio": {
             "sample_rate": a_stream.get("sample_rate") if a_stream else None,
@@ -239,6 +276,88 @@ def cmd_contact_sheet(args: argparse.Namespace) -> int:
 
     shutil.rmtree(tmp_dir, ignore_errors=True)
     print(json.dumps({"status": "passed", "output": str(out_path), "rows": len(row_imgs)}, ensure_ascii=False))
+    return 0
+
+
+IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+SHEET_LABEL_FONT = SKILL_ROOT / "assets" / "fonts" / "LXGWWenKai-Regular.ttf"
+
+
+def _expand_images(items: list[str]) -> list[Path]:
+    """Accept files, directories, or glob patterns (PowerShell does not expand globs for argv)."""
+    found: list[Path] = []
+    for item in items:
+        p = Path(item)
+        if p.is_dir():
+            found.extend(sorted(q for q in p.iterdir() if q.suffix.lower() in IMG_EXTS))
+        elif p.is_file():
+            found.append(p)
+        else:
+            parent = p.parent if str(p.parent) not in ("", ".") else Path(".")
+            found.extend(sorted(q for q in parent.glob(p.name) if q.suffix.lower() in IMG_EXTS))
+    seen: set[Path] = set()
+    unique: list[Path] = []
+    for p in found:
+        key = p.resolve()
+        if key not in seen:
+            seen.add(key)
+            unique.append(p)
+    return unique
+
+
+def cmd_keyframe_sheet(args: argparse.Namespace) -> int:
+    """Build character_face_qa.png (with --reference char sheet) or all_keyframes_qa.png for visual QA before I2V."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    ref = Path(args.reference) if args.reference else None
+    if ref is not None and not ref.is_file():
+        print(json.dumps({"status": "error", "message": f"Reference not found: {ref}"}, ensure_ascii=False))
+        return 2
+    imgs = _expand_images(args.inputs)
+    if ref is not None:
+        imgs = [p for p in imgs if p.resolve() != ref.resolve()]
+    if not imgs:
+        print(json.dumps({"status": "error", "message": "No input images found"}, ensure_ascii=False))
+        return 2
+
+    tw = int(args.tile_width)
+    th = round(tw * 9 / 16)
+    label_h, gap = 34, 8
+    bg, cell_bg = (10, 13, 15), (18, 23, 25)
+    try:
+        font = ImageFont.truetype(str(SHEET_LABEL_FONT), 20)
+    except OSError:
+        font = ImageFont.load_default()
+
+    entries = ([(ref, True)] if ref is not None else []) + [(p, False) for p in imgs]
+    cells = []
+    for path, is_ref in entries:
+        im = Image.open(path).convert("RGB")
+        im.thumbnail((tw, th), Image.Resampling.LANCZOS)
+        cell = Image.new("RGB", (tw, th + label_h), cell_bg)
+        cell.paste(im, ((tw - im.width) // 2, (th - im.height) // 2))
+        draw = ImageDraw.Draw(cell)
+        draw.text((10, th + 6), ("REF  " if is_ref else "") + path.name, fill=(242, 181, 120) if is_ref else (236, 232, 222), font=font)
+        if is_ref:
+            draw.rectangle([0, 0, tw - 1, th + label_h - 1], outline=(188, 62, 58), width=4)
+        cells.append(cell)
+
+    cols = max(1, min(int(args.cols), len(cells)))
+    rows = -(-len(cells) // cols)
+    sheet = Image.new("RGB", (cols * tw + (cols + 1) * gap, rows * (th + label_h) + (rows + 1) * gap), bg)
+    for i, cell in enumerate(cells):
+        r, c = divmod(i, cols)
+        sheet.paste(cell, (gap + c * (tw + gap), gap + r * (th + label_h + gap)))
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out)
+    print(json.dumps({
+        "status": "built",
+        "output": str(out),
+        "reference": str(ref) if ref else None,
+        "tiles": len(cells),
+        "next": "Visually inspect the sheet; regenerate any keyframe with face or style drift before I2V.",
+    }, ensure_ascii=False))
     return 0
 
 
@@ -314,13 +433,12 @@ def cmd_polyphone(args: argparse.Namespace) -> int:
     for rule in glossary.get("rules", []):
         pat = rule["pattern"]
         rep = rule["replacement"]
-        # Skip if already annotated with <...|...>
-        if pat in updated and rep not in updated:
-            # Replace only bare occurrences not already inside <...|...>
-            new_text, count = re.subn(rf"(?<!<){re.escape(pat)}(?!\|)", rep, updated)
-            if count > 0:
-                updated = new_text
-                applied.append({"pattern": pat, "replacement": rep, "count": str(count), "note": rule.get("note", "")})
+        # Annotate every remaining bare occurrence; annotated forms (e.g. 同<行|XING2>) no longer contain the bare pattern,
+        # so partially annotated scripts are completed instead of skipped.
+        new_text, count = re.subn(rf"(?<!<){re.escape(pat)}(?!\|)", rep, updated)
+        if count > 0:
+            updated = new_text
+            applied.append({"pattern": pat, "replacement": rep, "count": str(count), "note": rule.get("note", "")})
     # Also scan for unannotated high-risk ambiguous polyphone chars outside <...|...>
     stripped = re.sub(r"<[^>]+>", "", updated)
     watch_chars = ["行", "泊", "塞", "单", "重", "还", "朝", "乐", "骑", "数", "属", "都", "燕", "长", "着"]
@@ -347,8 +465,77 @@ def cmd_polyphone(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_publish_kit(args: argparse.Namespace) -> int:
+    from PIL import Image
+
+    pk_dir = Path(args.publish_kit_dir)
+    if not pk_dir.is_dir():
+        print(json.dumps({"status": "error", "message": f"Publish kit directory not found: {pk_dir}"}, ensure_ascii=False))
+        return 2
+
+    tokens = load_tokens()
+    pk_cfg = tokens.get("publish_kit", {})
+    banned_brands = pk_cfg.get("banned_public_studio_names", ["追光", "Light Chaser", "Pixar", "Ghibli"])
+    issues: list[str] = []
+
+    # 1. Verify mandatory cover dimensions (at least two 1920x1080 16:9 covers + one 1080x1440 3:4 vertical cover)
+    covers: list[dict[str, Any]] = []
+    n_16x9 = 0
+    n_3x4 = 0
+    for p in sorted(pk_dir.iterdir()):
+        if not p.is_file() or p.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
+            continue
+        with Image.open(p) as im:
+            w, h = im.size
+        covers.append({"file": p.name, "width": w, "height": h, "bytes": p.stat().st_size})
+        if (w, h) == (1920, 1080):
+            n_16x9 += 1
+        elif (w, h) == (1080, 1440):
+            n_3x4 += 1
+
+    if n_16x9 < 2:
+        issues.append(f"Expected >=2 16:9 covers (1920x1080) for A/B testing; found {n_16x9}")
+    if n_3x4 < 1:
+        issues.append(f"Expected >=1 3:4 vertical cover (1080x1440) for mobile/Xiaohongshu; found {n_3x4}")
+
+    # 2. Verify publish_copy.md presence, platform coverage, chapters, and brand/resolution honesty
+    copy_p = pk_dir / pk_cfg.get("copy_file", "publish_copy.md")
+    if not copy_p.is_file():
+        issues.append(f"Missing required multi-platform copy file: {copy_p.name}")
+        copy_text = ""
+    else:
+        copy_text = copy_p.read_text(encoding="utf-8")
+        low = copy_text.lower()
+        if not ("bilibili" in low or "b站" in low):
+            issues.append("publish_copy.md missing Bilibili section")
+        if "youtube" not in low:
+            issues.append("publish_copy.md missing YouTube section")
+        if not ("小红书" in copy_text or "视频号" in copy_text):
+            issues.append("publish_copy.md missing Xiaohongshu / WeChat Channels section")
+        chapters = re.findall(r"(?m)^\s*0?0:00\b", copy_text)
+        if not chapters:
+            issues.append("publish_copy.md missing 00:00 / 0:00 chapter start timestamp")
+        for b in banned_brands:
+            if b.lower() in low:
+                issues.append(f"publish_copy.md contains forbidden public studio/brand reference '{b}'")
+        if args.master_height < 2160 and re.search(r"\b4k\b", low):
+            issues.append(f"publish_copy.md claims '4K' but master_height is {args.master_height}p")
+
+    report = {
+        "status": "passed" if not issues else "failed",
+        "publish_kit_dir": str(pk_dir),
+        "covers": covers,
+        "count_16x9": n_16x9,
+        "count_3x4": n_3x4,
+        "copy_file_present": copy_p.is_file(),
+        "issues": issues,
+    }
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if not issues else 1
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Poetry 2D Video Consistency Validator")
+    parser = argparse.ArgumentParser(description="Poetry Video Consistency Validator")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_script = sub.add_parser("script", help="Screen narration script")
@@ -369,10 +556,23 @@ def main() -> int:
     p_video.add_argument("video")
     p_video.set_defaults(func=cmd_video)
 
-    p_cs = sub.add_parser("contact-sheet", help="Build cross-route or cross-episode visual comparison sheet")
+    p_cs = sub.add_parser("contact-sheet", help="Build cross-episode visual comparison sheet from rendered videos")
     p_cs.add_argument("--inputs", nargs="+", required=True)
     p_cs.add_argument("--output", required=True)
     p_cs.set_defaults(func=cmd_contact_sheet)
+
+    p_ks = sub.add_parser("keyframe-sheet", help="Build face-likeness / whole-storyboard QA sheet from keyframe images")
+    p_ks.add_argument("--inputs", nargs="+", required=True, help="Image files, directories, or glob patterns")
+    p_ks.add_argument("--reference", default=None, help="Character sheet shown first (for character_face_qa.png)")
+    p_ks.add_argument("--output", required=True)
+    p_ks.add_argument("--cols", type=int, default=4)
+    p_ks.add_argument("--tile-width", type=int, default=480)
+    p_ks.set_defaults(func=cmd_keyframe_sheet)
+
+    p_pk = sub.add_parser("publish-kit", help="Audit mandatory 16:9 A/B + 3:4 covers and publish_copy.md")
+    p_pk.add_argument("publish_kit_dir")
+    p_pk.add_argument("--master-height", type=int, default=1080, help="Master vertical resolution for resolution-claim check (default 1080)")
+    p_pk.set_defaults(func=cmd_publish_kit)
 
     args = parser.parse_args()
     return args.func(args)

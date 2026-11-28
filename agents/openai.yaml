@@ -1,6 +1,6 @@
 interface:
-  display_name: "Poetry 2D Video Production"
-  short_description: "Exquisite 16:9 New Song Dynasty gongbi 2D classical Chinese poetry explainer videos with strict multi-episode consistency"
-  default_prompt: "Use $poetry-video-production to plan, calibrate, or produce a consistent 16:9 New Song Dynasty silk gongbi classical Chinese poetry appreciation video."
+  display_name: "Poetry Video Production"
+  short_description: "Exquisite 16:9 Light Chaser 3D Guofeng classical Chinese poetry appreciation videos with strict cross-episode consistency"
+  default_prompt: "Use $poetry-video-production to plan, produce, or review a consistent 16:9 Light Chaser 3D Guofeng classical Chinese poetry appreciation video."
 policy:
   allow_implicit_invocation: true

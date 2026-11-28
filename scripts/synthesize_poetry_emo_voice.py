@@ -6,6 +6,10 @@ with local IndexTTS-2.5 + QwenEmotion (`qwen0.6bemo4-merge`) for sentence-by-sen
 emotional direction AND deterministic native `<字|PINYIN>` polyphone override.
 
 Clean Hanzi captions (.srt) are emitted automatically with all `<字|PINYIN>` tags stripped.
+
+Polyphone patch flow: use the same dry anchor as `spk_prompt`, set `"skip_polish": true` on the job, then
+reference the output as `patch_wav` on the matching segment of the dual-register voice plan so the patch
+receives the identical role DSP and timeline placement.
 """
 from __future__ import annotations
 
@@ -147,7 +151,12 @@ def synthesize_batch(plan_path: Path) -> None:
 
             raw_cat = td_p / "raw_cat.wav"
             timings = concat_with_gaps(parts, raw_cat)
-            stats = polish_voice(raw_cat, out_wav)
+            if job.get("skip_polish"):
+                # Raw 48 kHz mono for `patch_wav` in synthesize_cctv_dual_register.py, which applies the role DSP
+                shutil.copy2(raw_cat, out_wav)
+                stats = {}
+            else:
+                stats = polish_voice(raw_cat, out_wav)
             total_dur = wav_duration(out_wav)
 
             if out_srt:

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Unified Golden Master Episode Builder for poetry-video-production (`v1.2`).
+"""Unified Golden Master Episode Builder for poetry-video-production (`v2.1`).
 
 Reads an episode manifest JSON (`episode_manifest.json`) + synthesized CCTV-1 dual-register
 voice summary (`voice_summary.json`), then automatically:
   1. Stabilizes (2-pass vidstab smoothing=30) & fluid-conforms (framerate=30 sub-frame blend)
      all LTX-2 living clips to exact voice-driven beat spans with 0.80s xfade dissolves.
-  2. Builds an optional narrative-shaped ambience bed (e.g., rain fading out at sunset,
-     midnight river/temple ambience, or soft frontier desert wind).
+  2. Builds an optional ambience bed (`ambience`: rain | midnight_river | frontier_wind), optionally
+     fading out at a story beat (`ambience_fade_out_beat`, legacy alias `rain_stop_beat`).
+Manifest schema: assets/episode-template.json (voice plan: assets/voice-plan-template.json).
   3. Generates the complete HyperFrames project (`index.html`, `scroll-atmosphere.html`,
      `poetry-overlays.html` INCLUDING the mandatory 6.5s Full-Poem Closing Showcase Card,
      and `captions.html` strictly synced to actual voice segment timestamps).
@@ -41,6 +42,7 @@ GSAP_SRC = (
 )
 FONTS_SRC = SKILL_ROOT / "assets" / "fonts"
 CHECK_SCRIPT = SKILL_ROOT / "scripts" / "check_consistency.py"
+AMBIENCE_KINDS = ("rain", "midnight_river", "frontier_wind")
 
 
 def split_clean_captions(text: str, start: float, end: float, is_poem: bool, max_chars: int = 21) -> list[dict]:
@@ -86,6 +88,8 @@ def split_clean_captions(text: str, start: float, end: float, is_poem: bool, max
 
 def build_ambience_wav(out_wav: Path, kind: str, dur_s: float, fade_zero_at: float | None = None, sr: int = 48000) -> None:
     """Synthesize subtle commercial-safe natural ambience bed (rain, midnight_river, or frontier_wind)."""
+    if kind not in AMBIENCE_KINDS:
+        raise ValueError(f"Unknown ambience '{kind}'; expected one of {AMBIENCE_KINDS}")
     n = int(dur_s * sr)
     freqs = np.fft.rfftfreq(n, d=1.0 / sr)
     t = np.arange(n, dtype=np.float32) / sr
@@ -112,12 +116,12 @@ def build_ambience_wav(out_wav: Path, kind: str, dur_s: float, fade_zero_at: flo
         return sig * gain
 
     L, R = make_ch(4001), make_ch(4002)
-    if kind == "rain" and fade_zero_at:
-        env = np.interp(
-            t,
-            [0.0, 1.8, 12.0, 24.0, max(28.0, fade_zero_at - 18.0), max(30.0, fade_zero_at - 4.0), fade_zero_at, dur_s],
-            [0.0, 0.36, 0.48, 0.95, 0.90, 0.30, 0.0, 0.0],
-        ).astype(np.float32)
+    if fade_zero_at:
+        # Any ambience kind can fade out at a story beat (monotonic breakpoints even for very early fades)
+        f = float(min(max(fade_zero_at, 1.0), dur_s))
+        fi = min(2.0, f * 0.3)
+        fo = max(fi + 0.01, f - 4.0)
+        env = np.interp(t, [0.0, fi, fo, f, max(f + 0.01, dur_s)], [0.0, 1.0, 1.0, 0.0, 0.0]).astype(np.float32)
     else:
         env = np.interp(t, [0.0, 2.0, max(3.0, dur_s - 3.5), dur_s], [0.0, 1.0, 1.0, 0.0]).astype(np.float32)
 
@@ -187,20 +191,22 @@ def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], tota
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
     for p in conformed:
         cmd += ["-i", str(p)]
-    fparts = []
-    cum = clip_durs[0]
-    cur = "[0:v]"
-    for i in range(1, len(conformed)):
-        offset = cum - xfade_d
-        out_lbl = f"[v{i}]" if i < len(conformed) - 1 else "[vout]"
-        fparts.append(f"{cur}[{i}:v]xfade=transition=fade:duration={xfade_d:.2f}:offset={offset:.4f}{out_lbl}")
-        cum = offset + clip_durs[i]
-        cur = out_lbl
+    if len(conformed) == 1:
+        cmd += ["-map", "0:v"]
+    else:
+        fparts = []
+        cum = clip_durs[0]
+        cur = "[0:v]"
+        for i in range(1, len(conformed)):
+            offset = cum - xfade_d
+            out_lbl = f"[v{i}]" if i < len(conformed) - 1 else "[vout]"
+            fparts.append(f"{cur}[{i}:v]xfade=transition=fade:duration={xfade_d:.2f}:offset={offset:.4f}{out_lbl}")
+            cum = offset + clip_durs[i]
+            cur = out_lbl
+        cmd += ["-filter_complex", ";".join(fparts), "-map", "[vout]"]
 
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     cmd += [
-        "-filter_complex", ";".join(fparts),
-        "-map", "[vout]",
         "-t", f"{total_dur:.3f}",
         "-r", "30", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         str(out_mp4),
@@ -235,6 +241,7 @@ def write_hyperframes_project(
     has_amb = bool(manifest.get("ambience"))
     amb_dur = float(manifest.get("ambience_dur_s", total_dur))
     amb_vol = float(manifest.get("ambience_volume", 0.20))
+    bgm_vol = float(manifest.get("bgm_volume", 0.17))
 
     # --- 1. index.html ---
     amb_tag = ""
@@ -294,7 +301,7 @@ def write_hyperframes_project(
       <div id="end-ink-veil" data-layout-ignore></div>
 
       <audio id="audio-narration" class="clip" src="assets/audio/voice_stereo.wav" data-start="{voice_offset:.3f}" data-duration="{voice_dur:.3f}" data-track-index="5" data-volume="1.0"></audio>
-      <audio id="audio-bgm" class="clip" src="assets/audio/bgm.wav" data-start="0" data-duration="{total_dur:.3f}" data-track-index="6" data-volume="0.17" data-fade-in="1.2" data-fade-out="3.4"></audio>{amb_tag}
+      <audio id="audio-bgm" class="clip" src="assets/audio/bgm.wav" data-start="0" data-duration="{total_dur:.3f}" data-track-index="6" data-volume="{bgm_vol:.2f}" data-fade-in="1.2" data-fade-out="3.4"></audio>{amb_tag}
     </div>
     <script>
       const rootTl = gsap.timeline({{ paused: true }});
@@ -919,8 +926,9 @@ def main() -> int:
         )
     if manifest.get("ambience"):
         fade_zero = None
-        if manifest.get("rain_stop_beat"):
-            rb = int(manifest["rain_stop_beat"])
+        fade_beat = manifest.get("ambience_fade_out_beat") or manifest.get("rain_stop_beat")
+        if fade_beat:
+            rb = int(fade_beat)
             fade_zero = beat_ranges[rb - 1][0] + 1.2
             manifest["ambience_dur_s"] = round(fade_zero + 2.0, 2)
         else:
@@ -1015,6 +1023,8 @@ def main() -> int:
             d_cmd += ["--audio-dir", str(manifest["audio_dir"])]
         if manifest.get("keyframes_dir"):
             d_cmd += ["--keyframes-dir", str(manifest["keyframes_dir"])]
+        if manifest.get("publish_kit_dir") and Path(manifest["publish_kit_dir"]).is_dir():
+            d_cmd += ["--publish-kit-dir", str(manifest["publish_kit_dir"])]
         proc = subprocess.run(d_cmd, capture_output=True, text=True, encoding="utf-8", check=True)
         try:
             delivery_info = json.loads(proc.stdout)

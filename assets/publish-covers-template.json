@@ -1,0 +1,51 @@
+{
+  "_notes": [
+    "Input for scripts/build_publish_covers.py --spec. Keys starting with _ are ignored.",
+    "Relative paths resolve from this spec file's directory.",
+    "SourceHanSerifSC-Heavy.ttf lines (verse_col_1/2, hook_line_1/2, bottom_line_1/2) MUST be pure Hanzi (no spaces, middots, digits, or Latin) to prevent subset tofu boxes.",
+    "NEVER put third-party studio or benchmark names in public cover text or badges.",
+    "For cover_vertical, choose a keyframe with open sky/mist headroom across the top 35% so top typography never touches the poet's face or headwear."
+  ],
+  "schema_version": "2.2.0",
+  "output_dir": "<episode_dir>/publish_kit",
+  "episode_label": "EP0X",
+  "title": "<诗题>",
+  "author": "<朝代>·<作者>",
+  "seal": "<雅号两字>",
+  "cover_a": {
+    "keyframe": "<episode_dir>/keyframes/<opening_or_signature_kf.jpg>",
+    "output_name": "cover_16x9_A_<scene_slug>.jpg",
+    "side": "right",
+    "dark_theme": false,
+    "crop_cx": 0.35,
+    "crop_cy": 0.50,
+    "badge": "古诗词赏析 · EP0X",
+    "verse_col_1": "<七言或五言名句纯汉字>",
+    "verse_col_2": "<次句纯汉字>",
+    "accent_indices_1": [2, 3],
+    "accent_indices_2": [6]
+  },
+  "cover_b": {
+    "keyframe": "<episode_dir>/keyframes/<emotional_portrait_kf.jpg>",
+    "output_name": "cover_16x9_B_<emotion_slug>.jpg",
+    "text_side": "left",
+    "crop_cx": 0.60,
+    "crop_cy": 0.45,
+    "badge": "国风动画 · 古诗词赏析 EP0X",
+    "meta_line": "<朝代>·<作者>  |  <公元年份>·<地名>",
+    "hook_line_1": "<高共鸣短钩子纯汉字>",
+    "hook_line_2": "<点睛名句纯汉字>",
+    "tagline": "全诗朗诵 + 娓娓细讲 · <一句克制副标题>"
+  },
+  "cover_vertical": {
+    "keyframe": "<episode_dir>/keyframes/<wide_open_sky_kf.jpg>",
+    "output_name": "cover_3x4_vertical.jpg",
+    "top_dark": false,
+    "crop_cx": 0.50,
+    "crop_cy": 0.52,
+    "subtitle": "<朝代>·<作者>  |  古诗词赏析 EP0X",
+    "bottom_line_1": "<核心名句一纯汉字>",
+    "bottom_line_2": "<核心名句二纯汉字>",
+    "bottom_quote": "<完整首联或名联，可含中文逗号>"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "_notes": [
+    "Input for scripts/gen_qwen21_keyframes.py --spec.",
+    "style_anchor is the channel's character-free 3D Guofeng frame (image_1 for every shot); keep it in the channel workspace, not in the skill.",
+    "use_char=true shots also attach char_sheet as image_2; scenic shots must set use_char=false.",
+    "Bootstrapping the character sheet: omit char_sheet, use one shot with use_char=false and a 3-view turnaround prompt, approve it, then reference it here.",
+    "Keys starting with _ are ignored by the script."
+  ],
+  "style_anchor": "<channel_dir>/style_anchor.jpg",
+  "char_sheet": "<episode_dir>/char_sheet_<poet>.jpg",
+  "out_dir": "<episode_dir>/keyframes",
+  "shots": [
+    {
+      "key": "kf01_opening_wide",
+      "use_char": false,
+      "seed": 108201,
+      "prompt": "Light Chaser theatrical 3D Guofeng animated film still, <establishing landscape for the poem>, soft natural daylight through mist, shallow depth of field, open luminous sky on the right third, full-bleed 16:9"
+    },
+    {
+      "key": "kf02_poet_action",
+      "use_char": true,
+      "seed": 108202,
+      "prompt": "Light Chaser theatrical 3D Guofeng animated film still, the poet from image_2 <physically enacting the verse>, matte woven robes, same face and costume as image_2, cinematic medium shot, full-bleed 16:9"
+    },
+    {
+      "key": "kf_finale_horizon",
+      "use_char": false,
+      "seed": 108299,
+      "prompt": "Light Chaser theatrical 3D Guofeng animated film still, serene wide horizon matching the poem's closing mood, calm open sky, steady composition, full-bleed 16:9"
+    }
+  ]
+}
