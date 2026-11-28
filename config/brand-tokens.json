@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.3.0",
+  "schema_version": "2.3.1",
   "opening_structure": "full_poem_first_then_appreciation",
   "editions": {
     "required_editions": ["appreciation", "recitation"],
@@ -43,6 +43,16 @@
       "几何构图",
       "典故收束全诗",
       "表现了作者"
+    ],
+    "banned_cheap_transitions": [
+      "刚刚这首",
+      "刚才这首",
+      "上面这首",
+      "刚才那首",
+      "下面我们",
+      "接下来我们",
+      "接下来一起",
+      "下面一起"
     ]
   },
   "zero_loop_policy": {
@@ -91,6 +101,7 @@
     "ltx2_default_frames": 241,
     "ltx2_max_frames": 321,
     "ltx2_img_compression": 18,
+    "ltx2_vae_temporal_single_chunk": true,
     "ltx2_colab_base_res": [960, 544],
     "ltx2_colab_upscaled_res": [1920, 1088],
     "ltx2_local_base_res": [768, 448],
@@ -110,6 +121,8 @@
         "max_judder_prominence": 10.0,
         "min_judder_amp": 0.15,
         "max_dup_frame_ratio": 0.05,
+        "max_twos_run": 5,
+        "max_hitch_px": 0.75,
         "warn_shake_rms_px": 0.8,
         "warn_wobble_rms_px": 1.2
       }
@@ -198,6 +211,6 @@
     "visual_inspection_required": true,
     "banned_public_studio_names": ["追光", "Light Chaser", "LightChaser", "皮克斯", "Pixar", "吉卜力", "Ghibli"],
     "copy_file": "publish_copy.md",
-    "mandatory_platforms": ["Bilibili", "YouTube", "小红书/微信视频号"]
+    "mandatory_platforms": ["抖音/西瓜/头条", "Bilibili", "小红书/微信视频号"]
   }
 }

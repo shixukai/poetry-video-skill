@@ -36,8 +36,18 @@ from aipipe import compute, config as aipipe_config  # noqa: E402
 DEFAULT_NEGATIVE = (
     "text, chinese characters, calligraphy, watermark, seal stamp, border, frame, "
     "scene cut, camera jump, morphing face, extra limbs, live-action photo, greasy plastic skin, "
-    "oversaturated neon, blurry, flicker, distorted anatomy"
+    "oversaturated neon, blurry, flicker, distorted anatomy, "
+    "stop motion, animated on twos, low framerate, choppy, stutter, frame skip"
 )
+
+
+def resolve_temporal_size(length: int, requested: int = 0, vram_gb: float = 80.0) -> int:
+    """Ensure causal 3D VAE decodes the full clip in ONE temporal chunk (eliminates 56-frame seam hitches)."""
+    if requested > 0:
+        return int(requested)
+    aligned = ((int(length) + 63) // 64) * 64
+    floor = 512 if vram_gb >= 24.0 else 256
+    return max(floor, aligned)
 
 
 def build_ltx2_i2v_graph(
@@ -53,6 +63,8 @@ def build_ltx2_i2v_graph(
     seed: int = 1082,
     strength: float = 0.95,
     img_compression: int = 18,
+    temporal_size: int = 0,
+    temporal_overlap: int = 24,
     upscale: bool = True,
     prefix: str = "poetry/ltx2_i2v",
 ) -> dict[str, Any]:
@@ -141,10 +153,18 @@ def build_ltx2_i2v_graph(
         })
         decode_src = "26"
 
+    eff_temporal = resolve_temporal_size(length, temporal_size)
     graph.update({
         "16": {
             "class_type": "VAEDecodeTiled",
-            "inputs": {"samples": [decode_src, 0], "vae": ["1", 2], "tile_size": 512, "overlap": 64, "temporal_size": 64, "temporal_overlap": 8},
+            "inputs": {
+                "samples": [decode_src, 0],
+                "vae": ["1", 2],
+                "tile_size": 512,
+                "overlap": 64,
+                "temporal_size": eff_temporal,
+                "temporal_overlap": int(temporal_overlap),
+            },
         },
         "17": {"class_type": "LTXVAudioVAEDecode", "inputs": {"samples": [decode_src, 1], "audio_vae": ["7", 0]}},
         "18": {"class_type": "CreateVideo", "inputs": {"images": ["16", 0], "fps": float(fps), "audio": ["17", 0]}},
@@ -251,6 +271,10 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=1082)
     ap.add_argument("--strength", type=float, default=0.95)
     ap.add_argument("--img-compression", type=int, default=18)
+    ap.add_argument("--temporal-size", type=int, default=0,
+                    help="VAEDecodeTiled temporal chunk size (0 = auto >= length for single-chunk decode with zero 56-frame seam hitches)")
+    ap.add_argument("--temporal-overlap", type=int, default=24,
+                    help="VAEDecodeTiled temporal overlap when --temporal-size splits a clip (default 24)")
     ap.add_argument("--no-upscale", action="store_true")
     ap.add_argument("--unload", action="store_true", help="Unload checkpoint from VRAM after this shot (default: keep cached for multi-shot speed)")
     ap.add_argument("--timeout", type=float, default=900.0)
@@ -326,6 +350,11 @@ def main() -> int:
     sub = up_meta.get("subfolder") or ""
     up_ref = f"{sub}/{up_meta['name']}" if sub else up_meta["name"]
 
+    eff_temporal_size = resolve_temporal_size(
+        args.length,
+        args.temporal_size,
+        vram_gb=float(resolved.vram_total_gb or (80.0 if resolved.is_remote else 16.0)),
+    )
     raw_graph = build_ltx2_i2v_graph(
         models,
         up_ref,
@@ -337,6 +366,8 @@ def main() -> int:
         seed=args.seed,
         strength=args.strength,
         img_compression=args.img_compression,
+        temporal_size=eff_temporal_size,
+        temporal_overlap=args.temporal_overlap,
         upscale=not args.no_upscale,
         prefix=f"poetry/{args.output.stem}",
     )
@@ -378,6 +409,7 @@ def main() -> int:
         "elapsed_s": elapsed,
         "frames": args.length,
         "fps": args.fps,
+        "temporal_size": eff_temporal_size,
     }, ensure_ascii=False))
     return 0
 

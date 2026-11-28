@@ -87,6 +87,16 @@ BANNED_GROUPS: dict[str, list[str]] = {
         "典故收束全诗",
         "表现了作者",
     ],
+    "cheap_transition": [
+        "刚刚这首",
+        "刚才这首",
+        "上面这首",
+        "刚才那首",
+        "下面我们",
+        "接下来我们",
+        "接下来一起",
+        "下面一起",
+    ],
 }
 
 
@@ -333,6 +343,30 @@ def measure_motion(path: Path, *, wobble: bool = True, max_seconds: float | None
     scale = 1920.0 / _MOTION_W
     win = np.outer(np.hanning(_MOTION_H), np.hanning(_MOTION_W)).astype(np.float32)
     g = np.array([_phase_shift(F[i], F[i - 1], win) for i in range(1, n)])
+    g_px = g * scale
+    if len(g_px) >= 5:
+        hitch = np.sqrt(((g_px[2:-2] - 0.5 * (g_px[:-4] + g_px[4:])) ** 2).sum(axis=1))
+        max_hitch = float(hitch.max())
+        hitch_frame = int(np.argmax(hitch)) + 3
+    else:
+        max_hitch, hitch_frame = 0.0, 0
+
+    # Local animated-on-twos detector: consecutive alternating high/near-static MAD transitions
+    # catches localized 12fps bursts in character motion even when the rest of the clip is quiet.
+    alt: list[tuple[bool, bool]] = []
+    for i in range(1, len(d)):
+        hi, lo = float(max(d[i], d[i - 1])), float(min(d[i], d[i - 1]))
+        alt.append(((hi >= 0.65) and (lo / (hi + 1e-6) < 0.35), bool(d[i] > d[i - 1])))
+    max_twos_run, cur_run, twos_frame = 0, 0, 0
+    for i, (is_drop, up) in enumerate(alt):
+        if is_drop and (cur_run == 0 or up != alt[i - 1][1]):
+            cur_run += 1
+            if cur_run > max_twos_run:
+                max_twos_run = cur_run
+                twos_frame = i + 2
+        else:
+            cur_run = 1 if is_drop else 0
+
     traj = np.cumsum(g, axis=0)
     hf = traj - _gauss_smooth(traj, fps * 0.25)
     shake = float(np.sqrt((hf ** 2).sum(axis=1).mean()) * scale)
@@ -359,6 +393,10 @@ def measure_motion(path: Path, *, wobble: bool = True, max_seconds: float | None
         "judder_hz": round(judder_hz, 2),
         "judder_prominence": round(judder_prom, 2),
         "dup_frame_ratio": round(dup_ratio, 3),
+        "max_twos_run": int(max_twos_run),
+        "twos_frame": int(twos_frame),
+        "max_hitch_px": round(max_hitch, 3),
+        "hitch_frame": int(hitch_frame),
         "shake_rms_px": round(shake, 3),
         "wobble_rms_px": None if wob is None else round(wob, 3),
     }
@@ -369,6 +407,8 @@ def _motion_limits(tokens: dict[str, Any]) -> dict[str, float]:
         "max_judder_prominence": 10.0,
         "min_judder_amp": 0.15,
         "max_dup_frame_ratio": 0.05,
+        "max_twos_run": 5,
+        "max_hitch_px": 0.75,
         "warn_shake_rms_px": 0.8,
         "warn_wobble_rms_px": 1.2,
     }
@@ -388,6 +428,16 @@ def evaluate_motion(m: dict[str, Any], lim: dict[str, float], expect_fps: float 
         )
     if m["dup_frame_ratio"] > lim["max_dup_frame_ratio"]:
         issues.append(f"duplicate_frames:{m['dup_frame_ratio']} > {lim['max_dup_frame_ratio']} (pulldown/freeze stutter)")
+    if m.get("max_twos_run", 0) > lim["max_twos_run"]:
+        issues.append(
+            f"half_rate_twos:run={m['max_twos_run']} around f{m.get('twos_frame', 0)} > {int(lim['max_twos_run'])} "
+            "(localized animated-on-twos stutter; regenerate at 30fps with new seed)"
+        )
+    if m.get("max_hitch_px", 0.0) > lim["max_hitch_px"]:
+        issues.append(
+            f"velocity_hitch:{m['max_hitch_px']}px at f{m.get('hitch_frame', 0)} > {lim['max_hitch_px']}px "
+            "(sudden brake/jump or VAEDecodeTiled temporal seam; use temporal_size>=length or regenerate)"
+        )
     if m["shake_rms_px"] > lim["warn_shake_rms_px"]:
         warnings.append(f"global_shake:{m['shake_rms_px']}px > {lim['warn_shake_rms_px']}px (consider stabilize=tripod or regenerate)")
     if m.get("wobble_rms_px") is not None and m["wobble_rms_px"] > lim["warn_wobble_rms_px"]:
@@ -692,12 +742,8 @@ def cmd_publish_kit(args: argparse.Namespace) -> int:
     else:
         copy_text = copy_p.read_text(encoding="utf-8")
         low = copy_text.lower()
-        if not ("bilibili" in low or "b站" in low):
-            issues.append("publish_copy.md missing Bilibili section")
-        if "youtube" not in low:
-            issues.append("publish_copy.md missing YouTube section")
-        if not ("小红书" in copy_text or "视频号" in copy_text):
-            issues.append("publish_copy.md missing Xiaohongshu / WeChat Channels section")
+        if not ("抖音" in copy_text or "头条" in copy_text or "西瓜" in copy_text):
+            issues.append("publish_copy.md missing Douyin / Xigua / Toutiao section")
         chapters = re.findall(r"(?m)^\s*0?0:00\b", copy_text)
         if not chapters:
             issues.append("publish_copy.md missing 00:00 / 0:00 chapter start timestamp")

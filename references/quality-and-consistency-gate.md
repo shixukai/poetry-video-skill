@@ -3,8 +3,8 @@
 Before staging or releasing ANY episode, EVERY gate below MUST pass:
 
 1. **Script, Structure & Polyphone Gate:**
-   - Verified `3.50 s` breathing curtain-raiser → uninterrupted **Full-Poem Opening Recitation First** → explicit **WHO / WHEN / WHY** bridge into warm storytelling appreciation.
-   - `python scripts/check_consistency.py script <script.txt>` returns `status: "passed"` (blocks textbook clichés, AI clichés, clickbait, AND mechanical exam-style appreciation jargon).
+   - Verified `3.50 s` breathing curtain-raiser → uninterrupted **Full-Poem Opening Recitation First** → explicit **WHO / WHEN / WHY** bridge into warm storytelling appreciation (zero cheap presenter transitions such as `刚刚这首 / 刚才这首 / 下面我们 / 接下来我们`).
+   - `python scripts/check_consistency.py script <script.txt>` returns `status: "passed"` (blocks textbook clichés, cheap presenter transitions, AI clichés, clickbait, AND mechanical exam-style appreciation jargon).
    - `python scripts/check_consistency.py polyphone <script.txt>` executed cleanly against `config/polyphone-glossary.json`; zero `<...|...>` tags remain in display captions or `.srt`.
 2. **Cross-Shot Face Lock & Whole-Episode Style Uniformity Gate (BEFORE Video Generation):**
    - Character-free 3D Guofeng `style_anchor.jpg` (`image_1`) and approved 3-view `char_sheet_<poet>.jpg` (`image_2`) locked before batch keyframe generation.
@@ -12,7 +12,7 @@ Before staging or releasing ANY episode, EVERY gate below MUST pass:
    - Zero AI-baked text/seals/watermarks, zero 2D linework mixing, zero blank right margin on narrative shots; regenerate ANY outlier before animating.
 3. **Living Animation Frame QA, ZERO-LOOP & Anti-Judder Gate:**
    - Visually inspect `t0 / t1 / t2` frames of EVERY `LTX-2.3 22B BF16` / `Wan 2.2 A14B FP16` animated clip before assembly (reject or trim any clip with face morphing, exposure drop, foreground branch occlusion over faces/calligraphy, or edge drift).
-   - Every clip was generated at `30 fps` with the `ltx_length` from `build_episode_master.py --plan-clips`; `python scripts/check_consistency.py motion <clips_dir>` reports zero failures (no periodic judder, no duplicate frames). Watch every clip that carries a `global_shake` / `local_wobble` warning and regenerate it (calmer motion or new seed) if the wobble is visible; use `"stabilize": "tripod"` only when it measurably lowers `shake_rms_px`.
+   - Every clip was generated at `30 fps` with the `ltx_length` from `build_episode_master.py --plan-clips` and **single-chunk temporal VAE decode (`temporal_size >= length`)** so no 56-frame seam hitches occur; `python scripts/check_consistency.py motion <clips_dir>` reports zero failures (no periodic judder, no duplicate frames, no local animated-on-twos bursts, no velocity hitch spikes). Watch every clip that carries a `global_shake` / `local_wobble` warning and regenerate it (calmer motion or new seed) if the wobble is visible; use `"stabilize": "tripod"` only when it measurably lowers `shake_rms_px`.
    - Confirm strict single-pass forward playback at native speed (`loops=1`, `max_stretch = 1.0`, zero duplicate clip reuse, zero freeze-holds) and a passing per-shot `qa/motion_qa.json` from the build (auto-enforced by `scripts/build_episode_master.py`). Report measured motion metrics separately from what was actually watched.
    - Confirm remote Colab GPU session is stopped (`colab stop -s <session>`) once all clips pass visual QA.
 4. **Font & HyperFrames Engineering Gate:**
@@ -27,7 +27,7 @@ Before staging or releasing ANY episode, EVERY gate below MUST pass:
    - Generate a multi-episode side-by-side contact sheet (`python scripts/check_consistency.py contact-sheet --inputs <ep_a.mp4> <ep_b.mp4> ... --output series_qa.jpg`) verifying identical Light Chaser 3D Guofeng visual craft, typography, seal style, caption zone, pinned-verse rail, `-15.5 ± 1.5 LUFS` loudness, and locked CCTV-1 voice identity across episodes while honoring each poem's distinct atmospheric palette.
 7. **Covers & Multi-Platform Publishing Copy Gate (Mandatory before Review Sign-off & Approval):**
    - Generate all 3 commercial-safe SIL OFL covers into `<episode_dir>/publish_kit/` via `python scripts/build_publish_covers.py --spec <publish_covers.json>`: `cover_16x9_A_*.jpg` (`1920×1080` poetic calligraphy), `cover_16x9_B_*.jpg` (`1920×1080` high-CTR emotional portrait), and `cover_3x4_vertical.jpg` (`1080×1440` mobile/Xiaohongshu/WeChat Channels poster).
-   - Write `<episode_dir>/publish_kit/publish_copy.md` covering Bilibili, YouTube (bilingual CN/EN with exact `0:00`/`00:00` master-synced chapters computed from `voice_summary.json` + `voice_offset_s`), and Xiaohongshu / WeChat Channels / Douyin; verify dates and poet age match the narrated episode script and resolution labels match the rendered master (`1080p`, never false `4K`).
+   - Write `<episode_dir>/publish_kit/publish_copy.md` covering **抖音 / 西瓜视频 / 今日头条 / 番茄小说** (plus optional Bilibili and Xiaohongshu / WeChat Channels; YouTube is not required) with exact `00:00` master-synced chapters computed from `voice_summary.json` + `voice_offset_s`; verify dates and poet age match the narrated episode script and resolution labels match the rendered master (`1080p`, never false `4K`).
    - `python scripts/check_consistency.py publish-kit <episode_dir>/publish_kit` returns `status: "passed"`.
    - Visually inspect ALL 3 rendered covers: zero `□` subset tofu boxes (strict pure Hanzi on `SourceHanSerifSC-Heavy.ttf`), zero text overlapping the poet's face/headwear/silhouette, and zero third-party animation studio names (`追光`, `Light Chaser`, etc.) on public thumbnails or copy.
 8. **Audio Honesty Discipline & Env-Driven Delivery Gate:**
