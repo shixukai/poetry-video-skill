@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "timezone": "Asia/Shanghai",
+  "no_schedule_change_from_adoption": true,
+  "excluded_platforms": [
+    "youtube"
+  ],
+  "video_delivery": {
+    "aspect_ratio": "16:9",
+    "resolution": [
+      1920,
+      1080
+    ],
+    "fps": 30,
+    "repackage_vertical_9_16": false,
+    "default_edition": "appreciation",
+    "publish_recitation_only_when_requested": true,
+    "editions": {
+      "appreciation": {
+        "label_zh": "赏析版",
+        "filename_patterns": [
+          "*_赏析版_master.mp4",
+          "*_master.mp4"
+        ],
+        "role": "primary_full_episode"
+      },
+      "recitation": {
+        "label_zh": "朗诵版",
+        "filename_patterns": [
+          "*_朗诵版_master.mp4",
+          "*_纯享朗诵版.mp4"
+        ],
+        "role": "pure_recitation_short"
+      }
+    },
+    "covers": {
+      "landscape_16_9_variants": [
+        "cover_16x9_A_*.jpg",
+        "cover_16x9_B_*.jpg"
+      ],
+      "xiaohongshu_4_3": "cover_4x3_xiaohongshu.jpg",
+      "xiaohongshu_4_3_resolution": [
+        1440,
+        1080
+      ],
+      "douyin_vertical_3_4": "cover_3x4_vertical.jpg",
+      "verify_crop_preview": true
+    }
+  },
+  "storage_env_vars": {
+    "review_dir": "POETRY_VIDEO_REVIEW_DIR",
+    "publish_dir": "POETRY_VIDEO_PUBLISH_DIR",
+    "archive_dir": "POETRY_VIDEO_ARCHIVE_DIR",
+    "fallback_root": "POETRY_VIDEO_DELIVERY_ROOT",
+    "archive_folder_name": "已发布",
+    "published_index_filename": "已发布诗词索引.md",
+    "hardcoded_paths_banned": true
+  },
+  "copy_limits": {
+    "title_max_codepoints": 30,
+    "description_and_tags_max_codepoints": 1000,
+    "no_friend_mentions": true,
+    "banned_public_studio_names": [
+      "追光",
+      "Light Chaser",
+      "LightChaser",
+      "皮克斯",
+      "Pixar",
+      "吉卜力",
+      "Ghibli",
+      "迪士尼",
+      "Disney"
+    ],
+    "no_false_resolution_claims": true
+  },
+  "publication_spacing": {
+    "recommended_min_gap_hours": 6,
+    "avoid_burst_posting": true,
+    "applies_between_dual_editions": true,
+    "scope": "Editorial release-spacing guidance to avoid back-to-back self-competition in recommendation feeds (including between 赏析版 and 朗诵版 of the same poem); never overrides an explicit user schedule or creates an automated schedule."
+  },
+  "optional_ai_creation": false,
+  "recommended_core_tags": [
+    "古诗词",
+    "诗词赏析",
+    "国风动画"
+  ],
+  "douyin_join_eligible_activities": null,
+  "douyin_collections": {
+    "enabled": false,
+    "require_collection_at_publication": false,
+    "no_ad_hoc_collections_without_authorization": true,
+    "exclude_private_or_personal_videos": true,
+    "episode_ordering": "newest_first",
+    "profile_display_order": [],
+    "classification_priority": "Provide a classification rule in the private profile when enabling collections.",
+    "collections": []
+  },
+  "platform_sync": {
+    "primary": "douyin",
+    "enabled": false,
+    "targets": [],
+    "association_labels": {
+      "xigua": "西瓜视频",
+      "toutiao": "今日头条",
+      "fanqie_novel": "番茄小说"
+    }
+  },
+  "xiaohongshu": {
+    "enabled": true,
+    "mode": "user_operated_handoff",
+    "video_aspect_ratio": "16:9",
+    "cover_aspect_ratio": "4:3",
+    "cover_resolution": [
+      1440,
+      1080
+    ],
+    "cover_filename": "cover_4x3_xiaohongshu.jpg",
+    "allow_download": null
+  },
+  "video_download": {
+    "allow_download": null,
+    "platforms": [
+      "douyin",
+      "toutiao",
+      "fanqie_novel",
+      "xiaohongshu",
+      "xigua"
+    ],
+    "verify_before_submission": true
+  },
+  "video_monetization": {
+    "enabled": null,
+    "select_all_relevant_eligible_available_options": null,
+    "verify_before_submission": true
+  }
+}

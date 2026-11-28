@@ -4,6 +4,8 @@ A reusable Agent Skill (`poetry-video-production`, **v2.4.0**) for planning, ani
 
 Start at [SKILL.md](SKILL.md) for the complete 10-law production specification and workflow.
 
+The separate [poetry-video-publishing skill](poetry-video-publishing/SKILL.md) covers authorized releases, archive verification and platform analytics. Its [example profile](poetry-video-publishing/config/publishing-profile.json) contains generic settings. Keep account-specific profiles and release records outside the repository.
+
 ---
 
 ## Key Capabilities
