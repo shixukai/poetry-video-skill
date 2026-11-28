@@ -17,6 +17,8 @@ Produce serialized 16:9 poetry appreciation episodes (1920×1080, 30 fps master)
 
 Each step ends in a gate; don't advance until it passes. Every JSON input has a template in `assets/`.
 
+For a stills-only commission, use [poetry-video-preprocessing](poetry-video-preprocessing/SKILL.md). When taking a verified frame package into production, run its `verify` on the episode, retain both edit orders, and use each approved `frames/<key>/first.png` as the motion input. Compare the actual usable clip ending with its approved `last.png` during step 5.
+
 1. **Plan & Deduplicate (Mandatory first check).** Before selecting or scripting any poem, check `$POETRY_VIDEO_ARCHIVE_DIR/已发布诗词索引.md` (and in-flight `待评审` / `待发布` folders) to ensure `(作者 + 诗词题目)` has not already been published or queued:
    `python scripts/deliver_episode.py check-duplicate --author "<作者>" --poem-title "<诗词题目>"` (or `--list` to inspect all published and queued poems).
    Then pick a mood from `mood_palette_presets` in brand tokens. Size the shot list from poem length and appreciation depth; there is no fixed shot count.

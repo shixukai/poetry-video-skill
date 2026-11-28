@@ -4,6 +4,8 @@ A reusable Agent Skill (`poetry-video-production`, **v2.4.0**) for planning, ani
 
 Start at [SKILL.md](SKILL.md) for the complete 10-law production specification and workflow.
 
+The [poetry-video-preprocessing skill](poetry-video-preprocessing/SKILL.md) checks an episode for duplicates, prepares the first and last image for every recitation and appreciation shot, and reviews the cuts in both editions before animation.
+
 The separate [poetry-video-publishing skill](poetry-video-publishing/SKILL.md) covers authorized releases, archive verification and platform analytics. Its [example profile](poetry-video-publishing/config/publishing-profile.json) contains generic settings. Keep account-specific profiles and release records outside the repository.
 
 ---
