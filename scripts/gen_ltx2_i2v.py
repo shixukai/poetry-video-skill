@@ -35,8 +35,8 @@ from aipipe import compute, config as aipipe_config  # noqa: E402
 
 DEFAULT_NEGATIVE = (
     "text, chinese characters, calligraphy, watermark, seal stamp, border, frame, "
-    "scene cut, camera jump, morphing face, extra limbs, 3d cgi, glossy anime, "
-    "oversaturated neon, blurry, flicker, distorted painting style"
+    "scene cut, camera jump, morphing face, extra limbs, live-action photo, greasy plastic skin, "
+    "oversaturated neon, blurry, flicker, distorted anatomy"
 )
 
 
