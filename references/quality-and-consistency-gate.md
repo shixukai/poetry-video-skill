@@ -10,17 +10,19 @@ Before staging or releasing ANY episode, EVERY gate below MUST pass:
    - Character-free 3D Guofeng `style_anchor.jpg` (`image_1`) and approved 3-view `char_sheet_<poet>.jpg` (`image_2`) locked before batch keyframe generation.
    - Visually inspect BOTH `character_face_qa.png` (side-by-side likeness check of every character keyframe against `char_sheet_<poet>.jpg`) AND `all_keyframes_qa.png` (uniform Light Chaser 3D Guofeng lighting, shader finish, matte cloth, and depth of field across every shot), built with `python scripts/check_consistency.py keyframe-sheet` (`--reference <char_sheet>` for the face sheet).
    - Zero AI-baked text/seals/watermarks, zero 2D linework mixing, zero blank right margin on narrative shots; regenerate ANY outlier before animating.
-3. **Living Animation Frame QA, ZERO-LOOP & Stabilization Gate:**
+3. **Living Animation Frame QA, ZERO-LOOP & Anti-Judder Gate:**
    - Visually inspect `t0 / t1 / t2` frames of EVERY `LTX-2.3 22B BF16` / `Wan 2.2 A14B FP16` animated clip before assembly (reject or trim any clip with face morphing, exposure drop, foreground branch occlusion over faces/calligraphy, or edge drift).
-   - Confirm strict single-pass forward playback (`loops=1`, `max_stretch <= 1.42x`, zero duplicate clip reuse, zero freeze-holds) and 2-pass `vidstab` + fluid `30 fps` conform via `scripts/stabilize_and_conform.py` (auto-enforced by `scripts/build_episode_master.py`).
+   - Every clip was generated at `30 fps` with the `ltx_length` from `build_episode_master.py --plan-clips`; `python scripts/check_consistency.py motion <clips_dir>` reports zero failures (no periodic judder, no duplicate frames). Watch every clip that carries a `global_shake` / `local_wobble` warning and regenerate it (calmer motion or new seed) if the wobble is visible; use `"stabilize": "tripod"` only when it measurably lowers `shake_rms_px`.
+   - Confirm strict single-pass forward playback at native speed (`loops=1`, `max_stretch = 1.0`, zero duplicate clip reuse, zero freeze-holds) and a passing per-shot `qa/motion_qa.json` from the build (auto-enforced by `scripts/build_episode_master.py`). Report measured motion metrics separately from what was actually watched.
    - Confirm remote Colab GPU session is stopped (`colab stop -s <session>`) once all clips pass visual QA.
 4. **Font & HyperFrames Engineering Gate:**
    - If local GPU inference was used, stop local ComfyUI / free GPU VRAM before launching HyperFrames; ensure local `assets/vendor/gsap.min.js` is bundled.
    - `python scripts/check_consistency.py fonts <project>` returns `status: "passed", issues: []` (100% SIL OFL 1.1 and all local `@font-face` files physically exist).
    - `hyperframes lint <project> --json` returns `errorCount: 0, warningCount: 0`.
-5. **Final Encoded Video, Loudness & Full-Poem Finale Gate:**
-   - `python scripts/check_consistency.py video <final.mp4>` returns `passed`: resolution, fps, codec, pix_fmt, sample rate, channels, integrated loudness, and true peak all match `config/brand-tokens.json` (`1920×1080`, `30/1 fps`, `h264`/`yuv420p`, `48000 Hz` stereo, `-15.5 ± 1.5 LUFS`, `<= -1.5 dBTP`).
-   - Visually inspect both decoded QA sheets extracted from the final encoded MP4: `master_qa_grid.png` (every shot midpoint + pinned verse readability) AND `finale_full_poem_card.png` (complete uncut original poem/ci, right-to-left vertical typography, seal, and legibility).
+5. **Final Encoded Video, Dual-Edition & Full-Poem Finale Gate:**
+   - Build and verify **BOTH** mandatory editions: `<slug>_赏析版_master.mp4` (Appreciation Edition) AND `<slug>_朗诵版_master.mp4` (Recitation Edition).
+   - `python scripts/check_consistency.py video <final.mp4>` returns `passed` on **both** masters: resolution, fps, codec, pix_fmt, sample rate, channels, integrated loudness, and true peak all match `config/brand-tokens.json` (`1920×1080`, `30/1 fps`, `h264`/`yuv420p`, `48000 Hz` stereo, `-15.5 ± 1.5 LUFS`, `<= -1.5 dBTP`).
+   - Visually inspect decoded QA sheets extracted from both final encoded MP4s: `master_qa_grid.png` (every shot midpoint + calligraphy/pinned-verse readability) AND `finale_full_poem_card.png` (complete uncut original poem/ci, right-to-left vertical typography, seal, and legibility).
 6. **Cross-Episode Consistency Gate (When Comparing Multiple Episodes):**
    - Generate a multi-episode side-by-side contact sheet (`python scripts/check_consistency.py contact-sheet --inputs <ep_a.mp4> <ep_b.mp4> ... --output series_qa.jpg`) verifying identical Light Chaser 3D Guofeng visual craft, typography, seal style, caption zone, pinned-verse rail, `-15.5 ± 1.5 LUFS` loudness, and locked CCTV-1 voice identity across episodes while honoring each poem's distinct atmospheric palette.
 7. **Covers & Multi-Platform Publishing Copy Gate (Mandatory before Review Sign-off & Approval):**

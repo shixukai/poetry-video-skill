@@ -79,13 +79,27 @@ def cmd_stage(args: argparse.Namespace) -> int:
     dest_sub = rev_dir / args.slug
     dest_sub.mkdir(parents=True, exist_ok=True)
 
-    # 1. Master video at top of episode subfolder
+    # 1. Master video(s) at top of episode subfolder (Appreciation + Recitation editions)
     dst_master = dest_sub / master.name
     shutil.copy2(master, dst_master)
 
+    extra_records: list[dict[str, object]] = []
+    for extra_raw in (args.extra_masters or []):
+        em = Path(extra_raw)
+        if not em.is_file():
+            print(json.dumps({"status": "error", "message": f"Extra master MP4 not found: {em}"}, ensure_ascii=False))
+            return 2
+        dst_em = dest_sub / em.name
+        shutil.copy2(em, dst_em)
+        extra_records.append({
+            "file": dst_em.name,
+            "bytes": dst_em.stat().st_size,
+            "sha256": sha256_file(dst_em),
+        })
+
     materials = dest_sub / "materials"
     materials.mkdir(parents=True, exist_ok=True)
-    copied = {"master": str(dst_master), "counts": {}}
+    copied = {"master": str(dst_master), "extra_masters": [r["file"] for r in extra_records], "counts": {}}
 
     # 2. Optional assets: QA images, scripts, SRT, voice, BGM, keyframes, clips
     if args.qa_dir:
@@ -131,13 +145,14 @@ def cmd_stage(args: argparse.Namespace) -> int:
         )
 
     receipt = {
-        "schema_version": 1,
+        "schema_version": 2,
         "slug": args.slug,
         "stage": "pending_review",
         "staged_at_utc": datetime.now(timezone.utc).isoformat(),
         "master_file": dst_master.name,
         "master_bytes": dst_master.stat().st_size,
         "master_sha256": sha256_file(dst_master),
+        "extra_masters": extra_records,
         "destination_dir": str(dest_sub),
         "counts": copied["counts"],
     }
@@ -203,6 +218,12 @@ def cmd_approve(args: argparse.Namespace) -> int:
             m_path = dst_sub / m_name
             if not m_path.is_file() or sha256_file(m_path) != m_sha:
                 problems.append(f"master sha256 mismatch for {m_name}")
+        for em in (rec_chk.get("extra_masters") or []):
+            en, es = em.get("file"), em.get("sha256")
+            if en and es:
+                ep = dst_sub / en
+                if not ep.is_file() or sha256_file(ep) != es:
+                    problems.append(f"extra master sha256 mismatch for {en}")
     if problems:
         shutil.rmtree(dst_sub, ignore_errors=True)
         print(json.dumps({
@@ -253,7 +274,8 @@ def main() -> int:
 
     p_st = sub.add_parser("stage", help="Stage rendered master + materials into $POETRY_VIDEO_REVIEW_DIR/<slug>/")
     p_st.add_argument("--slug", required=True)
-    p_st.add_argument("--master", required=True)
+    p_st.add_argument("--master", required=True, help="Primary master MP4 (e.g. <slug>_赏析版_master.mp4)")
+    p_st.add_argument("--extra-masters", nargs="*", default=[], help="Additional edition masters (e.g. <slug>_朗诵版_master.mp4)")
     p_st.add_argument("--qa-dir", default=None)
     p_st.add_argument("--script-dir", default=None)
     p_st.add_argument("--audio-dir", default=None)

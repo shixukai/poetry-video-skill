@@ -1,6 +1,23 @@
 {
-  "schema_version": "2.2.0",
+  "schema_version": "2.3.0",
   "opening_structure": "full_poem_first_then_appreciation",
+  "editions": {
+    "required_editions": ["appreciation", "recitation"],
+    "appreciation": {
+      "label_zh": "赏析版",
+      "master_suffix": "_赏析版_master.mp4",
+      "voice_roles": ["poem", "narration"],
+      "structure": "3.5s breathing intro -> uninterrupted full-poem recitation -> warm storytelling appreciation with pinned verse -> 5.5-7.5s full-poem finale"
+    },
+    "recitation": {
+      "label_zh": "朗诵版",
+      "master_suffix": "_朗诵版_master.mp4",
+      "voice_roles": ["poem"],
+      "structure": "3.5s breathing intro -> pure uninterrupted full-poem recitation across iconic zero-loop shots with blooming vertical calligraphy (no narration, no pinned-verse rail) -> 5.5-7.5s full-poem finale",
+      "inter_beat_gap_s": [1.2, 1.9],
+      "reuse_episode_clips": true
+    }
+  },
   "status": "golden_master_locked",
   "channel_aesthetic": "Light Chaser Theatrical 3D Guofeng Animation (追光院线级3D新国风动画 · 《长安三万里 / 白蛇：浮生》质感)",
   "active_route": "colab_highspec_qwen21_ltx23_hyperframes",
@@ -36,7 +53,7 @@
     "fixed_shot_count_banned": true,
     "shot_planning_mode": "content_driven_by_poem_length_and_detailed_appreciation",
     "long_beat_strategies": ["meaningful_camera_scale_cut", "same_scene_last_frame_continuation"],
-    "max_single_pass_stretch": 1.42,
+    "max_single_pass_stretch": 1.0,
     "recommended_shot_span_s": [6.5, 10.2],
     "dedicated_finale_shot_required": true
   },
@@ -50,7 +67,7 @@
     "policy": "colab_highspec_first",
     "primary_gpu_tier": "Google Colab Pro+ G4 96GB (fallback H100 80GB / A100 80GB)",
     "primary_image_model": "Comfy-Org/Qwen-Image-2.1 Full BF16 (2048x1152 2K, steps=36, lossless GPU BF16 KV cache, dual-reference Style+Face)",
-    "primary_video_model": "LTX-2.3 22B Distilled BF16 (960x544 -> 2x 1920x1088, 193f @ 24fps, strength=0.95, img_compression=18)",
+    "primary_video_model": "LTX-2.3 22B Distilled BF16 (960x544 -> 2x 1920x1088, native 30fps, per-shot 8n+1 length from --plan-clips, strength=0.95, img_compression=18)",
     "co_flagship_video_models": [
       "Wan 2.2 I2V A14B Full FP16 (1280x720, 121f, 24-28 un-distilled steps, cfg=3.5 + SeedVR2 7B FP16 1080p)",
       "HunyuanVideo 1.5 720p FP16 I2V + Native 1080p SR Distilled FP16"
@@ -70,19 +87,32 @@
     "height": 1080,
     "aspect_ratio": "16:9",
     "fps": 30,
-    "ltx2_gen_fps": 24,
-    "ltx2_default_frames": 193,
+    "ltx2_gen_fps": 30,
+    "ltx2_default_frames": 241,
+    "ltx2_max_frames": 321,
     "ltx2_img_compression": 18,
     "ltx2_colab_base_res": [960, 544],
     "ltx2_colab_upscaled_res": [1920, 1088],
     "ltx2_local_base_res": [768, 448],
     "ltx2_local_upscaled_res": [1536, 896],
-    "anti_jitter_stabilization": {
-      "enabled": true,
+    "conform": {
       "script": "scripts/stabilize_and_conform.py",
-      "vidstab_smoothing": 30,
-      "vidstab_zoom_pct": 3.0,
-      "temporal_resample": "framerate=fps=30:interp_start=0:interp_end=255:scene=100 (NEVER bare fps=30 pulldown)"
+      "mode": "native_fps_pass_through",
+      "fps_conversion_allowed": false,
+      "slow_down_allowed": false,
+      "stabilize_default": "off",
+      "stabilize_opt_in": ["tripod", "smooth"],
+      "banned_filters": ["framerate", "minterpolate", "fps=", "setpts slow-down", "always-on vidstab", "unsharp"]
+    },
+    "motion_gate": {
+      "command": "python scripts/check_consistency.py motion <clips>",
+      "limits": {
+        "max_judder_prominence": 10.0,
+        "min_judder_amp": 0.15,
+        "max_dup_frame_ratio": 0.05,
+        "warn_shake_rms_px": 0.8,
+        "warn_wobble_rms_px": 1.2
+      }
     },
     "xfade_dissolve_s": 0.80,
     "codec": "h264",

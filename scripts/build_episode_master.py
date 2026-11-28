@@ -3,8 +3,10 @@
 
 Reads an episode manifest JSON (`episode_manifest.json`) + synthesized CCTV-1 dual-register
 voice summary (`voice_summary.json`), then automatically:
-  1. Stabilizes (2-pass vidstab smoothing=30) & fluid-conforms (framerate=30 sub-frame blend)
-     all LTX-2 living clips to exact voice-driven beat spans with 0.80s xfade dissolves.
+  1. Conforms all LTX-2 living clips to exact voice-driven beat spans with 0.80s xfade dissolves:
+     native 30 fps pass-through (no frame-rate conversion, no slow-down, stabilization opt-in per
+     shot), then runs the `check_consistency.py motion` judder gate on every conformed shot.
+     `--plan-clips` prints the LTX frame count each shot needs BEFORE animation.
   2. Builds an optional ambience bed (`ambience`: rain | midnight_river | frontier_wind), optionally
      fading out at a story beat (`ambience_fade_out_beat`, legacy alias `rain_stop_beat`).
 Manifest schema: assets/episode-template.json (voice plan: assets/voice-plan-template.json).
@@ -32,7 +34,7 @@ import soundfile as sf
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_ROOT / "scripts"))
-from stabilize_and_conform import stabilize_and_conform, probe_dur  # noqa: E402
+from stabilize_and_conform import stabilize_and_conform, probe_dur, probe_fps, ltx_frames_for  # noqa: E402
 
 HYPERFRAMES_CMD = os.environ.get("HYPERFRAMES_CMD") or shutil.which("hyperframes") or "hyperframes"
 GSAP_SRC = (
@@ -129,14 +131,30 @@ def build_ambience_wav(out_wav: Path, kind: str, dur_s: float, fade_zero_at: flo
     sf.write(str(out_wav), np.stack([L * env, R * env], axis=-1), sr, subtype="PCM_16")
 
 
+def shot_target_durs(manifest: dict, shot_spans: list[tuple[float, float]]) -> list[float]:
+    """On-screen seconds each clip must cover (span + half-dissolve pads on inner edges)."""
+    xfade_d = float(manifest.get("xfade_d", 0.80))
+    n = len(shot_spans)
+    out = []
+    for idx, (st_t, en_t) in enumerate(shot_spans):
+        left_pad = xfade_d * 0.5 if idx > 0 else 0.0
+        right_pad = xfade_d * 0.5 if idx < n - 1 else 0.0
+        out.append((en_t - st_t) + left_pad + right_pad)
+    return out
+
+
 def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], total_dur: float, out_mp4: Path, tmp_dir: Path) -> None:
-    """Stabilize & smoothly 30fps-conform every unique LTX-2 clip (ZERO LOOPS!), then chain via 0.80s xfade dissolves."""
+    """Native-30fps conform every unique LTX-2 clip (ZERO LOOPS, no fps conversion), judder-gate it, then chain via xfade."""
     xfade_d = float(manifest.get("xfade_d", 0.80))
     clips_dir = Path(manifest["clips_dir"])
     shots = manifest["shots"]
     assert len(shots) == len(shot_spans)
+    master_fps = 30
+    allow_fps_conv = bool(manifest.get("allow_fps_conversion", False))
+    default_stretch = float(manifest.get("max_stretch", 1.0))
+    targets = shot_target_durs(manifest, shot_spans)
 
-    # Hard pre-flight gate: ZERO duplicate clip files & ZERO single-shot loop violations before encoding!
+    # Hard pre-flight gate: ZERO duplicate clip files, ZERO loop violations, native fps before encoding!
     seen_files: set[str] = set()
     budget_errors: list[str] = []
     for idx, (shot, (st_t, en_t)) in enumerate(zip(shots, shot_spans)):
@@ -148,45 +166,73 @@ def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], tota
         if not src.is_file():
             budget_errors.append(f"Shot {idx+1:02d}: missing animated clip ({src})")
             continue
-        left_pad = xfade_d * 0.5 if idx > 0 else 0.0
-        right_pad = xfade_d * 0.5 if idx < len(shots) - 1 else 0.0
-        target_dur = (en_t - st_t) + left_pad + right_pad
+        target_dur = targets[idx]
         raw_d = probe_dur(src)
         src_d = min(raw_d, float(shot["trim_end"])) if shot.get("trim_end") else raw_d
-        max_st = float(shot.get("max_stretch", 1.42))
+        max_st = max(1.0, float(shot.get("max_stretch", default_stretch)))
         if target_dur > src_d * max_st + 0.05:
             budget_errors.append(
                 f"Shot {idx+1:02d} ({fname}, span {st_t:.2f}-{en_t:.2f}s): needs {target_dur:.2f}s > "
-                f"max non-repeating {src_d * max_st:.2f}s ({src_d:.2f}s * {max_st:.2f}x)"
+                f"max non-repeating {src_d * max_st:.2f}s ({src_d:.2f}s * {max_st:.2f}x) -> regenerate with "
+                f"--fps {master_fps} --length {ltx_frames_for(target_dur, master_fps)}"
+            )
+        src_fps = probe_fps(src)
+        if abs(src_fps - master_fps) > 0.01 and not allow_fps_conv:
+            budget_errors.append(
+                f"Shot {idx+1:02d} ({fname}): clip is {src_fps:g} fps, master is {master_fps} fps -> regenerate with "
+                f"--fps {master_fps} (or set manifest allow_fps_conversion=true for legacy clips; causes judder)"
             )
     if budget_errors:
-        raise RuntimeError("ZERO-LOOP PREFLIGHT FAILED:\n  - " + "\n  - ".join(budget_errors))
+        raise RuntimeError("ZERO-LOOP / NATIVE-FPS PREFLIGHT FAILED:\n  - " + "\n  - ".join(budget_errors))
 
     conformed: list[Path] = []
     clip_durs: list[float] = []
-    for idx, (shot, (st_t, en_t)) in enumerate(zip(shots, shot_spans)):
+    for idx, shot in enumerate(shots):
         src = clips_dir / shot["file"]
-        left_pad = xfade_d * 0.5 if idx > 0 else 0.0
-        right_pad = xfade_d * 0.5 if idx < len(shots) - 1 else 0.0
-        target_dur = (en_t - st_t) + left_pad + right_pad
         dst = tmp_dir / f"s{idx+1:02d}_conformed.mp4"
         info = stabilize_and_conform(
             src,
             dst,
-            target_dur,
+            targets[idx],
             trim_end=shot.get("trim_end"),
+            stabilize=str(shot.get("stabilize", "off")),
             smoothing=int(shot.get("smoothing", 30)),
             zoom=float(shot.get("zoom", 3.0)),
-            max_stretch=float(shot.get("max_stretch", 1.42)),
-            fps=30,
+            max_stretch=float(shot.get("max_stretch", default_stretch)),
+            fps=master_fps,
+            allow_fps_conversion=allow_fps_conv,
         )
         conformed.append(dst)
         clip_durs.append(info["actual_dur_s"])
         print(
             f"  [Shot {idx+1:02d}/{len(shots)}] {shot['file']:32s} -> {info['actual_dur_s']:.2f}s "
-            f"(stretch={info['stretch_ratio']:.2f}x, loops=1, vidstab=30)",
+            f"(src {info['src_fps']:g}fps, stretch={info['stretch_ratio']:.2f}x, blend={info['temporal_blend']}, "
+            f"stabilize={info['stabilize']}, loops=1)",
             flush=True,
         )
+
+    # Per-shot temporal QA gate (judder / duplicate frames hard-fail; shake / wobble warn)
+    motion_json = Path(manifest.get("qa_dir") or tmp_dir) / "motion_qa.json"
+    motion_json.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        [sys.executable, str(CHECK_SCRIPT), "motion", *[str(p) for p in conformed], "--fps", str(master_fps)],
+        capture_output=True, text=True, encoding="utf-8",
+    )
+    motion_json.write_text(proc.stdout, encoding="utf-8")
+    try:
+        m_rep = json.loads(proc.stdout)
+    except Exception:
+        raise RuntimeError(f"motion gate crashed:\n{proc.stderr}") from None
+    for c in m_rep.get("clips", []):
+        for w in c.get("warnings", []):
+            print(f"  [motion warn] {Path(c['file']).name}: {w}", flush=True)
+    if proc.returncode != 0:
+        bad = [f"{Path(c['file']).name}: {'; '.join(c['issues'])}" for c in m_rep.get("clips", []) if c.get("issues")]
+        msg = "MOTION GATE FAILED (see " + str(motion_json) + "):\n  - " + "\n  - ".join(bad)
+        if allow_fps_conv:
+            print("  [motion] legacy allow_fps_conversion=true -> reporting only:\n" + msg, flush=True)
+        else:
+            raise RuntimeError(msg)
 
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
     for p in conformed:
@@ -212,7 +258,8 @@ def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], tota
         str(out_mp4),
     ]
     subprocess.run(cmd, check=True)
-    print(f"Built ZERO-LOOP stabilized fluid 30fps base video: {out_mp4} ({probe_dur(out_mp4):.3f}s)", flush=True)
+    mode = "LEGACY fps-converted (judder expected)" if allow_fps_conv else "native-30fps"
+    print(f"Built ZERO-LOOP {mode} base video: {out_mp4} ({probe_dur(out_mp4):.3f}s)", flush=True)
 
 
 def write_hyperframes_project(
@@ -804,6 +851,8 @@ def write_hyperframes_project(
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--manifest", required=True, type=Path)
+    ap.add_argument("--plan-clips", action="store_true",
+                    help="Print per-shot required seconds and LTX --length at 30 fps (run after voice, before animation), then exit")
     args = ap.parse_args()
 
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
@@ -893,6 +942,32 @@ def main() -> int:
                         cur = nxt
 
     shot_cuts = [en for _, en in shot_spans]
+
+    if args.plan_clips:
+        # Pre-animation sizing: every clip is generated natively at 30 fps and long enough to play once.
+        targets = shot_target_durs(manifest, shot_spans)
+        tokens = json.loads((SKILL_ROOT / "config" / "brand-tokens.json").read_text(encoding="utf-8"))
+        max_frames = int((tokens.get("video") or {}).get("ltx2_max_frames", 321))
+        plan = []
+        for idx, (sh, (st_t, en_t), need) in enumerate(zip(shots, shot_spans, targets), 1):
+            frames = ltx_frames_for(need, 30)
+            plan.append({
+                "shot": idx,
+                "file": sh["file"],
+                "span_s": [round(st_t, 3), round(en_t, 3)],
+                "needs_s": round(need, 3),
+                "ltx_length": frames,
+                "ltx_seconds": round(frames / 30.0, 3),
+                "too_long": frames > max_frames,
+            })
+        print(json.dumps({
+            "fps": 30,
+            "max_frames": max_frames,
+            "total_dur_s": total_dur,
+            "note": "gen_ltx2_i2v.py --fps 30 --length <ltx_length>; too_long=true -> split the beat (camera-scale cut or last-frame continuation)",
+            "shots": plan,
+        }, ensure_ascii=False, indent=2))
+        return 0
     print(
         f"=== Building {manifest['title']} (total={total_dur:.2f}s, finale_start={finale_start:.2f}s, "
         f"beats={n_beats}, unique_shots={len(shots)}, ZERO-LOOP enforced) ===",
@@ -935,7 +1010,7 @@ def main() -> int:
             manifest["ambience_dur_s"] = total_dur
         build_ambience_wav(aud_dir / "ambience.wav", manifest["ambience"], float(manifest["ambience_dur_s"]), fade_zero_at=fade_zero)
 
-    # 2. Build ZERO-LOOP stabilized & smoothly 30fps-conformed base video
+    # 2. Build ZERO-LOOP native-30fps base video (+ per-shot motion/judder gate)
     build_base_video(manifest, shot_spans, total_dur, proj_dir / "assets" / "video" / "base_30fps.mp4", tmp_dir)
 
     # 3. Write complete HyperFrames project (with Full-Poem Closing Showcase!)

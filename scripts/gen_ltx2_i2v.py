@@ -48,8 +48,8 @@ def build_ltx2_i2v_graph(
     negative: str = DEFAULT_NEGATIVE,
     width: int = 768,
     height: int = 448,
-    length: int = 193,
-    fps: float = 24.0,
+    length: int = 241,
+    fps: float = 30.0,
     seed: int = 1082,
     strength: float = 0.95,
     img_compression: int = 18,
@@ -219,7 +219,7 @@ def resolve_ltx_i2v(
     raise SystemExit(str(last_err or f"No LTX I2V model available for node={node}"))
 
 
-def normalize_1080p(src: Path, dst: Path, fps: int = 24) -> None:
+def normalize_1080p(src: Path, dst: Path, fps: int = 30) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run([
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
@@ -243,8 +243,11 @@ def main() -> int:
                     help="Model family (default: auto selects LTX-2.3 22B BF16 on Colab, LTX-2 19B locally)")
     ap.add_argument("--width", type=int, default=0, help="Base width (0 = auto: 960 on Colab >=32GB, 768 locally)")
     ap.add_argument("--height", type=int, default=0, help="Base height (0 = auto: 544 on Colab >=32GB, 448 locally)")
-    ap.add_argument("--length", type=int, default=193)
-    ap.add_argument("--fps", type=float, default=24.0)
+    ap.add_argument("--length", type=int, default=241,
+                    help="Frames, must be 8n+1 (default 241 = 8.03 s @ 30 fps). Size each shot with "
+                         "build_episode_master.py --manifest <m> --plan-clips")
+    ap.add_argument("--fps", type=float, default=30.0,
+                    help="Generation fps; keep equal to the 30 fps master so no frame-rate conversion (judder) is needed")
     ap.add_argument("--seed", type=int, default=1082)
     ap.add_argument("--strength", type=float, default=0.95)
     ap.add_argument("--img-compression", type=int, default=18)
@@ -252,6 +255,11 @@ def main() -> int:
     ap.add_argument("--unload", action="store_true", help="Unload checkpoint from VRAM after this shot (default: keep cached for multi-shot speed)")
     ap.add_argument("--timeout", type=float, default=900.0)
     args = ap.parse_args()
+    if args.length < 9 or (args.length - 1) % 8 != 0:
+        ap.error(f"--length must be 8n+1 (e.g. 241, 289, 313); got {args.length}")
+    if abs(args.fps - 30.0) > 0.01:
+        print(f"[ltx-i2v] WARNING: --fps {args.fps:g} != 30 fps master; build_episode_master.py will reject this "
+              f"clip unless the manifest sets allow_fps_conversion=true (legacy, causes judder)", file=sys.stderr)
 
     t0 = time.time()
     cfg = aipipe_config.load()

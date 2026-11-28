@@ -7,7 +7,7 @@ Every episode MUST produce a complete, visually inspected `publish_kit/` directo
 1. **Cover A (`cover_16x9_A_<slug>.jpg`, `1920×1080`)** — Poetic vertical calligraphy + cinnabar seal edition for Bilibili humanistic collections and YouTube.
 2. **Cover B (`cover_16x9_B_<slug>.jpg`, `1920×1080`)** — High-CTR emotional portrait + bold two-line hook edition for Bilibili / YouTube A/B testing.
 3. **Vertical Cover (`cover_3x4_vertical.jpg`, `1080×1440`)** — 3:4 movie-poster composition for Xiaohongshu, WeChat Channels, and mobile feeds.
-4. **Multi-Platform Copy (`publish_copy.md`)** — Ready-to-paste titles, descriptions, verified chapter timestamps, tags, and interactive pinned comment for **Bilibili**, **YouTube** (CN/EN bilingual), and **Xiaohongshu / WeChat Channels / Douyin**.
+4. **Multi-Platform Copy (`publish_copy.md`)** — Ready-to-paste titles, descriptions, verified chapter timestamps, tags, and interactive pinned comment for **Bilibili**, **YouTube** (CN/EN bilingual), and **Xiaohongshu / WeChat Channels / Douyin** — explicitly covering **both** the main **赏析版 (Appreciation Edition)** and the short-form pure **朗诵版 (Recitation Edition)** so creators can dual-publish or pair long-form + short-form feeds.
 
 ## Cover Design & Typography Invariants
 

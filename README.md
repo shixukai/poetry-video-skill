@@ -9,11 +9,11 @@ Start at [SKILL.md](SKILL.md) for the complete 10-law production specification a
 ## Key Capabilities
 
 - **Light Chaser Theatrical 3D Guofeng Aesthetic (`追光院线级 3D 新国风动画`)**: Clean, luminous Oriental 3D feature-film visual craft with authentic matte woven robes, natural overcast/twilight daylight, and real shallow depth of field — strictly banning live-action photography, flat 2D linework/yellowed parchment washes, greasy dark teal-orange RPG filters, and AI plastic shine.
-- **High-Spec Colab Pro+ Full-Precision Cloud Pipeline (`colab_highspec_first`)**: Runs uncompressed `Qwen-Image-2.1 Full BF16` (`2048×1152` 2K, `36` steps, lossless GPU KV cache) and `LTX-2.3 22B Distilled BF16` (`960×544 → 2× 1920×1088`, `193 f`, `img_compression=18`) or `Wan 2.2 I2V A14B Full FP16` with zero browser reCAPTCHA friction (`gemini-api` CLI, manual Google Flow, and local 16 GB VRAM quantized presets are optional alternatives/fallbacks).
+- **High-Spec Colab Pro+ Full-Precision Cloud Pipeline (`colab_highspec_first`)**: Runs uncompressed `Qwen-Image-2.1 Full BF16` (`2048×1152` 2K, `36` steps, lossless GPU KV cache) and `LTX-2.3 22B Distilled BF16` (`960×544 → 2× 1920×1088`, native `30 fps`, per-shot `--length` from `--plan-clips`, `img_compression=18`) or `Wan 2.2 I2V A14B Full FP16` with zero browser reCAPTCHA friction (`gemini-api` CLI, manual Google Flow, and local 16 GB VRAM quantized presets are optional alternatives/fallbacks).
 - **Character-Free Style Anchor + Cross-Shot Face Lock (`人物定妆三视图 · 跨镜面容锁死`)**: Pairs a character-free 3D Guofeng style anchor (`image_1`) with a per-poet 3-view turnaround sheet (`char_sheet_<poet>.jpg`, `image_2`) on character shots, and enforces both `character_face_qa.png` and `all_keyframes_qa.png` gates before video generation.
 - **Full-Poem Opening Recitation First → Detailed Warm Appreciation (`开篇先通读全诗词，再入详细娓娓赏析`)**: Opens with a `3.50 s` Guqin/title breathing curtain-raiser, then recites **100% of the complete poem/ci uninterrupted** in CCTV-1 baritone before transitioning seamlessly into warm human storytelling appreciation — pinning the exact discussed verse in the upper-right dark-jade cinnabar rail (`.pinned-verse`) throughout each commentary section.
 - **Content-Driven Flexible Shot Planning & ZERO-LOOP Hard Gate (`严禁画面循环 / 按篇幅动态分镜`)**: Never hardcodes fixed shot counts across poems of different lengths; supports both meaningful camera-scale transitions and same-scene last-frame continuations while enforcing strict single-pass forward playback (`loops=1`, `max_stretch <= 1.42x`) in `scripts/stabilize_and_conform.py` and `scripts/build_episode_master.py`.
-- **Anti-Jitter Stabilization & Fluid 30 fps Conform**: Two-pass `vidstab` + motion-interpolated `framerate=30` removes diffusion micro-tremor without frame-doubling judder.
+- **Anti-Judder Native 30 fps Conform**: Clips are generated at the 30 fps master rate and exact shot length, so the build never blends or slows frames (the old `vidstab` + `framerate=30` chain measurably caused 6–12 Hz judder). Stabilization is opt-in per shot, and `check_consistency.py motion` gates judder, duplicate frames, shake and wobble.
 - **CCTV-1 Dual-Register & Dual-Soundstage Audio**: Frozen synthetic baritone (clause-breathed recitation, `1.45–1.95 chars/s`, warm hall reverb) + poised literary female narrator (dry close-mic storytelling, `2.30–3.15 chars/s`), automatically screening out textbook and exam-style appreciation jargon.
 - **Full-Poem Closing Showcase (`片尾全诗/全词典藏落版`)**: Reserves the final `5.5–7.5 s` to display 100% of the complete original poem/ci in vertical Right-to-Left `Noto Serif SC` + `Ma Shan Zheng` calligraphy with cinnabar seal.
 - **100% Commercial-Safe SIL OFL Typography**: Bundled SIL OFL 1.1 fonts (`Ma Shan Zheng`, `Source Han Serif SC Heavy`, `Noto Serif SC`, `LXGW WenKai`) with automated font-license & file-existence auditing.
@@ -33,14 +33,14 @@ poetry-video-production/
 │   └── polyphone-glossary.json          # Reusable classical Chinese polyphone pronunciation rules
 ├── references/
 │   ├── art-bible.md                     # Light Chaser 3D Guofeng, Qwen-Image-2.1 BF16 & Face Lock guide
-│   ├── motion-and-layout.md             # Colab LTX-2.3 / Wan 2.2 I2V, ZERO-LOOP, vidstab, pinned verse & finale
+│   ├── motion-and-layout.md             # Colab LTX-2.3 / Wan 2.2 I2V, clip sizing, ZERO-LOOP, anti-judder, pinned verse & finale
 │   ├── script-and-voice.md              # Full-poem-first, warm storytelling narration, dual-soundstage DSP
 │   ├── publish-kit.md                   # Mandatory 16:9 A/B + 3:4 covers & multi-platform publishing copy spec
 │   └── quality-and-consistency-gate.md  # Pre-animation, pre-render, cross-episode, publish-kit & delivery gates
 ├── scripts/
 │   ├── gen_qwen21_keyframes.py          # Dual-reference Qwen-Image-2.1 BF16 2K keyframe client (Colab + local 16GB)
 │   ├── gen_ltx2_i2v.py                  # Colab-first LTX-2.3 22B BF16 / LTX-2 I2V client (supports multi-GPU URL)
-│   ├── stabilize_and_conform.py         # ZERO-LOOP hard gate + 2-pass vidstab + fluid 30 fps conform
+│   ├── stabilize_and_conform.py         # ZERO-LOOP + native-fps gate, pass-through conform, opt-in vidstab
 │   ├── build_episode_master.py          # End-to-end HyperFrames master builder + QA grids + auto-staging
 │   ├── build_publish_covers.py          # Commercial-safe SIL OFL 16:9 A/B + 3:4 cover generator (tofu & brand guards)
 │   ├── synthesize_cctv_dual_register.py # Dual-register Qwen3-TTS voice cloner + dual-soundstage DSP (+ patch_wav injection)

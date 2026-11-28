@@ -1,8 +1,9 @@
 {
   "_notes": [
-    "Input for scripts/synthesize_cctv_dual_register.py --plan; build_episode_master.py reads jobs[0] and the summary_out list.",
-    "One job per episode. Every segment needs role (poem|narration) and beat; beats must be contiguous 1..N.",
-    "Recite the whole poem first (role=poem beats), leave a 1.3-1.6 s gap_after the final poem line, then start narration with WHO/WHEN/WHY.",
+    "Every episode requires TWO voice plans run through scripts/synthesize_cctv_dual_register.py --plan:",
+    "  1) Recitation Edition (朗诵版): role=poem ONLY, clause-breathed slow cadence (1.45-1.95 chars/s), generous 1.2-1.9s inter-beat gaps.",
+    "  2) Appreciation Edition (赏析版): Act I full-poem role=poem beats + 1.3-1.6s gap_after + Act II role=narration beats starting with WHO/WHEN/WHY.",
+    "One job per plan file so build_episode_master.py reads jobs[0] and summary_out[0] cleanly. Beats must be contiguous 1..N.",
     "tts_text (optional) overrides the spoken text while text stays the clean caption; patch_wav (optional) injects a pre-rendered IndexTTS polyphone fix.",
     "Keys starting with _ are ignored by the scripts."
   ],

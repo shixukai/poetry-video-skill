@@ -6,6 +6,7 @@ Subcommands:
   polyphone      Audit & apply IndexTTS-2.5 <字|PINYIN> polyphone annotations from config/polyphone-glossary.json.
   fonts          Audit HyperFrames project for commercial-safe SIL OFL fonts only and verify local font files exist.
   video          Verify resolution, fps, codec, pix_fmt, sample rate, channels, LUFS and true peak against brand tokens.
+  motion         Per-shot temporal QA: periodic judder (fps conversion/blending), duplicate frames, shake, wobble.
   contact-sheet  Build a multi-episode visual consistency comparison grid from rendered videos.
   keyframe-sheet Build character_face_qa.png / all_keyframes_qa.png grids from keyframe images.
   publish-kit    Audit mandatory 16:9 A/B + 3:4 covers and multi-platform publish_copy.md before delivery.
@@ -233,6 +234,191 @@ def cmd_video(args: argparse.Namespace) -> int:
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if not issues else 1
+
+
+_MOTION_W, _MOTION_H = 480, 272
+
+
+def _probe_fps(path: Path) -> float:
+    out = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate",
+         "-of", "csv=p=0", str(path)],
+        text=True,
+    ).strip()
+    num, _, den = out.partition("/")
+    return float(num) / float(den or 1)
+
+
+def _decode_gray(path: Path, max_seconds: float | None = None):
+    import numpy as np
+
+    cmd = ["ffmpeg", "-v", "error", "-i", str(path)]
+    if max_seconds:
+        cmd += ["-t", f"{max_seconds:.3f}"]
+    cmd += ["-vf", f"scale={_MOTION_W}:{_MOTION_H}:flags=area,format=gray", "-f", "rawvideo", "-"]
+    raw = subprocess.run(cmd, capture_output=True, check=True).stdout
+    return np.frombuffer(raw, np.uint8).reshape(-1, _MOTION_H, _MOTION_W).astype(np.float32)
+
+
+def _gauss_smooth(x, sigma: float):
+    import numpy as np
+
+    sigma = max(0.5, float(sigma))
+    r = int(3 * sigma + 0.5)
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2)
+    k /= k.sum()
+    x2 = x if x.ndim > 1 else x[:, None]
+    pad = np.pad(x2, ((r, r), (0, 0)), mode="edge")
+    out = np.stack([np.convolve(pad[:, c], k, mode="valid") for c in range(x2.shape[1])], axis=1)
+    return out if x.ndim > 1 else out[:, 0]
+
+
+def _phase_shift(a, b, win):
+    import numpy as np
+
+    A = np.fft.rfft2((a - a.mean()) * win)
+    B = np.fft.rfft2((b - b.mean()) * win)
+    R = A * np.conj(B)
+    R /= np.abs(R) + 1e-6
+    r = np.fft.irfft2(R, s=a.shape)
+    iy, ix = np.unravel_index(int(np.argmax(r)), r.shape)
+    h, w = r.shape
+
+    def sub(c: float, m1: float, p1: float) -> float:
+        d = m1 - 2 * c + p1
+        return 0.0 if abs(d) < 1e-9 else 0.5 * (m1 - p1) / d
+
+    dy = iy + sub(r[iy, ix], r[(iy - 1) % h, ix], r[(iy + 1) % h, ix])
+    dx = ix + sub(r[iy, ix], r[iy, (ix - 1) % w], r[iy, (ix + 1) % w])
+    if dy > h / 2:
+        dy -= h
+    if dx > w / 2:
+        dx -= w
+    return dx, dy
+
+
+def measure_motion(path: Path, *, wobble: bool = True, max_seconds: float | None = None) -> dict[str, Any]:
+    """Objective temporal-quality probe for one shot (no cuts inside).
+
+    cadence_cv / judder_*: periodic frame-difference beating caused by frame-rate conversion or
+    frame blending (e.g. 24->30 fps `framerate` blends beat at |30 - 24/stretch| Hz).
+    shake_rms_px: high-frequency global (rigid) camera shake, in 1080p pixels.
+    wobble_rms_px: high-frequency non-rigid local warping (diffusion "boiling"), in 1080p pixels.
+    """
+    import numpy as np
+
+    fps = _probe_fps(path)
+    F = _decode_gray(path, max_seconds)
+    n = len(F)
+    if n < 16:
+        raise ValueError(f"too few frames ({n}) for motion analysis: {path}")
+    d = np.abs(np.diff(F, axis=0)).mean(axis=(1, 2))
+    base = _gauss_smooth(d, fps * 0.5)
+    dn = d / (base + 0.05)
+    cadence_cv = float(dn.std())
+    cadence_amp = float((d - base).std())  # 8-bit grey levels; tiny values = invisible codec cadence
+    dup_ratio = float((d < 0.2 * (np.median(d) + 1e-3)).mean())
+    sig = (dn - dn.mean()) * np.hanning(len(dn))
+    spec = np.abs(np.fft.rfft(sig))
+    freqs = np.fft.rfftfreq(len(dn), 1.0 / fps)
+    band = (freqs >= 2.0) & (freqs <= min(14.5, fps / 2.0 - 0.25))
+    if band.sum() >= 4:
+        bspec, bfreq = spec[band], freqs[band]
+        k = int(np.argmax(bspec))
+        judder_hz = float(bfreq[k])
+        judder_prom = float(bspec[k] / (np.median(bspec) + 1e-9))
+    else:
+        judder_hz, judder_prom = 0.0, 0.0
+
+    scale = 1920.0 / _MOTION_W
+    win = np.outer(np.hanning(_MOTION_H), np.hanning(_MOTION_W)).astype(np.float32)
+    g = np.array([_phase_shift(F[i], F[i - 1], win) for i in range(1, n)])
+    traj = np.cumsum(g, axis=0)
+    hf = traj - _gauss_smooth(traj, fps * 0.25)
+    shake = float(np.sqrt((hf ** 2).sum(axis=1).mean()) * scale)
+    wob = None
+    if wobble:
+        th, tw = _MOTION_H // 3, _MOTION_W // 3
+        twin = np.outer(np.hanning(th), np.hanning(tw)).astype(np.float32)
+        tiles = []
+        for ty in range(3):
+            for tx in range(3):
+                sl = (slice(ty * th, (ty + 1) * th), slice(tx * tw, (tx + 1) * tw))
+                s = np.array([_phase_shift(F[i][sl], F[i - 1][sl], twin) for i in range(1, n)])
+                tt = np.cumsum(s, axis=0)
+                tiles.append(tt - _gauss_smooth(tt, fps * 0.25))
+        tiles_a = np.array(tiles)
+        resid = tiles_a - tiles_a.mean(axis=0, keepdims=True)
+        wob = float(np.sqrt((resid ** 2).sum(axis=2).mean()) * scale)
+    return {
+        "file": str(path),
+        "fps": round(fps, 3),
+        "frames": int(n),
+        "cadence_cv": round(cadence_cv, 3),
+        "cadence_amp": round(cadence_amp, 3),
+        "judder_hz": round(judder_hz, 2),
+        "judder_prominence": round(judder_prom, 2),
+        "dup_frame_ratio": round(dup_ratio, 3),
+        "shake_rms_px": round(shake, 3),
+        "wobble_rms_px": None if wob is None else round(wob, 3),
+    }
+
+
+def _motion_limits(tokens: dict[str, Any]) -> dict[str, float]:
+    lim = {
+        "max_judder_prominence": 10.0,
+        "min_judder_amp": 0.15,
+        "max_dup_frame_ratio": 0.05,
+        "warn_shake_rms_px": 0.8,
+        "warn_wobble_rms_px": 1.2,
+    }
+    lim.update(((tokens.get("video") or {}).get("motion_gate") or {}).get("limits") or {})
+    return lim
+
+
+def evaluate_motion(m: dict[str, Any], lim: dict[str, float], expect_fps: float | None) -> tuple[list[str], list[str]]:
+    issues: list[str] = []
+    warnings: list[str] = []
+    if expect_fps and abs(m["fps"] - expect_fps) > 0.01:
+        issues.append(f"fps_mismatch:{m['fps']}!={expect_fps} (generate natively at the master fps; no conversion)")
+    if m["judder_prominence"] > lim["max_judder_prominence"] and m["cadence_amp"] > lim["min_judder_amp"]:
+        issues.append(
+            f"periodic_judder:{m['judder_hz']}Hz (prominence {m['judder_prominence']} > {lim['max_judder_prominence']}, "
+            f"amplitude {m['cadence_amp']} > {lim['min_judder_amp']} grey levels) - frame-rate conversion/blending or half-rate source"
+        )
+    if m["dup_frame_ratio"] > lim["max_dup_frame_ratio"]:
+        issues.append(f"duplicate_frames:{m['dup_frame_ratio']} > {lim['max_dup_frame_ratio']} (pulldown/freeze stutter)")
+    if m["shake_rms_px"] > lim["warn_shake_rms_px"]:
+        warnings.append(f"global_shake:{m['shake_rms_px']}px > {lim['warn_shake_rms_px']}px (consider stabilize=tripod or regenerate)")
+    if m.get("wobble_rms_px") is not None and m["wobble_rms_px"] > lim["warn_wobble_rms_px"]:
+        warnings.append(f"local_wobble:{m['wobble_rms_px']}px > {lim['warn_wobble_rms_px']}px (diffusion boiling; calmer motion prompt or new seed)")
+    return issues, warnings
+
+
+def cmd_motion(args: argparse.Namespace) -> int:
+    tokens = load_tokens()
+    lim = _motion_limits(tokens)
+    expect_fps = None if args.any_fps else float(args.fps or (tokens.get("video") or {}).get("fps", 30))
+    files: list[Path] = []
+    for p in args.inputs:
+        pp = Path(p)
+        if pp.is_dir():
+            files += sorted(pp.glob("*.mp4"))
+        elif pp.is_file():
+            files.append(pp)
+    if not files:
+        print(json.dumps({"status": "error", "message": "no video inputs found"}, ensure_ascii=False))
+        return 2
+    results = []
+    failed = 0
+    for f in files:
+        m = measure_motion(f, wobble=not args.no_wobble, max_seconds=args.max_seconds)
+        issues, warnings = evaluate_motion(m, lim, expect_fps)
+        failed += bool(issues)
+        results.append({**m, "status": "failed" if issues else "passed", "issues": issues, "warnings": warnings})
+    report = {"status": "passed" if not failed else "failed", "limits": lim, "failed_count": failed, "clips": results}
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if not failed else 1
 
 
 def cmd_contact_sheet(args: argparse.Namespace) -> int:
@@ -555,6 +741,14 @@ def main() -> int:
     p_video = sub.add_parser("video", help="Audit rendered MP4 video/audio specs")
     p_video.add_argument("video")
     p_video.set_defaults(func=cmd_video)
+
+    p_mo = sub.add_parser("motion", help="Measure per-shot judder, duplicate frames, global shake and local wobble")
+    p_mo.add_argument("inputs", nargs="+", help="Single-shot MP4 files or directories of clips (no cuts inside a file)")
+    p_mo.add_argument("--fps", type=float, default=None, help="Expected fps (default: brand-token master fps)")
+    p_mo.add_argument("--any-fps", action="store_true", help="Skip the native-fps check (diagnosing legacy clips)")
+    p_mo.add_argument("--no-wobble", action="store_true", help="Skip the 3x3 tile wobble measurement (faster)")
+    p_mo.add_argument("--max-seconds", type=float, default=None, help="Analyze only the first N seconds")
+    p_mo.set_defaults(func=cmd_motion)
 
     p_cs = sub.add_parser("contact-sheet", help="Build cross-episode visual comparison sheet from rendered videos")
     p_cs.add_argument("--inputs", nargs="+", required=True)
