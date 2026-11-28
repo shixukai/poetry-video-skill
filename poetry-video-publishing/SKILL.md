@@ -13,6 +13,8 @@ The [shared release-kit specification](../shared/references/publish-kit.md) defi
 
 ## 1. Entry & scope
 
+Before preparing a release, run `python -X utf8 "<skill_dir>/scripts/publishing_profile.py" --effective`. Use its `settings` and read the local account notes if it returns a `notes` path. To use a private profile supplied for this release, pass `--profile <path>`. Standing preferences apply within the creator's authorized destinations and editions.
+
 **Browser tabs (all platforms):** Do not create browser tab groups at any point in a video publishing task. Publish from ungrouped tabs only. In Chrome extension sessions, opening links from a managed tab, including Ctrl-click, can auto-group the new tab after it loads. Use an existing ungrouped publishing tab or a browser interface that opens plain tabs. Check the group state after the composer loads and before uploading; if the current interface can only create grouped tabs, switch interfaces. If a publishing tab was grouped, remove only that tab from the group and verify it before continuing.
 
 - **Explicit platform boundary:** Publish ONLY to authorized domestic destinations covered below (**Douyin Creator Center** with native cross-posts `西瓜视频` / `今日头条` / `番茄小说`, **standalone Toutiao backfill**, and **Xiaohongshu**). **Do NOT publish to YouTube** or prepare YouTube Studio submissions.
@@ -48,7 +50,7 @@ The [shared release-kit specification](../shared/references/publish-kit.md) defi
 
 ## 3. Platform submission & handoff rules
 
-Start with the [example profile](config/publishing-profile.json). Apply creator preferences from an explicitly supplied private profile. Empty destination and collection lists carry no account selections. Null settings leave optional controls untouched unless the creator supplies a preference. Read back actual toggle states before submitting. Keep account identifiers, private profiles, storage paths, release records and raw analytics outside this repository.
+The [profile reader](scripts/publishing_profile.py) combines the [bundled defaults](config/publishing-profile.json) with the creator's local preferences. Empty destination and collection lists carry no account selections. Null settings leave optional controls untouched unless the creator supplies a preference. Read back actual toggle states before submitting. Keep account identifiers, private profiles, storage paths, release records and raw analytics outside this repository.
 
 ### 3.1 Douyin Creator Center (single composer for 抖音 + 西瓜视频 + 今日头条 + 番茄小说)
 Use ONE authenticated Douyin Creator Center form for Douyin and all authorized native cross-posts:
@@ -62,7 +64,7 @@ Use ONE authenticated Douyin Creator Center form for Douyin and all authorized n
 5. **Eligible Douyin activities.** Join compatible cultural, literary or humanities activities when authorized. Verify that the terms and hashtags fit the work.
 6. **Monetization and originality.** Apply the authorized revenue settings where available and select original-work status where provenance qualifies.
 7. **Download permissions.** Apply the authorized preference on each destination that exposes a save or download control.
-8. **AI-generated content declaration:** Enable **`内容由 AI 生成`** / **`AI 创作`** (or current equivalent) while keeping separate optional creation categories OFF per [publishing-profile.json](config/publishing-profile.json).
+8. **AI-generated content declaration:** Enable **`内容由 AI 生成`** / **`AI 创作`** (or current equivalent). Use `optional_ai_creation` from the resolved settings for the separate optional creation category.
 9. **Release timing:** Apply the creator's authorized timing. Use `publication_spacing.recommended_min_gap_hours` (`6 h`) as editorial guidance (including spacing between `赏析版` and `朗诵版`). Create a scheduled post only when the creator explicitly authorizes the exact local date and time (`Asia/Shanghai`). Read back the exact local date and time before submitting a scheduled post once.
 
 ### 3.2 Standalone Toutiao backfill

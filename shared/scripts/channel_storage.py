@@ -36,6 +36,13 @@ def _saved_windows_paths(names):
     return values
 
 
+def user_environment_value(name: str) -> str:
+    """Read a single process override or the current user's saved Windows setting."""
+    if name in os.environ or os.name != "nt":
+        return os.environ.get(name, "").strip()
+    return _saved_windows_paths((name,)).get(name, "")
+
+
 def resolve_storage(publish_hint: Path | None = None) -> dict[str, Any]:
     names = [ROOT, *(name for name, _ in AREAS.values())]
     settings = {name: os.environ[name].strip() for name in names if name in os.environ}

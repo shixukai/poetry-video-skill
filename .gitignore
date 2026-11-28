@@ -9,6 +9,7 @@ Thumbs.db
 .env
 .env.*
 *.local.json
+publishing-notes.local.md
 credentials*.json
 *.pem
 *.key

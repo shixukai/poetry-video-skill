@@ -18,6 +18,8 @@ Write skill instructions, UI descriptions and workflow notes in English. Preserv
 
 Install the three named skill directories and `shared/` as siblings, or link them from a stable checkout. Each skill has its own `SKILL.md`. The shared directory contains resources only. Run examples inside the relevant skill unless a guide explicitly uses the repository root.
 
+For account-specific publishing preferences, set `POETRY_VIDEO_PUBLISHING_CONFIG_DIR` to an absolute directory outside the checkout and the installed skills. Store overrides in `publishing-profile.local.json` and optional account notes in `publishing-notes.local.md` alongside it. The [profile reader](poetry-video-publishing/scripts/publishing_profile.py) merges nested settings with the bundled defaults. Lists, explicit `false` and `null` values replace their defaults. Run it without arguments to check which files are in use.
+
 ## Episode storage
 
 | Environment variable | Contents | Folder under the delivery root |
