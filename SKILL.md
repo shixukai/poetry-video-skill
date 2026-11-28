@@ -1,6 +1,6 @@
 ---
 name: poetry-video-production
-description: Plan, produce, review, and maintain exquisite 16:9 widescreen classical Chinese poetry appreciation videos in a locked Light Chaser Theatrical 3D Guofeng Animation (追光院线级3D新国风动画 · 《长安三万里 / 白蛇：浮生》质感) aesthetic for adult Bilibili/YouTube audiences — powered primarily by high-spec Google Colab Pro+ full-precision cloud GPU generation (G4 96GB / H100 / A100: Qwen-Image-2.1 Full BF16 2K dual-reference keyframes + LTX-2.3 22B BF16 1080p / Wan 2.2 A14B FP16 I2V), strict cross-shot character-sheet face lock, full-poem opening recitation first, warm storytelling narration, ZERO-LOOP motion, and SIL OFL typographic consistency.
+description: Plan, produce, review, and maintain exquisite 16:9 widescreen classical Chinese poetry appreciation videos in a locked Light Chaser Theatrical 3D Guofeng Animation (追光院线级3D新国风动画 · 《长安三万里 / 白蛇：浮生》质感) aesthetic for adult Bilibili/YouTube audiences — powered primarily by high-spec Google Colab Pro+ full-precision cloud GPU generation (G4 96GB / H100 / A100 running Qwen-Image-2.1 Full BF16 2K dual-reference keyframes + LTX-2.3 22B BF16 1080p / Wan 2.2 A14B FP16 I2V), strict cross-shot character-sheet face lock, full-poem opening recitation first, warm storytelling narration, ZERO-LOOP motion, and SIL OFL typographic consistency.
 ---
 
 # Classical Chinese Poetry Video Production (`v2.1` Golden Master — Light Chaser 3D Guofeng + Colab Pro+ Full-Precision High-Spec Cloud GPU + Cross-Shot Face Lock + Full-Poem-First + Zero-Loop)
