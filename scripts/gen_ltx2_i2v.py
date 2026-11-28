@@ -286,10 +286,9 @@ def main() -> int:
     args = ap.parse_args()
     if args.length < 9 or (args.length - 1) % 8 != 0:
         ap.error(f"--length must be 8n+1 (e.g. 241, 289, 313); got {args.length}")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import continuity as cont  # noqa: E402
     if args.continuity_spec:
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import continuity as cont  # noqa: E402
-
         c_spec, c_bible, _ = cont.load_spec_and_bible(args.continuity_spec)
         key = args.shot or args.image.stem
         c_shot = next((s for s in c_spec.get("shots", []) if s.get("key") == key), None)
@@ -299,6 +298,9 @@ def main() -> int:
             args.prompt = f"{args.prompt.rstrip('. ')}. {cont.i2v_clause(c_shot, c_bible)}"
         else:
             print(f"[ltx-i2v] WARNING: shot '{key}' has no continuity bible entry; prompt left unchanged", file=sys.stderr)
+    issues = cont.footwear_issues(args.shot or args.image.stem, args.prompt)
+    if issues:
+        ap.error(issues[0])
     if args.print_prompt:
         print(args.prompt)
         return 0

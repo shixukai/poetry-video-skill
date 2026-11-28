@@ -9,6 +9,7 @@ Before staging or releasing ANY episode, EVERY gate below MUST pass:
    - `python scripts/check_consistency.py script <script.txt>` returns `status: "passed"` (blocks textbook clichés, cheap presenter transitions, AI clichés, clickbait, AND mechanical exam-style appreciation jargon).
    - `python scripts/check_consistency.py polyphone <script.txt>` executed cleanly against `config/polyphone-glossary.json`; zero `<...|...>` tags remain in display captions or `.srt`.
 2. **Cross-Shot Face Lock & Whole-Episode Style Uniformity Gate (BEFORE Video Generation):**
+   - Inspect footwear on costume sheets, all visible feet in shot openings and endings, moving shots and cover source frames. A visible wooden clog or raised wooden sole with teeth fails visual review and must be regenerated or replaced. Prompt checks screen authored directions only.
    - Character-free 3D Guofeng `style_anchor.jpg` (`image_1`) and approved 3-view `char_sheet_<poet>.jpg` (`image_2`) locked before batch keyframe generation.
    - Visually inspect BOTH `character_face_qa.png` (side-by-side likeness check of every character keyframe against `char_sheet_<poet>.jpg`) AND `all_keyframes_qa.png` (uniform Light Chaser 3D Guofeng lighting, shader finish, matte cloth, and depth of field across every shot), built with `python scripts/check_consistency.py keyframe-sheet` (`--reference <char_sheet>` for the face sheet).
     - Zero AI-baked text/seals/watermarks, zero 2D linework mixing, zero blank right margin on narrative shots; regenerate ANY outlier before animating.

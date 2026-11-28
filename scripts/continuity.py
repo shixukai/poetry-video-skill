@@ -31,6 +31,19 @@ STYLE_PREFIX = "Light Chaser theatrical 3D Guofeng animated film still"
 I2V_BANNED_WORDS = ("text", "calligraphy", "title", "seal", "blank", "margin", "camera", "tripod", "watermark")
 NEGATION_RE = re.compile(r"\b(no|without|not|never)\s+[a-z]", re.IGNORECASE)
 MIN_LOCK_CHARS = 25
+WOODEN_FOOTWEAR = re.compile(
+    r"木屐|下駄|屐[齿齒]|木底(?:鞋|履)|鞋底[^。，,.\n]{0,14}木[齿齒]"
+    r"|\b(?:clogs?|geta|wooden[ -]+(?:shoes?|sandals?|soles?)"
+    r"|wood(?:en)?[ -]soled[ -]+(?:shoes?|boots?|sandals?|footwear))\b",
+    re.IGNORECASE,
+)
+
+
+def footwear_issues(where: str, positive_visual_text: str) -> list[str]:
+    match = WOODEN_FOOTWEAR.search(positive_visual_text)
+    if match:
+        return [f"{where}: prohibited footwear '{match.group()}'; describe a period cloth shoe with a continuous sole"]
+    return []
 
 
 # ---------------------------------------------------------------- loading
@@ -312,7 +325,7 @@ def _mentions(alias: str, text: str) -> bool:
 
 
 def _lock_problems(where: str, lock: str) -> list[str]:
-    out = []
+    out = footwear_issues(where, lock)
     low = lock.lower()
     for w in I2V_BANNED_WORDS:
         if re.search(rf"(?<![a-z]){w}(?![a-z])", low):
@@ -381,9 +394,11 @@ def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, chec
     prev_scene_state: dict[str, str] = {}
     prev_char_state: dict[str, str] = {}
     for s in spec.get("shots", []):
+        k = s.get("key", "?")
+        for field in ("prompt", "action", "framing"):
+            issues += footwear_issues(f"{k}.{field}", str(s.get(field) or ""))
         if not uses_continuity(s, bible):
             continue
-        k = s.get("key", "?")
         if not s.get("action") and not s.get("prompt"):
             issues.append(f"{k}: needs action (preferred) or prompt")
         sid = s.get("scene")

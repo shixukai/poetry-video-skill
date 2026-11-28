@@ -14,7 +14,7 @@
     "poet": {
       "label": "the poet",
       "sheet": "char_sheet_<poet>.jpg",
-      "lock": "<age> scholar, <face shape, eyebrows, eyes>, <beard cut and color>, <hair and headwear>, <outer robe cut, color and material>, <inner collar color>, <belt / sash and pendant>, <shoes>",
+      "lock": "<age> scholar, <face shape, eyebrows, eyes>, <beard cut and color>, <hair and headwear>, <outer robe cut, color and material>, <inner collar color>, <belt / sash and pendant>, <period footwear, e.g. dark cloth shoes with a thin continuous stitched fabric sole>",
       "states": {
         "default": "",
         "<state_id e.g. cape_off>": {

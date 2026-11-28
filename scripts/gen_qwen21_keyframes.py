@@ -340,14 +340,16 @@ def main() -> int:
     for idx, s in enumerate(shots, 1):
         t0 = time.time()
         seed = int(s.get("seed", 108200 + orig_index[s["key"]])) + args.seed_offset
+        prompt, refs = plan(s)
+        issues = cont.footwear_issues(s["key"], prompt)
+        if issues:
+            ap.error(issues[0])
         if args.dry_run:
             # Masters generated earlier in this same run will exist by the time coverage shots run.
-            prompt, refs = plan(s)
             print(json.dumps({"key": s["key"], "seed": seed, "master": s["key"] in masters,
                               "refs": [f"image_{i}: {p}" for i, (p, _) in enumerate(refs, 1)],
                               "prompt": prompt}, ensure_ascii=False, indent=2), flush=True)
             continue
-        prompt, refs = plan(s)
         ups = [upload_ref(p) for p, _ in refs]
         print(f"[{idx}/{len(shots)}] {s['key']} (use_char={s['use_char']}, refs={len(ups)}, res={res}, "
               f"steps={steps}, cfg={cfg}) ...", flush=True)

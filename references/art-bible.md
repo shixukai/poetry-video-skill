@@ -36,6 +36,8 @@ Every episode shares the exact same Light Chaser 3D Guofeng shader, surface mate
 - **Spring Morning Mist (`spring_ink_blossom`):** Soft morning celadon fog & pale willow-green waters → delicate peach-ivory floral warmth.
 
 ## Mandatory Cross-Shot Face-Lock & Style-Uniformity Workflow (`无人物风格锚点 + 3D国风三视图锁脸 + 双图参考 + 全片风格硬审`)
+
+- **Footwear.** Lock the upper, sole material and side silhouette on the character sheet. For cloth shoes describe a thin, continuous stitched textile sole from heel to toe. Reject wooden clogs and any raised wooden blocks or teeth on the outsole, including in reference images. A crop of an otherwise suitable reference can supply the face alone. For a verse about footprints, the compressed moss or a passing robe hem can carry the image.
 - **Step 1 — Character-Free 3D Guofeng Style Anchor + 3-View Master Character Sheet (`char_sheet_<poet>.jpg`):**
   - Keep a **character-free** 3D Guofeng scenic/lighting Style Anchor (`style_anchor.jpg` — NO poet figure in frame) inside the channel workspace (never bundle single-episode poet portraits inside the generic Skill!). It is a channel asset: bootstrap it once from an approved character-free frame (any image route), then reuse it across episodes.
   - Use one approved 3-view 3D Guofeng character sheet for the depicted poet and age (`char_sheet_<poet>.jpg`, front three-quarter portrait, full-body costume and three-quarter profile). When a new sheet is needed, condition it on `style_anchor.jpg` using `scripts/gen_qwen21_keyframes.py` with a single `use_char: false` turnaround shot and no `char_sheet` in the spec. Check facial structure, eyes, eyebrows, nose, beard, age, headwear and woven robes.
