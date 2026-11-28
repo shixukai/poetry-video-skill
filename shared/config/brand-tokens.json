@@ -30,18 +30,18 @@
     "text_only_character_shots_banned": true
   },
   "continuity": {
-    "guide": "references/continuity-bible.md",
+    "guide": "shared/references/continuity-bible.md",
     "bible_required": true,
-    "bible_template": "assets/continuity-bible-template.json",
+    "bible_template": "shared/assets/continuity-bible-template.json",
     "locked_categories": ["characters+costume_states", "props", "vehicles", "creatures", "set_dressing", "scenes(set, time_of_day, weather, light, screen_direction)"],
     "object_sheet_required_for_recurring_items": true,
     "scene_master_required_for_multi_shot_scenes": true,
     "state_change_requires_continuity_break": true,
     "free_text_redescription_of_locked_items_banned": true,
-    "keyframe_lint": "python scripts/check_consistency.py continuity-lint <keyframes_spec.json> --check-files",
-    "keyframe_sheet": "python scripts/check_consistency.py continuity-sheet --spec <keyframes_spec.json> --output <qa>/continuity_qa.png",
+    "keyframe_lint": "python poetry-video-production/scripts/check_consistency.py continuity-lint <keyframes_spec.json> --check-files",
+    "keyframe_sheet": "python poetry-video-production/scripts/check_consistency.py continuity-sheet --spec <keyframes_spec.json> --output <qa>/continuity_qa.png",
     "clip_gate": {
-      "command": "python scripts/check_consistency.py continuity-clips --manifest <manifest.json>",
+      "command": "python poetry-video-production/scripts/check_consistency.py continuity-clips --manifest <manifest.json>",
       "mode": "heuristic_warn_plus_mandatory_visual_cut_sheet",
       "limits": {
         "warn_cut_delta_e": 12.0,
@@ -133,7 +133,7 @@
     "ltx2_local_base_res": [768, 448],
     "ltx2_local_upscaled_res": [1536, 896],
     "conform": {
-      "script": "scripts/stabilize_and_conform.py",
+      "script": "poetry-video-production/scripts/stabilize_and_conform.py",
       "mode": "native_fps_pass_through",
       "fps_conversion_allowed": false,
       "slow_down_allowed": false,
@@ -142,7 +142,7 @@
       "banned_filters": ["framerate", "minterpolate", "fps=", "setpts slow-down", "always-on vidstab", "unsharp"]
     },
     "motion_gate": {
-      "command": "python scripts/check_consistency.py motion <clips>",
+      "command": "python poetry-video-production/scripts/check_consistency.py motion <clips>",
       "limits": {
         "max_judder_prominence": 10.0,
         "min_judder_amp": 0.15,
@@ -192,9 +192,9 @@
   "audio_cctv1_locked": {
     "scheme": "CCTV_1_MalePoem_FemaleNarration_Guqin",
     "engine": "Qwen3-TTS-12Hz-1.7B-Base (voice-locked from frozen VoiceDesign anchors)",
-    "polyphone_fallback": "IndexTTS-2.5 <字|PINYIN> cloned from identical dry anchor via scripts/synthesize_poetry_emo_voice.py",
-    "poem_voice_anchor": "assets/voice-anchors/anchor_male_poem_cctv1_dry.wav",
-    "narration_voice_anchor": "assets/voice-anchors/anchor_female_narr_cctv1_dry.wav",
+    "polyphone_fallback": "IndexTTS-2.5 <字|PINYIN> cloned from identical dry anchor via poetry-video-production/scripts/synthesize_poetry_emo_voice.py",
+    "poem_voice_anchor": "poetry-video-production/assets/voice-anchors/anchor_male_poem_cctv1_dry.wav",
+    "narration_voice_anchor": "poetry-video-production/assets/voice-anchors/anchor_female_narr_cctv1_dry.wav",
     "poem_dsp": {
       "target_cps": [1.45, 1.95],
       "ideal_cps": 1.72,
@@ -226,8 +226,8 @@
   },
   "publish_kit": {
     "required_before_approval": true,
-    "cover_generator_script": "scripts/build_publish_covers.py",
-    "cover_spec_template": "assets/publish-covers-template.json",
+    "cover_generator_script": "poetry-video-production/scripts/build_publish_covers.py",
+    "cover_spec_template": "shared/assets/publish-covers-template.json",
     "mandatory_covers": {
       "cover_16x9_poetic_A": [1920, 1080],
       "cover_16x9_emotional_B": [1920, 1080],

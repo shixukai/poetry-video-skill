@@ -36,7 +36,7 @@ def check_image(path, size):
 
 
 def board_font(root):
-    path = root / "assets" / "fonts" / "LXGWWenKai-Regular.ttf"
+    path = root.parent / "shared" / "assets" / "fonts" / "LXGWWenKai-Regular.ttf"
     if path.is_file():
         return ImageFont.truetype(str(path), 19)
     try:

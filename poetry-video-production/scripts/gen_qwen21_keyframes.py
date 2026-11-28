@@ -18,7 +18,7 @@ Strictly enforces Cross-Shot Face Lock:
   - "char_sheet" may be omitted from the spec only when every shot is scenic, e.g. while generating the
     character sheet itself from the style anchor; any use_char=true shot without a sheet aborts.
 
-Cross-Shot Continuity Lock (spec "continuity_bible", see references/continuity-bible.md):
+Cross-Shot Continuity Lock (spec "continuity_bible", see shared/references/continuity-bible.md):
   - Shots declare scene / items / char_state by id; the prompt gets byte-identical locked descriptions of the
     set, costume, props and vehicles, and persistent costume pieces / carried props are auto-included.
   - References grow per shot: style anchor, character sheet(s), the APPROVED scene master (coverage shots),
@@ -26,7 +26,7 @@ Cross-Shot Continuity Lock (spec "continuity_bible", see references/continuity-b
   - Scene masters are generated first; coverage shots abort if their master keyframe does not exist yet.
   - The bible is linted before any GPU work (--skip-lint to bypass), and every final prompt + reference list
     is written to <out_dir>/keyframe_prompts.json for audit and I2V reuse.
-Spec schema: assets/keyframes-spec-template.json, assets/continuity-bible-template.json
+Spec schema: shared/assets/keyframes-spec-template.json, shared/assets/continuity-bible-template.json
 """
 from __future__ import annotations
 
@@ -278,7 +278,7 @@ def main() -> int:
             print(f"[continuity] lint issues ignored (--skip-lint):\n  {msg}", flush=True)
     elif any(s.get("use_char") or s.get("scene") or s.get("items") for s in spec["shots"]):
         print("[continuity warn] spec has no continuity_bible: props, vehicles, costumes and sets are free-drawn "
-              "per shot and will drift at cuts (see references/continuity-bible.md)", flush=True)
+              "per shot and will drift at cuts (see shared/references/continuity-bible.md)", flush=True)
 
     orig_index = {s["key"]: i for i, s in enumerate(spec["shots"], 1)}
     shots = [s for s in spec["shots"] if not args.only or s["key"] in args.only]

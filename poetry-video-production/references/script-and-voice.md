@@ -1,6 +1,6 @@
 # Script Craft & CCTV-1 Dual-Register Voice Architecture
 
-## 1. Mandatory Dual Editions (`一诗双版：朗诵版 + 赏析版`) & Episode Structure
+## 1. Mandatory Dual Editions & Episode Structure
 Every episode MUST synthesize **two distinct voice tracks** using the latest `scripts/synthesize_cctv_dual_register.py` (with clause-level poetic breathing + formant-preserved `rubberband` cadence guard) and render **two corresponding 1080p videos**:
 1. **Recitation Edition (`朗诵版` — Pure Poetic Immersion):**
    - **Voice (`role: poem` ONLY, ZERO narration):** Recite 100% of the complete original poem / ci cleanly across line-by-line or couplet-by-couplet poetic beats (`1.45–1.95 字/秒`, target `1.72 字/秒`), using clause-level breath pauses (`0.32–0.75 s`) and generous inter-beat musical breathing (`1.2–1.9 s`) so the Guqin/Xiao and stereo hall reverb linger naturally.
@@ -18,7 +18,7 @@ Every episode MUST synthesize **two distinct voice tracks** using the latest `sc
 - **Every Original Character Included + Full-Poem Closing Showcase:** Recite 100% of the complete original poem/ci in sequence across the episode, AND display 100% of the full poem on the closing showcase card (`5.5–7.5 s`).
 - **Voice Screening:** Zero textbook clichés (`今天我们来学习`, `这首词表达了`, `综上所述`), zero AI sentiment clichés (`读懂了人生`, `岁月的长河`), zero clickbait shouting (`99%的人`). Always run `scripts/check_consistency.py script <script.txt>`.
 
-## 2. Locked CCTV-1 Dual-Register & Dual-Soundstage Voice (`诗境声场 × 舒缓赏析声场`)
+## 2. Locked CCTV-1 Dual-Register & Dual-Soundstage Voice
 - **NEVER use the same tone, cadence, or acoustics for poetic recitation and literary appreciation!**
 - **Register A — Poetic Recitation (`role: poem`):**
   - **Voice Anchor:** Frozen original synthetic deep warm baritone (`assets/voice-anchors/anchor_male_poem_cctv1_dry.wav`, sculpted via Apache-2.0 `Qwen3-TTS-1.7B-VoiceDesign`, locked across all episodes via `Qwen3-TTS-12Hz-1.7B-Base` `generate_voice_clone`).

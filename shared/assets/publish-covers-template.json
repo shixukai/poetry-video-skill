@@ -1,6 +1,6 @@
 {
   "_notes": [
-    "Input for scripts/build_publish_covers.py --spec. Keys starting with _ are ignored.",
+    "Input for poetry-video-production/scripts/build_publish_covers.py --spec. Keys starting with _ are ignored.",
     "Relative paths resolve from this spec file's directory.",
     "SourceHanSerifSC-Heavy.ttf lines (verse_col_1/2, hook_line_1/2, bottom_line_1/2) MUST be pure Hanzi (no spaces, middots, digits, or Latin) to prevent subset tofu boxes.",
     "NEVER put third-party studio or benchmark names in public cover text or badges.",

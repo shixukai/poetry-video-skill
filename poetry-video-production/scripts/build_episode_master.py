@@ -9,7 +9,7 @@ voice summary (`voice_summary.json`), then automatically:
      `--plan-clips` prints the LTX frame count each shot needs BEFORE animation.
   2. Builds an optional ambience bed (`ambience`: rain | midnight_river | frontier_wind), optionally
      fading out at a story beat (`ambience_fade_out_beat`, legacy alias `rain_stop_beat`).
-Manifest schema: assets/episode-template.json (voice plan: assets/voice-plan-template.json).
+Manifest and voice-plan templates are in shared/assets at the repository root.
   3. Generates the complete HyperFrames project (`index.html`, `scroll-atmosphere.html`,
      `poetry-overlays.html` INCLUDING the mandatory 6.5s Full-Poem Closing Showcase Card,
      and `captions.html` strictly synced to actual voice segment timestamps).
@@ -43,7 +43,7 @@ GSAP_SRC = (
     if os.environ.get("POETRY_GSAP_JS")
     else (SKILL_ROOT / "assets" / "vendor" / "gsap.min.js")
 )
-FONTS_SRC = SKILL_ROOT / "assets" / "fonts"
+FONTS_SRC = SKILL_ROOT.parent / "shared" / "assets" / "fonts"
 CHECK_SCRIPT = SKILL_ROOT / "scripts" / "check_consistency.py"
 AMBIENCE_KINDS = ("rain", "midnight_river", "frontier_wind")
 
@@ -1027,7 +1027,7 @@ def main() -> int:
     if args.plan_clips:
         # Pre-animation sizing: every clip is generated natively at 30 fps and long enough to play once.
         targets = shot_target_durs(manifest, shot_spans)
-        tokens = json.loads((SKILL_ROOT / "config" / "brand-tokens.json").read_text(encoding="utf-8"))
+        tokens = json.loads((SKILL_ROOT.parent / "shared" / "config" / "brand-tokens.json").read_text(encoding="utf-8"))
         max_frames = int((tokens.get("video") or {}).get("ltx2_max_frames", 321))
         plan = []
         for idx, (sh, (st_t, en_t), need) in enumerate(zip(shots, shot_spans, targets), 1):

@@ -1,5 +1,7 @@
 # Publish Kit — Commercial-Safe Covers & Multi-Platform Copy
 
+Command examples use the repository root as their working directory.
+
 Every episode MUST produce a complete, visually inspected `publish_kit/` directory **before** final review sign-off and promotion to `$POETRY_VIDEO_PUBLISH_DIR`.
 
 ## Required Deliverables (`<episode_dir>/publish_kit/`)
@@ -12,7 +14,7 @@ Every episode MUST produce a complete, visually inspected `publish_kit/` directo
 
 ## Cover Design & Typography Invariants
 
-- **Generate with `scripts/build_publish_covers.py --spec <publish_covers.json>`** (schema: [publish-covers-template.json](../assets/publish-covers-template.json)).
+- **Generate with `poetry-video-production/scripts/build_publish_covers.py --spec <publish_covers.json>`** (schema: [publish-covers-template.json](../assets/publish-covers-template.json)).
 - **100% bundled SIL OFL fonts only:** `MaShanZheng-Regular.ttf` (brush title & seal), `SourceHanSerifSC-Heavy.ttf` (high-impact verse/hook lines), `LXGWWenKai-Medium.ttf` (badges, metadata, quotes).
 - **Pure-Hanzi guard for `SourceHanSerifSC-Heavy.ttf`:** the bundled heavy serif subset lacks ASCII spaces, middots (`·`), pipes (`|`), Latin letters, and digits, which render as `□` tofu boxes. Pass **strictly pure Hanzi** to `SourceHanSerifSC-Heavy.ttf` and put any mixed line (`EP01`, `·`, `|`, years) in `LXGWWenKai-Medium.ttf`.
 - **Zero overlap on subject:** never let title, hook, or subtitle touch the poet's face, headwear, or silhouette. For `cover_3x4_vertical.jpg`, select a wide keyframe with open sky/mist across the top 35% headroom. Use `dark_theme: true` / `top_dark: true` for night poems.
@@ -36,9 +38,9 @@ Every episode MUST produce a complete, visually inspected `publish_kit/` directo
 ## Gate & Staging
 
 ```bash
-python scripts/build_publish_covers.py --spec <episode_dir>/publish_covers.json
-python scripts/check_consistency.py publish-kit <episode_dir>/publish_kit
-python scripts/deliver_episode.py stage \
+python poetry-video-production/scripts/build_publish_covers.py --spec <episode_dir>/publish_covers.json
+python poetry-video-production/scripts/check_consistency.py publish-kit <episode_dir>/publish_kit
+python poetry-video-production/scripts/deliver_episode.py stage \
   --slug "<episode_slug>" \
   --master <master.mp4> \
   --qa-dir <qa_dir> \
@@ -49,4 +51,4 @@ python scripts/deliver_episode.py stage \
   --clips-dir <clips_dir>
 ```
 
-`scripts/deliver_episode.py approve` refuses to promote an episode to `$POETRY_VIDEO_PUBLISH_DIR` unless `publish_kit/` (covers + `publish_copy.md`) is present inside the review folder.
+`poetry-video-production/scripts/deliver_episode.py approve` refuses to promote an episode to `$POETRY_VIDEO_PUBLISH_DIR` unless `publish_kit/` (covers + `publish_copy.md`) is present inside the review folder.

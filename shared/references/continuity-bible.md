@@ -1,4 +1,6 @@
-# Continuity Bible — Props, Vehicles, Costume, Sets Across Cuts (`场记连戏锁`)
+# Continuity Bible — Props, Vehicles, Costume, Sets Across Cuts
+
+Command examples use the repository root as their working directory.
 
 A cut may change the **camera**, never the **world**. If the boat changes shape, the staff jumps hands, the cape disappears, the mountains behind the poet rearrange, or the afternoon turns into dusk between two shots of the same moment, the shot is a reject — same severity as face drift.
 
@@ -30,7 +32,7 @@ A cut may change the **camera**, never the **world**. If the boat changes shape,
 - `aliases` = nouns (English and Chinese) that mean the item in shot text; `forbid` = wrong variants the model likes to draw. Shot text that mentions an alias of an undeclared item, or any forbidden variant, fails the lint.
 - A shot's `action` says **what happens**, never what things look like. Do not re-describe locked items there.
 
-## Matching an action across a cut (入镜状态 / 出镜状态)
+## Matching an action across a cut
 
 Use the shot's `entry_state` and `exit_state` when the audience should see an action carry across a cut. Each is a JSON object. Give each visible fact a stable key and a short English phrase that makes sense in a prompt. For example, two shots of a cup can use the following entries.
 
@@ -48,12 +50,12 @@ Use the shot's `entry_state` and `exit_state` when the audience should see an ac
 1. **Breakdown.** From the script and shot list, list every recurring person, costume piece, prop, vehicle, creature, and set. Group shots into scenes (one per physical set + continuous time). Decide legitimate state changes from the poem (rain stops, cape removed, lantern lit) and name them.
 2. **Bible.** Fill `continuity_bible.json`; mark worn/carried items `persistent` with an `owner`.
 3. **Sheets.** Character sheet as before. Object sheet: a `continuity: false`, `use_char: false` shot conditioned on the style anchor showing every recurring prop/vehicle front and side on a plain plate. Approve both, set `item_sheet`.
-4. **Lint.** `python scripts/check_consistency.py continuity-lint <keyframes_spec.json> --check-files` → `status: passed`. (The keyframe generator also lints and aborts on issues.)
-5. **Masters first.** `python scripts/gen_qwen21_keyframes.py ... --spec <spec> --masters-only`. Approve a wide with the set's landmarks and physical light source readable. For recurring landscape inserts, choose an unoccupied wide as the scene's `master` and mark it `use_char: false`. Derive the occupied views with their character sheets. Keep the shared set and direction text about geography, water or wind. Put actor positions and gaze in actor shots. A populated wide can remain a `ref_shots` reference for matching those positions. Landscape inserts should reference views free of figures.
+4. **Lint.** `python poetry-video-production/scripts/check_consistency.py continuity-lint <keyframes_spec.json> --check-files` → `status: passed`. (The keyframe generator also lints and aborts on issues.)
+5. **Masters first.** `python poetry-video-production/scripts/gen_qwen21_keyframes.py ... --spec <spec> --masters-only`. Approve a wide with the set's landmarks and physical light source readable. For recurring landscape inserts, choose an unoccupied wide as the scene's `master` and mark it `use_char: false`. Derive the occupied views with their character sheets. Keep the shared set and direction text about geography, water or wind. Put actor positions and gaze in actor shots. A populated wide can remain a `ref_shots` reference for matching those positions. Landscape inserts should reference views free of figures.
 6. **Coverage.** After approving the wides, rerun the generator with `--coverage-only` to use those exact images and sheets. Prefer `derive: true` for another scale on the same set. Use `ref_shots` to match a specific reverse angle or blocking. Preview the planned references with `--coverage-only --dry-run` and repair individual shots with `--coverage-only --only <shot_key>`. Generated prompts are logged to `<keyframes>/keyframe_prompts.json`.
-7. **Keyframe gate.** `python scripts/check_consistency.py continuity-sheet --spec <spec> --output <qa>/continuity_qa.png` and inspect block by block (scene → object → character): set geography, background landmarks, time/weather/light direction, each object's shape/color/material/hand, every costume piece, screen direction. Regenerate outliers (new seed, `derive: true`, or add `ref_shots`) before any I2V.
+7. **Keyframe gate.** `python poetry-video-production/scripts/check_consistency.py continuity-sheet --spec <spec> --output <qa>/continuity_qa.png` and inspect block by block (scene → object → character): set geography, background landmarks, time/weather/light direction, each object's shape/color/material/hand, every costume piece, screen direction. Regenerate outliers (new seed, `derive: true`, or add `ref_shots`) before any I2V.
 8. **I2V.** `gen_ltx2_i2v.py ... --continuity-spec <spec> --shot <key>` appends the shot's locks to the motion prompt (`--print-prompt` to preview). Motion stays inside what the keyframe shows: slow push-in, drift, cloth/water/rain motion. No pans, orbits or reveals onto unseen areas — the model invents a new background there; if the verse needs a reveal, make a new keyframe from the scene master.
-9. **Clip gate.** Put `scene` and `keyframe` on every manifest shot, then `python scripts/check_consistency.py continuity-clips --manifest <manifest.json> --spec <keyframes_spec.json>` (`--spec` labels cuts into a declared `continuity_break` as `BREAK` instead of flagging them). Inspect `continuity_cuts_qa.png`: each same-scene cut (outgoing last frame | incoming first frame) and each clip's first | last frame. Flagged rows (`!!`, red border) are heuristic leads (palette ΔE, top-third sky/background ΔE, Lab histogram distance); unflagged rows still need a look. Regenerate clips whose objects morph mid-shot; regenerate or re-order shots whose cut jumps.
+9. **Clip gate.** Put `scene` and `keyframe` on every manifest shot, then `python poetry-video-production/scripts/check_consistency.py continuity-clips --manifest <manifest.json> --spec <keyframes_spec.json>` (`--spec` labels cuts into a declared `continuity_break` as `BREAK` instead of flagging them). Inspect `continuity_cuts_qa.png`: each same-scene cut (outgoing last frame | incoming first frame) and each clip's first | last frame. Flagged rows (`!!`, red border) are heuristic leads (palette ΔE, top-third sky/background ΔE, Lab histogram distance); unflagged rows still need a look. Regenerate clips whose objects morph mid-shot; regenerate or re-order shots whose cut jumps.
 
 ## Rules of thumb
 

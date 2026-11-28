@@ -1,4 +1,4 @@
 interface:
-  display_name: "诗词视频预处理"
-  short_description: "先查重，再生成朗诵与赏析全部分镜的首尾帧，逐镜审核人物、场景和切镜的连续性"
-  default_prompt: "使用 $poetry-video-preprocessing 为这首诗查重并生成朗诵版、赏析版全部分镜的首尾帧，审核后交给制作。"
+  display_name: "Poetry Video Preprocessing"
+  short_description: "Plan and review shot endpoints for both poetry video editions"
+  default_prompt: "Use $poetry-video-preprocessing to check a poem for duplicates, prepare both editions' first and last frames, and review the cuts."

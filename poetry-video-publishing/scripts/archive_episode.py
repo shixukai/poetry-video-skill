@@ -37,16 +37,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
-PUBLISHED_INDEX_FILENAME = "已发布诗词索引.md"
-INDEX_HEADERS = ["作者", "诗词题目", "剧集编号", "已发布版本", "发布日期", "平台"]
-
-_STRIP_WRAP_RE = re.compile(r"[\s《》〈〉「」『』“”\"'‘’【】\[\]()（）]+")
-_DYNASTY_PREFIX_RE = re.compile(
-    r"^(?:先秦|汉|两汉|魏晋|南北朝|晋|隋|唐|初唐|盛唐|中唐|晚唐|五代|宋|北宋|南宋|辽|金|元|明|清|近代)[·•・\s]+"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
+from poem_index import (
+    PUBLISHED_INDEX_FILENAME, STRIP_WRAPPERS as _STRIP_WRAP_RE,
+    match_poem, norm_author, parse_slug_author_title, read_published_index, split_poem_title,
 )
-_TITLE_SPLIT_RE = re.compile(r"[·•・:：—\-－]+")
-_EP_PREFIX_RE = re.compile(r"^EP\d+[_\-\s]+", re.IGNORECASE)
+
+
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+INDEX_HEADERS = ["作者", "诗词题目", "剧集编号", "已发布版本", "发布日期", "平台"]
 
 EDITION_LABELS = {
     "appreciation": "赏析版",
@@ -84,95 +83,8 @@ def resolve_dirs() -> dict[str, Any]:
     }
 
 
-def norm_author(author: str) -> str:
-    s = _STRIP_WRAP_RE.sub("", (author or "").strip())
-    s = _DYNASTY_PREFIX_RE.sub("", s)
-    return s.lower()
-
-
-def split_poem_title(title: str) -> tuple[str, str, str]:
-    """Return (normalized_full, normalized_base, normalized_subtitle)."""
-    raw = (title or "").strip()
-    parts = [p for p in _TITLE_SPLIT_RE.split(raw) if p.strip()]
-    cleaned = [_STRIP_WRAP_RE.sub("", p).lower() for p in parts]
-    cleaned = [c for c in cleaned if c]
-    if not cleaned:
-        return ("", "", "")
-    full = "".join(cleaned)
-    base = cleaned[0]
-    sub = "".join(cleaned[1:]) if len(cleaned) > 1 else ""
-    return (full, base, sub)
-
-
-def parse_slug_author_title(slug: str) -> tuple[str, str]:
-    """Parse `<EPXX>_<作者>_<诗词题目...>` into (author, poem_title)."""
-    core = _EP_PREFIX_RE.sub("", (slug or "").strip())
-    parts = [p.strip() for p in core.split("_") if p.strip()]
-    if len(parts) >= 2:
-        author = parts[0]
-        poem_title = "·".join(parts[1:])
-        return (author, poem_title)
-    return ("", core)
-
-
-def match_poem(
-    cand_author: str,
-    cand_title: str,
-    rec_author: str,
-    rec_title: str,
-) -> str | None:
-    """Return 'exact', 'likely', 'same_cipai_warning', or None."""
-    ca, ra = norm_author(cand_author), norm_author(rec_author)
-    if ca and ra and ca != ra:
-        return None
-    cf, cb, cs = split_poem_title(cand_title)
-    rf, rb, rs = split_poem_title(rec_title)
-    if not cf or not rf:
-        return None
-    if cf == rf:
-        return "exact"
-    if cb == rb:
-        # If both specify distinct subtitles (e.g. 江城子·密州出猎 vs 江城子·记梦), warn instead of hard duplicate
-        if cs and rs and cs != rs:
-            return "same_cipai_warning"
-        return "likely"
-    return None
-
-
 def _escape_cell(value: str) -> str:
     return (value or "").replace("|", "｜").replace("\r", " ").replace("\n", " ").strip()
-
-
-def read_published_index(index_path: Path) -> list[dict[str, str]]:
-    """Parse Markdown table rows from 已发布诗词索引.md (tolerates 2..6 columns)."""
-    if not index_path.is_file():
-        return []
-    rows: list[dict[str, str]] = []
-    for raw_line in index_path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line.startswith("|"):
-            continue
-        cells = [c.strip() for c in line.strip("|").split("|")]
-        if len(cells) < 2:
-            continue
-        # Skip header and separator rows
-        if cells[0] == "作者" and cells[1] in ("诗词题目", "题目", "诗题"):
-            continue
-        if all(re.fullmatch(r":?-{2,}:?", c.replace(" ", "")) for c in cells if c):
-            continue
-        author = cells[0]
-        title = cells[1]
-        if not author and not title:
-            continue
-        rows.append({
-            "author": author,
-            "poem_title": title,
-            "slug": cells[2] if len(cells) > 2 else "",
-            "editions": cells[3] if len(cells) > 3 else "",
-            "published_at": cells[4] if len(cells) > 4 else "",
-            "platforms": cells[5] if len(cells) > 5 else "",
-        })
-    return rows
 
 
 def write_published_index(index_path: Path, rows: list[dict[str, str]]) -> None:

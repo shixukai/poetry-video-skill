@@ -9,6 +9,8 @@ Own everything **after** a finished poetry video exists: pre-publish release ver
 
 > **Strict isolation:** Do NOT load `poetry-video-production` art-bible, motion-and-layout, script-and-voice, or Colab/HyperFrames guides during publishing or retrospective tasks. Load [platform-retrospective.md](references/platform-retrospective.md) ONLY when doing platform data review.
 
+The [shared release-kit specification](../shared/references/publish-kit.md) defines the cover formats and copy delivered with a production-managed episode.
+
 ## 1. Entry & scope
 
 **Browser tabs (all platforms):** Do not create browser tab groups at any point in a video publishing task. Publish from ungrouped tabs only. In Chrome extension sessions, opening links from a managed tab, including Ctrl-click, can auto-group the new tab after it loads. Use an existing ungrouped publishing tab or a browser interface that opens plain tabs. Check the group state after the composer loads and before uploading; if the current interface can only create grouped tabs, switch interfaces. If a publishing tab was grouped, remove only that tab from the group and verify it before continuing.

@@ -1,39 +1,36 @@
 ---
 name: poetry-video-preprocessing
-description: 为古诗词视频做前期素材预处理。适用于先查重，再为朗诵版和赏析版的所有分镜生成独立首帧与尾帧，以及审核人物、道具、空间和相邻镜头的连续性。也可接手续做或复核已有首尾帧包。
+description: Prepare still images for classical Chinese poetry videos. Check a proposed poem for duplicates, generate opening and closing frames for every recitation and appreciation shot, and review both edit orders for visual continuity before animation. Use for new episodes and existing frame packages.
 ---
 
-# 诗词视频预处理
+# Poetry Video Preprocessing
 
-交给后续制作的是每个分镜可以直接打开的两张图，以及两版各自的剪辑顺序。首帧是入镜瞬间，尾帧是这个镜头结束前的最后一个设计画面。预处理以静帧验收和交接为终点。
+Deliver two independent images per shot and the playback order of both editions. The first image shows the opening instant. The last shows the designed endpoint of the action.
 
-频道的预处理素材根目录由环境变量 `POETRY_VIDEO_PREPROCESS_DIR` 指定。新集按集名直接建在这个目录下。将在线引擎返回的原图、定妆和场景参考、分镜首尾帧、两版镜序和审核记录统一保存在本集目录中。命令返回的 `episode_dir` 是这次实际使用的路径。
+Use an episode name under `POETRY_VIDEO_PREPROCESS_DIR` for each new project. Keep the original generations, character and scene references, frame pairs, edit lists and review records together in the episode directory returned by the CLI. See the [working files and commands](references/workflow.md).
 
-## 先确认选题
+## Check the poem before generating assets
 
-用作者和完整题名运行本技能的 `scripts/preprocess.py dedup`。它调用制作技能的 `deliver_episode.py status` 和 `check-duplicate`，检查已发布索引、归档、待发布和待评审队列。还检查同一预处理工作区内已经通过查重的其他集。查重回执写在本集 `qa/preprocess/dedup.json`。命令和路径见[工作文件和命令](references/workflow.md)。
+Run `scripts/preprocess.py dedup` with the author and full title. It queries the production status and duplicate checker for the published index, archive, publish queue and review queue. It also checks previously cleared episodes in the same preprocessing workspace. The receipt is `qa/preprocess/dedup.json`.
 
-只有结果为 `clear` 才开始写分镜、调用生图。命中已有作品时，给出来源、题名和所在队列，方便接续同一集。遇到相同词牌、不同副题时，比对首句或原文并记下依据。数据源无法读取时，先恢复访问再重查。复核已有素材可以复用本集有效回执，新开一集要重新查询。
+Start storyboarding and image generation after a `clear` result. Report the title and source of an existing match so the creator can resume that episode. For a shared ci tune with different subtitles, compare first lines or the original poems and record the distinction. Restore access and repeat the check if any required source is unavailable.
 
-## 把赏析稿也拆成镜头
+## Storyboard the appreciation as well as the recitation
 
-- 从两版的实际稿件出发。朗诵版覆盖完整原诗和收束镜。赏析版覆盖开篇全诗、进入赏析的过渡、正文每个讲解节拍和收束镜。谁、何时、何地，或一个字如何改变眼前的景象，都可以独立成镜。镜数取决于内容和每镜动作。
-- 给每个镜头稳定的 `keyframe`，关联原稿中的节拍。两版共用同一构图、同一动作起止时，可以共用同一对文件。赏析中出现的回忆、意象对照、人物近景或转场，只要构图或动作不同，就建独立镜号。核对两份实际镜头表的并集，保留两版各自的播放顺序。
-- 按制作技能的 `assets/keyframes-spec-template.json` 和 `assets/continuity-bible-template.json` 建立场记。为人物年龄、脸型、发冠、衣襟、鞋履、手持物、门窗和地标、季节、光向与轴线确定参考图。用 `entry_state`、`exit_state` 记录会穿过切镜的动作。赏析跳入往事或想象时标明场景、时间变化及其依据。按[工作文件和命令](references/workflow.md)运行 `plan`，查看每版节拍、镜号和需要绘制的图片数。
+- Work from the script and edit list of each edition. Cover the full poem and finale in the recitation edition. The appreciation edition also needs the transition into commentary and every explanatory beat. A change in an image's meaning, a historical recollection or a contrast between two lines may need its own shot.
+- Give each distinct framing and action a stable shot key. Reuse the same pair across editions when framing, action and both endpoints agree. Preserve each edition's cut order. The required inventory is the union of both edit lists.
+- Use the [keyframe specification](../shared/assets/keyframes-spec-template.json) and [continuity bible](../shared/assets/continuity-bible-template.json). Fix the character's age, face, headwear, clothing, footwear and carrying hand, recurring objects, set landmarks, weather, light and screen direction. Mark changes of place or time motivated by the commentary. Record continuing poses in `entry_state` and `exit_state`. Run `plan` to check coverage against the scripts before drawing.
 
-## 逐镜生成首尾帧
+## Generate the first and last images
 
-1. 采用频道既有的 16:9 院线级三维国风画风。先确定无人风格参考、人物定妆、多次出现的道具，并为每个连续场景选定全景母图。频繁用到空镜的场景优先选无人母图。人物镜头附同年龄、同造型的定妆参考。
-2. 默认用当前会话的在线图片生成引擎生成或参考图编辑。复用制作技能的美术设定、场记规则和提示词检查。用户明确指定引擎时照办，实际使用的引擎、提示词、参考图与重做记录留在本集工作区。
-3. 每个镜号先做首帧。把验收过的首帧作为尾帧的图像参考，明确只移动谁、哪只手或哪处焦点，以及运动终点。尾帧要看得出这个分镜完成了什么。相邻镜头延续同一动作就参考上镜尾帧，换机位也要对齐人物朝向、门的位置和道具所在的手。有意保持静止的镜头在分镜里记下原因。
-4. 图像满幅，按工程约定统一为横版 16:9。原诗、朗诵书法、赏析置顶诗句及片尾文字单独叠加，底图为相应字幕位置预留读得清的背景。每镜交两张独立 PNG。
-5. **所有可见人物鞋履禁用木屐、木底鞋和凸起木齿。** 定妆图、人物参考、首帧和尾帧都落实。按人物设定画连续薄底的合时布履。原诗出现“屐齿”时照录诗文，画面可取青苔、衣摆或布鞋落地。提交生图前，用制作技能 `scripts/check_consistency.py footwear` 检查实际正向视觉提示词。
+1. Follow the [channel art guide](../shared/references/art-bible.md) and [continuity guide](../shared/references/continuity-bible.md). Approve the style reference, period character sheets, recurring object references and one wide master per continuous set. An empty wide works well when a scene includes several unoccupied inserts.
+2. Use the session's hosted image generator by default, or the engine specified by the creator. Log the actual prompts, reference images, engine and revisions in the episode workspace. Condition character shots on the approved sheet for the depicted age and costume.
+3. Generate the first frame, inspect it, then supply it as an image reference for the last. Specify what moves and where it finishes. For a continuing action use the preceding approved endpoint, including when the camera position changes. Document a deliberate static hold in the shot specification.
+4. Deliver full-bleed 16:9 PNGs at one size. Leave readable backgrounds for verse, pinned commentary lines and closing typography added in post. Copy the actual generation results into the episode's frame directories.
+5. Inspect all visible footwear, including character references. Use period-appropriate shoes with a continuous soft sole. Wooden clogs, geta and raised wooden teeth are prohibited. Retain the original verse when it contains a term such as “屐齿”; a shot can show moss, a robe hem or a cloth shoe touching the ground. Run the production `check_consistency.py footwear` check on each final positive visual prompt before submission.
 
-## 审片与交接
+## Review and hand off
 
-运行 `review` 生成镜内首尾对照图，以及朗诵版、赏析版分别按剪辑顺序排列的“上镜尾帧｜下镜首帧”对照图。打开全部页，对照母图、人物和道具参考检查，发现异常时打开原尺寸文件细看。
+Run `review` and open every page it lists. Check the first and last frame of each shot against the approved references, then compare the outgoing last frame with the incoming first frame for every cut in each edition. Inspect faces, fingers and soles at full resolution. After a scenic insert, compare the returning character with their last visible state. Review commentary flashbacks against the script.
 
-- **镜内检查。** 核对脸与身形、发冠衣襟、鞋底、手指和持物、建筑地标、物体数量、光向和配色。动作终点要符合分镜，例如落脚后鞋底贴地，敲门后指节触到正确的门板。
-- **切镜检查。** 顺着两版的实际播放顺序核对手势、视线和运动方向。插入空镜后返回，仍要与插入前的人物状态相接。对赏析里的时空切换，结合讲解稿检查视觉依据。两版剪法不同，要各看一遍。
-- 在 `review.json` 的每一行填写目视结论和具体观察。漂移时优先重生成有问题的一张，再复看本镜和受影响的相邻切镜。文件、构图约束或剪辑顺序变更后重新运行 `review`，随后运行 `verify`。完整张数、图片格式和哈希由程序检查，能否连戏由逐项看片确认。
-- 交接 `frames/`、两版镜序、关键帧规格、场记和 `qa/preprocess/` 到本集的素材工作区。用户只要图片时，对外只交付首尾帧。技能代码维护在原诗词视频 Git 仓库，单集图片、原稿和账号资料保存在单集工作区。
+In `review.json`, record a decision and an observable reason for each pair and cut. Regenerate a failed image, rebuild the boards and revisit the affected cuts. Run `verify` after visual review. It checks file format, dimensions, hashes and current decisions. The handoff includes `frames/`, both edit lists, the shot specification, continuity bible and `qa/preprocess/`. For an images-only request deliver the requested frame pairs.

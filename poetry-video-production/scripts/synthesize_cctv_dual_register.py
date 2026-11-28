@@ -9,11 +9,11 @@ Implements authentic broadcast separation between:
 
 Engines: `voice_clone_base` (production default — Qwen3-TTS Base cloned from the frozen anchors in
 assets/voice-anchors), `voice_design`, or `custom_voice`. Cadence windows are read from
-config/brand-tokens.json; each segment gets up to MAX_TAKES takes to land inside its window.
+shared/config/brand-tokens.json; each segment gets up to MAX_TAKES takes to land inside its window.
 
 A segment may set `patch_wav` (e.g. an IndexTTS-2.5 <字|PINYIN> polyphone fix rendered with
 synthesize_poetry_emo_voice.py and "skip_polish": true); it skips TTS but receives the identical role DSP
-and timeline placement. Plan schema: assets/voice-plan-template.json
+and timeline placement. Plan schema: shared/assets/voice-plan-template.json
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ ANCHOR_DIR = Path(__file__).resolve().parent.parent / "assets" / "voice-anchors"
 FFMPEG = Path(os.environ.get("FFMPEG_BIN") or shutil.which("ffmpeg") or "ffmpeg")
 HANZI_RE = re.compile(r"[\u4e00-\u9fff]")
 CLAUSE_SPLIT_RE = re.compile(r"[^，。？！；]+[，。？！；]?")
-TOKENS_PATH = Path(__file__).resolve().parent.parent / "config" / "brand-tokens.json"
+TOKENS_PATH = Path(__file__).resolve().parents[2] / "shared" / "config" / "brand-tokens.json"
 MAX_TAKES = 6
 _DEFAULT_CADENCE = {"poem": (1.45, 1.95, 1.72), "narration": (2.30, 3.15, 2.75)}
 _HAS_RUBBERBAND: bool | None = None

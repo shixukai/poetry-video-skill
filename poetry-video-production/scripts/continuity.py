@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Shared continuity-bible logic (场记 / 连戏锁) for keyframes, I2V prompts and QA.
 
-One episode-level `continuity_bible.json` (template: assets/continuity-bible-template.json) is the single
+One episode-level `continuity_bible.json` (template: shared/assets/continuity-bible-template.json) is the single
 source of truth for everything that must not change at a cut: characters (+ costume states), props,
 vehicles, creatures, set dressing, and scenes (set geography, time of day, weather, light, screen
 direction). The keyframe spec references it; shots declare WHAT is in frame by id instead of

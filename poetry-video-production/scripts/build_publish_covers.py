@@ -2,7 +2,7 @@
 """Reusable commercial-safe cover generator for poetry-video-production.
 
 Generates the four mandatory episode covers from an episode JSON spec
-(see assets/publish-covers-template.json) using 100% bundled SIL OFL fonts:
+(see shared/assets/publish-covers-template.json) using 100% bundled SIL OFL fonts:
   1. cover_16x9_A_*.jpg (1920x1080) — Poetic vertical calligraphy + cinnabar seal
   2. cover_16x9_B_*.jpg (1920x1080) — High-CTR emotional portrait + bold hook
   3. cover_4x3_xiaohongshu.jpg (1440x1080) — 4:3 landscape cover for Xiaohongshu
@@ -24,7 +24,7 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
-FONTS_DIR = SKILL_ROOT / "assets" / "fonts"
+FONTS_DIR = SKILL_ROOT.parent / "shared" / "assets" / "fonts"
 F_BRUSH = str(FONTS_DIR / "MaShanZheng-Regular.ttf")
 F_SERIF = str(FONTS_DIR / "SourceHanSerifSC-Heavy.ttf")
 F_WENKAI = str(FONTS_DIR / "LXGWWenKai-Medium.ttf")

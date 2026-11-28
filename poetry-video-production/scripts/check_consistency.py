@@ -29,7 +29,8 @@ from pathlib import Path
 from typing import Any
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
-TOKENS_PATH = SKILL_ROOT / "config" / "brand-tokens.json"
+SHARED_ROOT = SKILL_ROOT.parent / "shared"
+TOKENS_PATH = SHARED_ROOT / "config" / "brand-tokens.json"
 
 BANNED_GROUPS: dict[str, list[str]] = {
     "textbook_lecture": [
@@ -521,7 +522,7 @@ def cmd_contact_sheet(args: argparse.Namespace) -> int:
 
 
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
-SHEET_LABEL_FONT = SKILL_ROOT / "assets" / "fonts" / "LXGWWenKai-Regular.ttf"
+SHEET_LABEL_FONT = SHARED_ROOT / "assets" / "fonts" / "LXGWWenKai-Regular.ttf"
 
 
 def _expand_images(items: list[str]) -> list[Path]:
