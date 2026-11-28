@@ -2,6 +2,7 @@
   "_notes": [
     "Input for poetry-video-production/scripts/gen_qwen21_keyframes.py --spec. List shots in PLAY ORDER (continuity states are checked in this order).",
     "style_anchor is the channel's character-free 3D Guofeng frame (image_1 for every shot); keep it in the channel workspace, not in the skill.",
+    "char_style_anchor (optional, channel workspace) is an approved stylized 3D animated character sheet used ONLY when bootstrapping a new poet's turnaround sheet (continuity=false, use_char=false, use_char_style_anchor=true) to lock 6.0-6.5 head Pixar-grade / Light Chaser sculpting proportions without copying identity or costume.",
     "continuity_bible (relative to this file or absolute) locks sets, costumes, props and vehicles: shared/assets/continuity-bible-template.json, shared/references/continuity-bible.md.",
     "Continuity shots: scene (bible scene id), use_char, optional characters/char_state/scene_state, items (bible item ids visible in frame), framing, action (what happens - never re-describe locked objects), seed. The script composes the prompt and attaches style anchor + character sheet + approved scene master + object sheet.",
     "derive=true (coverage of the same set): the approved scene master becomes image_1 and is re-framed - strongest background/set lock. ref_shots: extra approved keyframes to match (e.g. reverse angle).",

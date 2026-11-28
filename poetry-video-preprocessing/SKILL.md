@@ -23,14 +23,22 @@ Start storyboarding and image generation after a `clear` result. Report the titl
 
 ## Generate the first and last images
 
-1. Follow the [channel art guide](../shared/references/art-bible.md) and [continuity guide](../shared/references/continuity-bible.md). Approve the style reference, period character sheets, recurring object references and one wide master per continuous set. An empty wide works well when a scene includes several unoccupied inserts.
+1. Follow the [channel art guide](../shared/references/art-bible.md) and [continuity guide](../shared/references/continuity-bible.md). Approve the scenic style reference (`style_anchor.jpg`), period character sheets (benchmarked side-by-side against the channel's stylized `6.0–6.5`-head `char_style_anchor.jpg` in `char_style_lock_qa.png` so characters never drift into semi-realistic 3D game CG), recurring object references and one wide master per continuous set. An empty wide works well when a scene includes several unoccupied inserts.
 2. Use the session's hosted image generator by default, or the engine specified by the creator. Log the actual prompts, reference images, engine and revisions in the episode workspace. Condition character shots on the approved sheet for the depicted age and costume.
 3. Generate the first frame, inspect it, then supply it as an image reference for the last. Specify what moves and where it finishes. For a continuing action use the preceding approved endpoint, including when the camera position changes. Document a deliberate static hold in the shot specification.
 4. Deliver full-bleed 16:9 PNGs at one size. Leave readable backgrounds for verse, pinned commentary lines and closing typography added in post. Copy the actual generation results into the episode's frame directories.
-5. Inspect all visible footwear, including character references. Use period-appropriate shoes with a continuous soft sole. Wooden clogs, geta and raised wooden teeth are prohibited. Retain the original verse when it contains a term such as “屐齿”; a shot can show moss, a robe hem or a cloth shoe touching the ground. Run the production `check_consistency.py footwear` check on each final positive visual prompt before submission.
+5. Inspect all visible footwear, including character references. Use period-appropriate shoes with a continuous soft sole. Wooden clogs, geta and raised wooden teeth are prohibited. Retain the original verse when it contains a term such as “屐齿”; a shot can show moss, a robe hem or a cloth shoe touching the ground. Run the production `check_consistency.py footwear` and `check_consistency.py style-prompt` checks on each final positive visual prompt before submission.
+
+## Lock the approved background
+
+**背景一旦确认就锁定。只调人物时，只改指定的人物区域。** Save the exact approved image as the background plate and record its path with the shot references. Keep its framing, scenery, color grade and lighting, including highlights, cast shadows and reflections. Revise the plate only when the creator explicitly requests a background or lighting change.
+
+For a character revision, use the corresponding approved opening or closing frame as the base. Mask only the requested area, such as the face for a facial adjustment. Match the character to the light already in the scene. If the engine returns a full image, composite only the masked region onto the approved frame at its original size and position.
 
 ## Review and hand off
 
 Run `review` and open every page it lists. Check the first and last frame of each shot against the approved references, then compare the outgoing last frame with the incoming first frame for every cut in each edition. Inspect faces, fingers and soles at full resolution. After a scenic insert, compare the returning character with their last visible state. Review commentary flashbacks against the script.
 
-In `review.json`, record a decision and an observable reason for each pair and cut. Regenerate a failed image, rebuild the boards and revisit the affected cuts. Run `verify` after visual review. It checks file format, dimensions, hashes and current decisions. The handoff includes `frames/`, both edit lists, the shot specification, continuity bible and `qa/preprocess/`. For an images-only request deliver the requested frame pairs.
+Before showing a character-edit preview or delivering it, compare its decoded PNG pixels against the approved frame on the same pixel grid. Include the feathered edge in the edit mask. Require zero changed pixels outside it and record the count in the pair's review reason.
+
+In `review.json`, record a decision and an observable reason for each pair and cut. Repair a failed image within the approved scope, rebuild the boards and revisit the affected cuts. Run `verify` after visual review. It checks file format, dimensions, hashes and current decisions. The handoff includes `frames/`, both edit lists, the shot specification, continuity bible and `qa/preprocess/`. For an images-only request deliver the requested frame pairs.

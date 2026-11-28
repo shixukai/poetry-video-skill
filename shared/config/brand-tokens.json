@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.4.0",
+  "schema_version": "2.4.1",
   "opening_structure": "full_poem_first_then_appreciation",
   "editions": {
     "required_editions": ["appreciation", "recitation"],
@@ -23,11 +23,22 @@
   "active_route": "colab_highspec_qwen21_ltx23_hyperframes",
   "character_consistency": {
     "character_free_style_anchor_required": true,
+    "character_style_anchor_recommended": true,
     "master_turnaround_sheet_required": true,
+    "character_style_lock_sheet_required": true,
     "reference_image_conditioning_required": true,
     "face_likeness_qa_sheet_required": true,
     "whole_episode_style_qa_sheet_required": true,
-    "text_only_character_shots_banned": true
+    "text_only_character_shots_banned": true,
+    "stylized_3d_proportions": "6.0-6.5 heads, simplified smooth sculpted facial planes, softly enlarged expressive animated eyes, sculpted stylized hair/beard tufts, warm matte porcelain-clay SSS",
+    "banned_character_styles": [
+      "live_action_photography",
+      "ue5_metahuman_semirealistic_game_cg",
+      "realistic_7_8_head_human_anatomy",
+      "photorealistic_skin_pores_and_individual_beard_hairs",
+      "glossy_plastic_skin"
+    ],
+    "style_prompt_lint": "python poetry-video-production/scripts/check_consistency.py style-prompt <positive-prompt.txt>"
   },
   "continuity": {
     "guide": "shared/references/continuity-bible.md",
@@ -124,6 +135,8 @@
     "aspect_ratio": "16:9",
     "fps": 30,
     "ltx2_gen_fps": 30,
+    "ltx2_pulldown_fallback_cond_fps": [25, 24],
+    "ltx2_samplers": ["euler_ancestral", "euler"],
     "ltx2_default_frames": 241,
     "ltx2_max_frames": 321,
     "ltx2_img_compression": 18,

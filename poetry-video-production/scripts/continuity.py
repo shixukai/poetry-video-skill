@@ -25,7 +25,13 @@ ITEM_KINDS = {"prop", "vehicle", "creature", "costume", "set_dressing"}
 SHEET_KINDS = {"prop", "vehicle", "creature", "set_dressing"}  # drawn on the item sheet; costumes live on the char sheet
 SCENE_ENV_FIELDS = ("time_of_day", "weather", "light")
 SCENE_STATE_FIELDS = SCENE_ENV_FIELDS + ("palette",)
-STYLE_PREFIX = "Light Chaser theatrical 3D Guofeng animated film still"
+STYLE_PREFIX = "Light Chaser theatrical stylized 3D Guofeng animated feature film still"
+CHAR_STYLE_PREFIX = (
+    "Light Chaser theatrical stylized 3D Guofeng animated feature film still, "
+    "Pixar-grade stylized 3D character sculpting with 6.2-head animated proportions, "
+    "simplified smooth facial planes, softly enlarged expressive animated eyes, "
+    "and matte porcelain-clay subsurface skin"
+)
 # Locks are injected verbatim into LTX I2V prompts, so they must obey the I2V prompt discipline
 # (motion-and-layout.md): no overlay/hardware words and no negated nouns (they bleed in at CFG 1.0).
 I2V_BANNED_WORDS = ("text", "calligraphy", "title", "seal", "blank", "margin", "camera", "tripod", "watermark")
@@ -37,12 +43,32 @@ WOODEN_FOOTWEAR = re.compile(
     r"|wood(?:en)?[ -]soled[ -]+(?:shoes?|boots?|sandals?|footwear))\b",
     re.IGNORECASE,
 )
+REALISTIC_STYLE_TRIGGERS = re.compile(
+    r"真人写实|实拍照片|写实游戏|次时代写实|毛孔细节|写实皮肤|写实人脸|写实古装"
+    r"|\b(?:photorealistic|photo[- ]?realistic|hyper[- ]?realistic|ultra[- ]?realistic"
+    r"|semi[- ]?realistic|live[- ]?action|dslr|photograph(?:y|ic)?|real[- ]?human"
+    r"|human[- ]?actor|unreal[- ]?engine|ue[45]|metahuman|game[- ]?cg|wuxia[- ]?game"
+    r"|skin[- ]?pores|realistic[- ]?(?:skin|face|jaw|eyes|beard|hair|proportions)"
+    r"|7\.5[- ]?head|8[- ]?head)\b",
+    re.IGNORECASE,
+)
 
 
 def footwear_issues(where: str, positive_visual_text: str) -> list[str]:
     match = WOODEN_FOOTWEAR.search(positive_visual_text)
     if match:
         return [f"{where}: prohibited footwear '{match.group()}'; describe a period cloth shoe with a continuous sole"]
+    return []
+
+
+def character_style_issues(where: str, positive_visual_text: str) -> list[str]:
+    match = REALISTIC_STYLE_TRIGGERS.search(positive_visual_text)
+    if match:
+        return [
+            f"{where}: realism/game-CG trigger '{match.group()}' (even negated words bleed in at CFG 1.0); "
+            "describe positive stylized 3D animated film sculpting instead (6.0-6.5 head proportions, "
+            "simplified smooth facial planes, softly enlarged animated eyes, matte porcelain-clay skin)"
+        ]
     return []
 
 
@@ -246,7 +272,8 @@ def compose_keyframe_prompt(shot: dict, bible: dict, roles: list[str]) -> str:
     body = shot.get("prompt")
     entry = state_description(shot, "entry_state")
     if not body:
-        lead = ", ".join(x for x in (STYLE_PREFIX, shot.get("framing", "").strip()) if x)
+        prefix = CHAR_STYLE_PREFIX if shot_characters(shot, bible) else STYLE_PREFIX
+        lead = ", ".join(x for x in (prefix, shot.get("framing", "").strip()) if x)
         body = lead if entry else f"{lead}, {shot['action'].strip()}"
     if entry:
         body = f"{body.rstrip('. ')}. At the opening instant, {entry}"
@@ -325,7 +352,7 @@ def _mentions(alias: str, text: str) -> bool:
 
 
 def _lock_problems(where: str, lock: str) -> list[str]:
-    out = footwear_issues(where, lock)
+    out = footwear_issues(where, lock) + character_style_issues(where, lock)
     low = lock.lower()
     for w in I2V_BANNED_WORDS:
         if re.search(rf"(?<![a-z]){w}(?![a-z])", low):
@@ -396,7 +423,9 @@ def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, chec
     for s in spec.get("shots", []):
         k = s.get("key", "?")
         for field in ("prompt", "action", "framing"):
-            issues += footwear_issues(f"{k}.{field}", str(s.get(field) or ""))
+            val = str(s.get(field) or "")
+            issues += footwear_issues(f"{k}.{field}", val)
+            issues += character_style_issues(f"{k}.{field}", val)
         if not uses_continuity(s, bible):
             continue
         if not s.get("action") and not s.get("prompt"):
@@ -499,9 +528,11 @@ def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, chec
         for iid, it in items.items():
             if it.get("sheet"):
                 files[f"item_sheet:{iid}"] = bool(bible_file(bible, bible_path, it["sheet"]).is_file())
-        for name in ("style_anchor", "char_sheet"):
+        base_dir = bible_path.parent if bible_path else Path(".")
+        for name in ("style_anchor", "char_style_anchor", "char_sheet"):
             if spec.get(name):
-                files[name] = Path(spec[name]).is_file()
+                resolved = resolve_path(base_dir, str(spec[name]))
+                files[name] = bool(resolved and resolved.is_file())
         for name, ok in files.items():
             if not ok:
                 issues.append(f"missing reference file: {name}")

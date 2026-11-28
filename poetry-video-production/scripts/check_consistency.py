@@ -858,6 +858,19 @@ def cmd_footwear(args: argparse.Namespace) -> int:
     return 1 if issues else 0
 
 
+def cmd_style_prompt(args: argparse.Namespace) -> int:
+    check = _cont().character_style_issues
+    issues = []
+    for filename in args.inputs:
+        path = Path(filename)
+        try:
+            issues.extend(check(str(path), path.read_text(encoding="utf-8-sig")))
+        except (OSError, UnicodeError) as exc:
+            issues.append(f"{path}: {exc}")
+    print(json.dumps({"status": "failed" if issues else "passed", "issues": issues}, ensure_ascii=False, indent=2))
+    return 1 if issues else 0
+
+
 def cmd_continuity_lint(args: argparse.Namespace) -> int:
     c = _cont()
     spec, bible, bible_path = c.load_spec_and_bible(args.spec, args.bible)
@@ -1181,6 +1194,10 @@ def main() -> int:
     p_fw = sub.add_parser("footwear", help="Check positive visual prompts for prohibited wooden footwear")
     p_fw.add_argument("inputs", nargs="+", help="UTF-8 prompt files used for image or animation generation")
     p_fw.set_defaults(func=cmd_footwear)
+
+    p_sp = sub.add_parser("style-prompt", help="Check positive visual prompts for realism / game-CG drift triggers")
+    p_sp.add_argument("inputs", nargs="+", help="UTF-8 prompt files used for character sheet or keyframe generation")
+    p_sp.set_defaults(func=cmd_style_prompt)
 
     p_cl = sub.add_parser("continuity-lint", help="Lint keyframe spec + continuity bible before keyframe generation")
     p_cl.add_argument("spec", help="Keyframe spec JSON (with continuity_bible)")

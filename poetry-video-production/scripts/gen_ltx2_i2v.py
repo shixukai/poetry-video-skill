@@ -37,7 +37,8 @@ DEFAULT_NEGATIVE = (
     "text, chinese characters, calligraphy, watermark, seal stamp, border, frame, "
     "scene cut, camera jump, morphing face, extra limbs, live-action photo, greasy plastic skin, "
     "oversaturated neon, blurry, flicker, distorted anatomy, "
-    "stop motion, animated on twos, low framerate, choppy, stutter, frame skip"
+    "stop motion, animated on twos, low framerate, choppy, stutter, frame skip, "
+    "duplicate frames, repeated frame, pulldown, telecine"
 )
 
 
@@ -60,6 +61,8 @@ def build_ltx2_i2v_graph(
     height: int = 448,
     length: int = 241,
     fps: float = 30.0,
+    cond_fps: float | None = None,
+    sampler_name: str | None = None,
     seed: int = 1082,
     strength: float = 0.95,
     img_compression: int = 18,
@@ -71,6 +74,8 @@ def build_ltx2_i2v_graph(
     ckpt = models["ckpt"]
     text_encoder = models["text_encoder"]
     upscaler = models["upscaler"]
+    eff_cond_fps = float(cond_fps) if cond_fps and float(cond_fps) > 0 else float(fps)
+    eff_sampler = sampler_name if sampler_name and sampler_name != "auto" else ("euler_ancestral" if upscale else "euler")
     graph: dict[str, Any] = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt}},
         "2": {
@@ -83,7 +88,7 @@ def build_ltx2_i2v_graph(
         },
         "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": prompt}},
         "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": negative}},
-        "5": {"class_type": "LTXVConditioning", "inputs": {"positive": ["3", 0], "negative": ["4", 0], "frame_rate": float(fps)}},
+        "5": {"class_type": "LTXVConditioning", "inputs": {"positive": ["3", 0], "negative": ["4", 0], "frame_rate": eff_cond_fps}},
         "40": {"class_type": "LoadImage", "inputs": {"image": image_ref}},
         "41": {
             "class_type": "ImageScale",
@@ -102,10 +107,10 @@ def build_ltx2_i2v_graph(
             },
         },
         "7": {"class_type": "LTXVAudioVAELoader", "inputs": {"ckpt_name": ckpt}},
-        "8": {"class_type": "LTXVEmptyLatentAudio", "inputs": {"frames_number": length, "frame_rate": float(fps), "batch_size": 1, "audio_vae": ["7", 0]}},
+        "8": {"class_type": "LTXVEmptyLatentAudio", "inputs": {"frames_number": length, "frame_rate": eff_cond_fps, "batch_size": 1, "audio_vae": ["7", 0]}},
         "9": {"class_type": "LTXVConcatAVLatent", "inputs": {"video_latent": ["43", 0], "audio_latent": ["8", 0]}},
         "10": {"class_type": "CFGGuider", "inputs": {"model": ["1", 0], "positive": ["5", 0], "negative": ["5", 1], "cfg": 1.0}},
-        "11": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler_ancestral" if upscale else "euler"}},
+        "11": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": eff_sampler}},
         "12": {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}},
         "13": {
             "class_type": "ManualSigmas",
@@ -244,9 +249,9 @@ def normalize_1080p(src: Path, dst: Path, fps: int = 30) -> None:
     subprocess.run([
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
         "-i", str(src),
-        "-vf", "scale=1920:1080:force_original_aspect_ratio=increase:flags=lanczos,crop=1920:1080",
-        "-r", str(fps), "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p",
-        "-an", str(dst),
+        "-vf", "scale=1920:1080:force_original_aspect_ratio=increase:flags=lanczos,crop=1920:1080,setsar=1",
+        "-fps_mode", "passthrough", "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart", "-an", str(dst),
     ], check=True)
 
 
@@ -267,7 +272,12 @@ def main() -> int:
                     help="Frames, must be 8n+1 (default 241 = 8.03 s @ 30 fps). Size each shot with "
                          "build_episode_master.py --manifest <m> --plan-clips")
     ap.add_argument("--fps", type=float, default=30.0,
-                    help="Generation fps; keep equal to the 30 fps master so no frame-rate conversion (judder) is needed")
+                    help="Output video fps; keep equal to the 30 fps master so no frame-rate conversion (judder) is needed")
+    ap.add_argument("--cond-fps", type=float, default=0.0,
+                    help="LTXVConditioning frame_rate (0 = match --fps). Pass 25 or 24 when --fps 30 triggers learned "
+                         "25->30 10Hz/1-in-6 pulldown; denoised frames are still packed 1:1 at --fps with zero conversion")
+    ap.add_argument("--sampler", choices=["auto", "euler_ancestral", "euler"], default="auto",
+                    help="Sampler override (default: auto = euler_ancestral when upscaled, euler otherwise; pass euler to cure velocity hitches)")
     ap.add_argument("--seed", type=int, default=1082)
     ap.add_argument("--strength", type=float, default=0.95)
     ap.add_argument("--img-compression", type=int, default=18)
@@ -386,6 +396,8 @@ def main() -> int:
         height=gen_h,
         length=args.length,
         fps=args.fps,
+        cond_fps=(args.cond_fps if args.cond_fps > 0 else None),
+        sampler_name=args.sampler,
         seed=args.seed,
         strength=args.strength,
         img_compression=args.img_compression,
@@ -421,6 +433,8 @@ def main() -> int:
         pass
 
     elapsed = round(time.time() - t0, 2)
+    eff_cond_fps = args.cond_fps if args.cond_fps > 0 else args.fps
+    eff_sampler = args.sampler if args.sampler != "auto" else ("euler_ancestral" if not args.no_upscale else "euler")
     print(json.dumps({
         "status": "ok",
         "node": resolved.meta(),
@@ -432,6 +446,8 @@ def main() -> int:
         "elapsed_s": elapsed,
         "frames": args.length,
         "fps": args.fps,
+        "cond_fps": eff_cond_fps,
+        "sampler": eff_sampler,
         "temporal_size": eff_temporal_size,
         "prompt": args.prompt,
     }, ensure_ascii=False))

@@ -260,6 +260,7 @@ def main() -> int:
         ap.error("--coverage-only needs a continuity_bible to identify the scene masters")
     out_dir = Path(spec["out_dir"])
     style_anchor = Path(spec["style_anchor"])
+    char_style_anchor = cont.resolve_path(args.spec.parent, spec.get("char_style_anchor"))
     char_sheet = Path(spec["char_sheet"]) if spec.get("char_sheet") else None
     negative = spec.get(
         "negative_prompt",
@@ -300,13 +301,28 @@ def main() -> int:
                                             spec_char_sheet=char_sheet, keyframes_dir=out_dir)
             refs = fit_refs(refs, max(2, args.max_refs), tmp_dir, shot["key"])
             return cont.compose_keyframe_prompt(shot, bible, [r for _, r in refs]), refs
-        # Legacy / bootstrap path: style anchor (+ char sheet), prompt used verbatim.
-        refs = [(style_anchor, "style")]
+        # Legacy / bootstrap path: style anchor (+ optional char_style_anchor or char_sheet).
+        refs = [(style_anchor, "the film's rendering style, lighting and lens reference")]
+        prompt_text = shot["prompt"]
+        if shot.get("use_char_style_anchor"):
+            if char_style_anchor is None:
+                raise SystemExit(
+                    f"{shot['key']}: use_char_style_anchor=true but spec has no char_style_anchor."
+                )
+            refs.append((
+                char_style_anchor,
+                "the channel's stylized 3D animated character sculpting benchmark - match ONLY its "
+                "6.0-6.5 head animated proportions, simplified smooth facial planes, softly enlarged "
+                "expressive eyes, sculpted hair tufts, and matte porcelain-clay shading while creating "
+                "a brand-new identity, face, age, and dynasty costume",
+            ))
+            if "image_2" not in prompt_text.lower():
+                prompt_text = f"{prompt_text.rstrip('. ')}. {cont.roles_sentence([r for _, r in refs])}"
         if shot["use_char"]:
             if char_sheet is None:
                 raise SystemExit(f"{shot['key']}: use_char=true but spec has no char_sheet (text-only character shots are banned).")
             refs.append((char_sheet, "character sheet"))
-        return shot["prompt"], refs
+        return prompt_text, refs
 
     tmp_dir = out_dir.parent / "_qwen21_refs"
     tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -341,7 +357,7 @@ def main() -> int:
         t0 = time.time()
         seed = int(s.get("seed", 108200 + orig_index[s["key"]])) + args.seed_offset
         prompt, refs = plan(s)
-        issues = cont.footwear_issues(s["key"], prompt)
+        issues = cont.footwear_issues(s["key"], prompt) + cont.character_style_issues(s["key"], prompt)
         if issues:
             ap.error(issues[0])
         if args.dry_run:
