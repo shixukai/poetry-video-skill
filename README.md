@@ -1,14 +1,17 @@
 # poetry-video-skill
 
-A production-ready Agent Skill (`poetry-video-production`, **v1.6 Golden Master**) for planning, animating, narrating, compositing, and delivering serialized `16:9` (`1920×1080`, `30 fps`) classical Chinese poetry appreciation videos in a locked **Cinema-Grade Painterly Guofeng (电影厚涂新国风 · 动画电影级)** aesthetic for adult Bilibili / YouTube audiences.
+A production-ready Agent Skill (`poetry-video-production`, **v2.0 Golden Master**) for planning, animating, narrating, compositing, and delivering serialized `16:9` (`1920×1080`) classical Chinese poetry appreciation videos in a locked **Light Chaser Theatrical 3D Guofeng Animation (追光院线级 3D 新国风动画 · 《长安三万里 / 白蛇：浮生》质感)** aesthetic for adult Bilibili / YouTube audiences — powered by **Google Flow (`Nano Banana 2.1` + `Veo 3.1 / Omni 1080p`)**.
 
 Start at [SKILL.md](SKILL.md) for the complete 10-law production specification and workflow.
 
 ---
 
-## Key Capabilities (`v1.6` Golden Master)
+## Key Capabilities (`v2.0` Golden Master)
 
-- **Full-Poem Opening Recitation First → Warm Appreciation (`开篇先通读全诗词，再入娓娓赏析`)**: Opens with a `3.50 s` Guqin/title breathing curtain-raiser, then recites **100% of the complete poem/ci uninterrupted** in CCTV-1 baritone across `2–4` non-repeating cinematic beats before transitioning seamlessly into warm human storytelling appreciation — pinning the exact discussed verse in the upper-right dark-jade cinnabar rail (`.pinned-verse`) throughout each commentary section.
+- **Light Chaser Theatrical 3D Guofeng Aesthetic (`追光院线级 3D 新国风动画`)**: Clean, luminous Oriental 3D feature-film visual craft with authentic matte woven robes, natural overcast/twilight daylight, and real shallow depth of field — strictly banning live-action photography, greasy dark teal-orange RPG filters, and AI plastic shine.
+- **Full Cloud Flagship Pipeline (`Google Flow`: `Nano Banana 2.1` + `Veo 3.1 / Omni 1080p`)**: Generates 4K face-locked keyframes and 1080p Upscaled living animation clips with physical foley directly in Google Flow (with `gemini-api` CLI and Colab LTX-2 as optional fallbacks).
+- **Full-Poem Opening Recitation First → Detailed Warm Appreciation (`开篇先通读全诗词，再入详细娓娓赏析`)**: Opens with a `3.50 s` Guqin/title breathing curtain-raiser, then recites **100% of the complete poem/ci uninterrupted** in CCTV-1 baritone before transitioning seamlessly into detailed warm human storytelling appreciation — pinning the exact discussed verse in the upper-right dark-jade cinnabar rail (`.pinned-verse`) throughout each commentary section.
+- **Content-Driven Flexible Shot Planning (`按诗词篇幅与详细讲解动态分镜`)**: Zero one-size-fits-all shot counts; supports both meaningful scene transitions and same-scene last-frame continuations while enforcing strict ZERO-LOOP (`loops=1`).
 
 - **Character-Sheet Face Lock (`人物定妆三视图 · 跨镜面容锁死`)**: Requires a canonical 3-view character turnaround sheet (`char_sheet_<poet>.jpg`) per poet, reference-conditions every character keyframe on that sheet, and enforces a side-by-side Face Likeness QA Grid before animation.
 - **ZERO-LOOP Hard Gate (`严禁画面循环 / 一镜不过十秒`)**: Every LTX-2 clip plays strictly forward once (`loops=1`, `max_stretch <= 1.42x`), enforced in code by `scripts/stabilize_and_conform.py` and `scripts/build_episode_master.py`. Long commentary beats split across 2–3 distinct camera scales, plus a dedicated serene finale shot.

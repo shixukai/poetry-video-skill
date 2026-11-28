@@ -1,9 +1,9 @@
 {
-  "schema_version": "1.6.0",
+  "schema_version": "2.0.0",
   "opening_structure": "full_poem_first_then_appreciation",
   "status": "golden_master_locked",
-  "channel_aesthetic": "Direction B — Cinema-Grade Painterly Guofeng (电影厚涂新国风 · 动画电影级)",
-  "active_route": "hybrid_dirB_ltx2_living_cinema_hyperframes",
+  "channel_aesthetic": "Light Chaser Theatrical 3D Guofeng Animation (追光院线级3D新国风动画 · 《长安三万里 / 白蛇：浮生》质感)",
+  "active_route": "google_flow_nano_banana_veo_hyperframes",
   "character_consistency": {
     "master_turnaround_sheet_required": true,
     "reference_image_conditioning_required": true,
@@ -33,13 +33,13 @@
     "hardcoded_paths_banned": true
   },
   "compute_routing": {
-    "policy": "colab_first",
-    "cli_launcher_env": "POETRY_COLAB_CLI",
-    "cli_launcher_default": "colab",
-    "priority_order": ["Google Colab Pro+ (G4 96GB / H100 / A100 / L4 via colab CLI + colab_node.py)", "Local Heavy ComfyUI (16GB+ VRAM fallback only)"],
-    "colab_preferred_video_model": "LTX-2.3 22B Distilled BF16 + 2x Spatial Upscaler (960x544 -> 1920x1088 native 1080p)",
-    "local_fallback_video_model": "LTX-2 19B Distilled FP8 + 2x Spatial Upscaler (768x448 -> 1536x896 -> 1080p)",
-    "colab_bgm_model": "ACE-Step 1.5 (commercial_safe, routed via --node auto / colab_first)",
+    "policy": "google_flow_first",
+    "primary_cloud_web": "https://flow.google.com/",
+    "primary_image_model": "Nano Banana 2.1 (Thinking High, 16:9, 2K/4K, multi-image Face+Style conditioning)",
+    "primary_video_model": "Veo 3.1 - Fast / Quality or Omni 1.2 Flash (Frames I2V, strictly 1080p Upscaled, physical foley only)",
+    "cli_cloud_alternative": "gemini-api CLI (gemini-nano-banana-2.1 + gemini-omni-1.2-flash + lyria-3.5)",
+    "fallback_colab_cli_env": "POETRY_COLAB_CLI",
+    "fallback_colab_video_model": "LTX-2.3 22B Distilled BF16 / LTX-2 19B + ACE-Step 1.5 BGM",
     "aipipe_root_env": "POETRY_AIPIPE_ROOT",
     "colab_state_file_env": "POETRY_COLAB_STATE_FILE"
   },
