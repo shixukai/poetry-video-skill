@@ -17,7 +17,7 @@
 - **NEVER use the same tone, cadence, or acoustics for poetic recitation and literary appreciation!**
 - **Register A — Poetic Recitation (`role: poem`):**
   - **Voice Anchor:** Frozen original synthetic deep warm baritone (`assets/voice-anchors/anchor_male_poem_cctv1_dry.wav`, sculpted via Apache-2.0 `Qwen3-TTS-1.7B-VoiceDesign`, locked across all episodes via `Qwen3-TTS-12Hz-1.7B-Base` `generate_voice_clone`).
-  - **Cadence & Acting:** Unhurried, dignified, warm chest resonance (**`1.55–2.30 字/秒`**, target **`1.95 字/秒`**), savouring rhyme and natural pauses — ZERO melodramatic stage shouting or forced sobbing.
+  - **Cadence & Acting:** Unhurried, dignified, warm chest resonance (**`1.45–1.95 字/秒`**, target **`1.72 字/秒`**) — synthesized clause-by-clause with authentic **`0.52–0.75 s`** poetic breath pauses at `，`/`？`/`！` so hall reverb blooms organically between phrases, plus gentle formant-preserved `rubberband` cadence guard (`>= 0.84×`) if raw TTS takes run fast. ZERO rushed delivery or melodramatic stage shouting.
   - **Broadcast Soundstage:** Chest EQ (`+2.6 dB @ 145 Hz`), soft high-mid warmth (`-1.2 dB @ 2.9 kHz`), silky FFT-convolved **stereo studio hall reverb** (`28 ms` pre-delay, `1.55 s` RT60, `20%` wet) whose tail decays organically into the post-verse silence gap.
 - **Register B — Poised Unhurried Literary Appreciation (`role: narration`):**
   - **Voice Anchor:** Frozen original synthetic warm, unhurried literary female host (`assets/voice-anchors/anchor_female_narr_cctv1_dry.wav`, natively sculpted at slow broadcast cadence — NEVER a hurried `4.0+ 字/秒` anchor).

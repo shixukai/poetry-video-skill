@@ -127,8 +127,11 @@
     "poem_voice_anchor": "assets/voice-anchors/anchor_male_poem_cctv1_dry.wav",
     "narration_voice_anchor": "assets/voice-anchors/anchor_female_narr_cctv1_dry.wav",
     "poem_dsp": {
-      "target_cps": [1.55, 2.30],
-      "ideal_cps": 1.95,
+      "target_cps": [1.45, 1.95],
+      "ideal_cps": 1.72,
+      "clause_level_breathing": true,
+      "inter_clause_pause_s": [0.52, 0.75],
+      "gentle_rubberband_floor": 0.84,
       "chest_eq": "+2.6dB @ 145Hz",
       "stereo_hall_reverb": { "wet": 0.20, "rt60_s": 1.55, "predelay_ms": 28.0 },
       "target_lufs": -18.5

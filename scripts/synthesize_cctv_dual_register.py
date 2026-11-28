@@ -37,9 +37,64 @@ BASE_MODEL_DIR = Path(os.environ.get("QWEN3_TTS_BASE_DIR") or (MODELS_ROOT / "Qw
 ANCHOR_DIR = Path(__file__).resolve().parent.parent / "assets" / "voice-anchors"
 FFMPEG = Path(os.environ.get("FFMPEG_BIN") or shutil.which("ffmpeg") or "ffmpeg")
 HANZI_RE = re.compile(r"[\u4e00-\u9fff]")
+CLAUSE_SPLIT_RE = re.compile(r"[^，。？！；]+[，。？！；]?")
 TOKENS_PATH = Path(__file__).resolve().parent.parent / "config" / "brand-tokens.json"
-MAX_TAKES = 5
-_DEFAULT_CADENCE = {"poem": (1.55, 2.30, 1.95), "narration": (2.30, 3.15, 2.75)}
+MAX_TAKES = 6
+_DEFAULT_CADENCE = {"poem": (1.45, 1.95, 1.72), "narration": (2.30, 3.15, 2.75)}
+_HAS_RUBBERBAND: bool | None = None
+
+
+def _ffmpeg_has_rubberband(ff: str) -> bool:
+    global _HAS_RUBBERBAND
+    if _HAS_RUBBERBAND is None:
+        try:
+            out = subprocess.run([ff, "-hide_banner", "-filters"], capture_output=True, text=True, check=False)
+            _HAS_RUBBERBAND = "rubberband" in (out.stdout + out.stderr)
+        except OSError:
+            _HAS_RUBBERBAND = False
+    return _HAS_RUBBERBAND
+
+
+def split_poem_clauses(text: str, custom_pauses: list[float] | None = None) -> list[tuple[str, float]]:
+    """Split a poem/ci beat into natural poetic breath clauses with hall-reverb pause durations."""
+    raw_parts = [p.strip() for p in CLAUSE_SPLIT_RE.findall(text.strip()) if p.strip()]
+    clauses = [p for p in raw_parts if HANZI_RE.search(p)]
+    if len(clauses) <= 1:
+        return [(text.strip(), 0.0)]
+    out: list[tuple[str, float]] = []
+    for i, c in enumerate(clauses):
+        if i == len(clauses) - 1:
+            pause = 0.0
+        elif custom_pauses and i < len(custom_pauses):
+            pause = float(custom_pauses[i])
+        else:
+            n_hz = len(HANZI_RE.findall(c))
+            if c.endswith(("？", "！")) or n_hz <= 3:
+                pause = 0.72
+            else:
+                pause = 0.56
+        out.append((c, pause))
+    return out
+
+
+def apply_gentle_tempo(arr: np.ndarray, sr: int, tempo: float, td_p: Path, tag: str) -> np.ndarray:
+    """Apply transparent formant-preserved tempo polish (rubberband preferred, atempo fallback)."""
+    if tempo >= 0.985:
+        return arr
+    ff = str(FFMPEG) if FFMPEG.is_file() else "ffmpeg"
+    in_p = td_p / f"_tempo_in_{tag}.wav"
+    out_p = td_p / f"_tempo_out_{tag}.wav"
+    sf.write(str(in_p), arr, sr, subtype="PCM_16")
+    if _ffmpeg_has_rubberband(ff):
+        af = f"rubberband=tempo={tempo:.4f}:formant=preserved:pitchq=quality:transients=crisp:window=standard"
+    else:
+        af = f"atempo={tempo:.4f}"
+    subprocess.run(
+        [ff, "-y", "-v", "error", "-i", str(in_p), "-af", af, "-ar", str(sr), "-ac", "1", "-c:a", "pcm_s16le", str(out_p)],
+        check=True,
+    )
+    stretched, _ = sf.read(str(out_p), dtype="float32")
+    return stretched.astype(np.float32)
 
 
 def cadence_window(role: str) -> tuple[float, float, float]:
@@ -307,71 +362,97 @@ def run_plan(plan_path: Path) -> None:
                 base_seg_seed = int(seg["seed"]) if seg.get("seed") is not None else (seed + idx * 17)
                 n_hz = max(1, len(HANZI_RE.findall(txt)))
 
-                # Automatic cadence/runaway guard: up to MAX_TAKES takes toward the brand-token cadence window
+                # Automatic cadence/runaway guard: clause-level poetic breathing for poem + formant-preserved tempo guard
                 min_cps, max_cps, target_cps = cadence_window(role)
-                best_arr, best_sr, best_err = None, 24000, 1e9
-                takes = MAX_TAKES
+                best_arr, best_sr = None, 24000
+
+                def _synth_one(sub_text: str, sub_seed: int, c_min: float, c_max: float, c_target: float, tempo_floor: float, tag: str) -> tuple[np.ndarray, int]:
+                    n_sub = max(1, len(HANZI_RE.findall(sub_text)))
+                    b_arr, b_sr, b_err = None, 24000, 1e9
+                    for attempt in range(MAX_TAKES):
+                        cur_seed = sub_seed + attempt * 101
+                        torch.manual_seed(cur_seed)
+                        if torch.cuda.is_available():
+                            torch.cuda.manual_seed_all(cur_seed)
+                        if engine == "voice_clone_base":
+                            vcp = get_clone_prompt(model, role, anchors_meta)
+                            wavs, s_rate = model.generate_voice_clone(
+                                text=sub_text,
+                                language="Chinese",
+                                voice_clone_prompt=vcp,
+                                non_streaming_mode=True,
+                                do_sample=True,
+                                temperature=temp,
+                                top_p=0.90 if role == "poem" else 0.92,
+                                repetition_penalty=1.04 if role == "poem" else 1.05,
+                                max_new_tokens=2048,
+                            )
+                        elif engine == "voice_design":
+                            wavs, s_rate = model.generate_voice_design(
+                                text=sub_text,
+                                language="Chinese",
+                                instruct=inst,
+                                non_streaming_mode=True,
+                                do_sample=True,
+                                temperature=temp,
+                                top_p=0.92,
+                                repetition_penalty=1.05,
+                                max_new_tokens=2048,
+                            )
+                        else:
+                            wavs, s_rate = model.generate_custom_voice(
+                                text=sub_text,
+                                language="Chinese",
+                                speaker=seg["speaker"],
+                                instruct=inst,
+                                non_streaming_mode=True,
+                                do_sample=True,
+                                temperature=temp,
+                                top_p=0.92,
+                                repetition_penalty=1.05,
+                                max_new_tokens=2048,
+                            )
+                        cand = trim_edges(np.asarray(wavs[0], dtype=np.float32), s_rate, thresh=0.0035, pad_s=0.10 if role == "poem" else 0.08)
+                        cand_dur = max(0.12, len(cand) / float(s_rate))
+                        cand_cps = n_sub / cand_dur
+                        err = abs(cand_cps - c_target)
+                        if err < b_err:
+                            b_arr, b_sr, b_err = cand, s_rate, err
+                        if c_min <= cand_cps <= c_max:
+                            b_arr, b_sr = cand, s_rate
+                            break
+                        print(f"    [take {attempt+1}/{MAX_TAKES}] ({role}) cps={cand_cps:.2f} outside [{c_min:.2f},{c_max:.2f}] for: {sub_text}", flush=True)
+
+                    assert b_arr is not None
+                    raw_cps = n_sub / max(0.12, len(b_arr) / float(b_sr))
+                    if raw_cps > c_max:
+                        tempo = max(tempo_floor, c_target / raw_cps)
+                        b_arr = apply_gentle_tempo(b_arr, b_sr, tempo, td_p, tag)
+                    return b_arr, b_sr
+
                 if seg.get("patch_wav"):
                     # Pre-rendered patch (e.g. IndexTTS-2.5 polyphone fix) gets identical role DSP + timeline placement
                     patch_data, patch_sr = sf.read(str(seg["patch_wav"]), dtype="float32")
                     if patch_data.ndim > 1:
                         patch_data = patch_data.mean(axis=1)
                     best_arr, best_sr = trim_edges(patch_data, patch_sr), patch_sr
-                    takes = 0
                     print(f"    [patch] ({role}) using {seg['patch_wav']}", flush=True)
-                for attempt in range(takes):
-                    cur_seed = base_seg_seed + attempt * 101
-                    torch.manual_seed(cur_seed)
-                    if torch.cuda.is_available():
-                        torch.cuda.manual_seed_all(cur_seed)
-                    if engine == "voice_clone_base":
-                        vcp = get_clone_prompt(model, role, anchors_meta)
-                        wavs, sr = model.generate_voice_clone(
-                            text=tts_txt,
-                            language="Chinese",
-                            voice_clone_prompt=vcp,
-                            non_streaming_mode=True,
-                            do_sample=True,
-                            temperature=temp,
-                            top_p=0.92,
-                            repetition_penalty=1.05,
-                            max_new_tokens=2048,
-                        )
-                    elif engine == "voice_design":
-                        wavs, sr = model.generate_voice_design(
-                            text=tts_txt,
-                            language="Chinese",
-                            instruct=inst,
-                            non_streaming_mode=True,
-                            do_sample=True,
-                            temperature=temp,
-                            top_p=0.92,
-                            repetition_penalty=1.05,
-                            max_new_tokens=2048,
-                        )
-                    else:
-                        wavs, sr = model.generate_custom_voice(
-                            text=tts_txt,
-                            language="Chinese",
-                            speaker=seg["speaker"],
-                            instruct=inst,
-                            non_streaming_mode=True,
-                            do_sample=True,
-                            temperature=temp,
-                            top_p=0.92,
-                            repetition_penalty=1.05,
-                            max_new_tokens=2048,
-                        )
-                    cand = trim_edges(np.asarray(wavs[0], dtype=np.float32), sr)
-                    cand_dur = max(0.1, len(cand) / float(sr))
-                    cand_cps = n_hz / cand_dur
-                    err = abs(cand_cps - target_cps)
-                    if err < best_err:
-                        best_arr, best_sr, best_err = cand, sr, err
-                    if min_cps <= cand_cps <= max_cps:
-                        best_arr, best_sr = cand, sr
-                        break
-                    print(f"    [take {attempt+1}/{takes}] ({role}) cps={cand_cps:.2f} outside [{min_cps},{max_cps}] for: {txt}", flush=True)
+                elif role == "poem" and seg.get("split_clauses", True):
+                    # Synthesize each poetic clause separately with authentic CCTV-1 breath pauses (0.52-0.75s)
+                    clauses = split_poem_clauses(tts_txt, seg.get("clause_pauses"))
+                    parts_mono: list[np.ndarray] = []
+                    for c_i, (c_txt, c_pause) in enumerate(clauses):
+                        c_hz = max(1, len(HANZI_RE.findall(c_txt)))
+                        c_min = 1.25 if c_hz <= 3 else 1.55
+                        c_max = 1.90 if c_hz <= 3 else 2.15
+                        c_tgt = 1.55 if c_hz <= 3 else 1.85
+                        c_arr, best_sr = _synth_one(c_txt, base_seg_seed + c_i * 31, c_min, c_max, c_tgt, 0.84, f"s{idx:02d}_c{c_i}")
+                        parts_mono.append(c_arr)
+                        if c_pause > 0:
+                            parts_mono.append(np.zeros(int(round(c_pause * best_sr)), dtype=np.float32))
+                    best_arr = np.concatenate(parts_mono)
+                else:
+                    best_arr, best_sr = _synth_one(tts_txt, base_seg_seed, min_cps, max_cps, target_cps, 0.88 if role == "poem" else 0.90, f"s{idx:02d}")
 
                 arr, sr = best_arr, best_sr
                 raw_p = td_p / f"raw_{idx:02d}.wav"
