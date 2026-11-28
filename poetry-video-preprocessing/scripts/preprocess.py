@@ -14,6 +14,9 @@ from tempfile import NamedTemporaryFile
 
 
 EDITIONS = ("recitation", "appreciation")
+PREPROCESS_DIR = "POETRY_VIDEO_PREPROCESS_DIR"
+DELIVERY_DIRS = ("POETRY_VIDEO_DELIVERY_ROOT", "POETRY_VIDEO_REVIEW_DIR",
+                 "POETRY_VIDEO_PUBLISH_DIR", "POETRY_VIDEO_ARCHIVE_DIR")
 
 
 def read_json(path):
@@ -42,6 +45,42 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def path_setting(name):
+    if name in os.environ or os.name != "nt":
+        return os.environ.get(name, "").strip()
+    # An already-running desktop app can predate a change to the Windows user environment.
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            value, kind = winreg.QueryValueEx(key, name)
+    except FileNotFoundError:
+        return ""
+    if kind == winreg.REG_EXPAND_SZ:
+        return winreg.ExpandEnvironmentStrings(value).strip()
+    return str(value).strip()
+
+
+def episode_directory(requested):
+    if requested.is_absolute():
+        return requested.resolve()
+    value = path_setting(PREPROCESS_DIR)
+    if not value:
+        return requested.resolve()
+    if len(requested.parts) != 1 or requested.anchor or requested.name == "..":
+        legacy = requested.resolve()
+        if (legacy / "preprocess.json").is_file() or (legacy / "qa" / "preprocess" / "dedup.json").is_file():
+            return legacy
+        raise ValueError(f"Supply one episode name under {PREPROCESS_DIR}, or an explicit absolute episode path")
+    require(not any(c in requested.name for c in '\\/:*?"<>|') and not requested.name.endswith((" ", ".")),
+            f"Invalid episode folder name: {requested.name!r}")
+    root = Path(value)
+    require(root.is_absolute() and root.is_dir(), f"{PREPROCESS_DIR} is not an accessible absolute directory: {root}")
+    root = root.resolve(strict=True)
+    episode = (root / requested.name).resolve()
+    require(episode.parent == root, f"Episode folder must resolve directly under {PREPROCESS_DIR}: {requested}")
+    return episode
+
+
 def production_root(override):
     here = Path(__file__).resolve().parents[1]
     candidates = [Path(override)] if override else [here.parent, here.parent / "poetry-video-production"]
@@ -53,7 +92,13 @@ def production_root(override):
 
 def production_query(root, *arguments):
     command = [sys.executable, "-B", "-X", "utf8", str(root / "scripts" / "deliver_episode.py"), *arguments]
-    proc = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+    env = os.environ.copy()
+    if os.name == "nt" and not any(name in env for name in DELIVERY_DIRS):
+        for name in DELIVERY_DIRS:
+            value = path_setting(name)
+            if value:
+                env[name] = value
+    proc = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", env=env)
     if proc.returncode not in (0, 1) or not proc.stdout.strip():
         raise ValueError(proc.stderr.strip() or f"Production query failed ({proc.returncode})")
     result = json.loads(proc.stdout)
@@ -248,16 +293,17 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("dedup", "plan", "review", "verify"):
         p = sub.add_parser(name)
-        p.add_argument("episode", type=Path)
+        p.add_argument("episode", type=Path, help=f"Episode name under {PREPROCESS_DIR} or an explicit workspace path")
         p.add_argument("--production", type=Path, help="Optional explicit path to the production skill")
         if name == "dedup":
             p.add_argument("--author", required=True)
             p.add_argument("--title", required=True)
             p.add_argument("--distinction", help="First-line or textual evidence distinguishing a same-cipai warning")
     args = parser.parse_args()
-    episode = args.episode.resolve()
-    qa = episode / "qa" / "preprocess"
+    qa = None
     try:
+        episode = episode_directory(args.episode)
+        qa = episode / "qa" / "preprocess"
         if args.command in ("dedup", "review", "verify") and (qa / "handoff.json").exists():
             write_json(qa / "handoff.json", {"status": "requires_verification"})
         root = production_root(args.production)
@@ -275,10 +321,10 @@ def main():
             else:
                 from frame_review import review_frames
                 report = review_frames(args.command, episode, qa, root, shots, orders, size, bible, refs)
-        print(json.dumps(report, ensure_ascii=False, indent=2))
+        print(json.dumps({"episode_dir": str(episode), **report}, ensure_ascii=False, indent=2))
         return 0 if report["status"] in ("clear", "planned", "awaiting_visual_review", "verified") else 1
     except (OSError, ValueError, TypeError, KeyError, ImportError) as exc:
-        if args.command == "dedup" and qa.exists():
+        if args.command == "dedup" and qa is not None and qa.exists():
             write_json(qa / "dedup.json", {"status": "unverified", "author": args.author,
                                           "title": args.title, "reason": str(exc)})
         print(json.dumps({"status": "error", "detail": str(exc)}, ensure_ascii=False))
