@@ -37,6 +37,19 @@
     "hook_line_2": "<点睛名句纯汉字>",
     "tagline": "全诗朗诵 + 娓娓细讲 · <一句克制副标题>"
   },
+  "cover_4x3": {
+    "style": "emotional",
+    "keyframe": "<episode_dir>/keyframes/<emotional_portrait_or_signature_kf.jpg>",
+    "output_name": "cover_4x3_xiaohongshu.jpg",
+    "text_side": "left",
+    "crop_cx": 0.58,
+    "crop_cy": 0.45,
+    "badge": "古诗词赏析 · EP0X",
+    "meta_line": "<朝代>·<作者>  |  <公元年份>·<地名>",
+    "hook_line_1": "<高共鸣短钩子纯汉字>",
+    "hook_line_2": "<点睛名句纯汉字>",
+    "tagline": "全诗朗诵 + 娓娓细讲 · <一句克制副标题>"
+  },
   "cover_vertical": {
     "keyframe": "<episode_dir>/keyframes/<wide_open_sky_kf.jpg>",
     "output_name": "cover_3x4_vertical.jpg",

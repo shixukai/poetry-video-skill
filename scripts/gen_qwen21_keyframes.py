@@ -17,11 +17,21 @@ Strictly enforces Cross-Shot Face Lock:
   - Pure landscape shots ("use_char": false) attach ONLY image_1 so no stray figure intrudes.
   - "char_sheet" may be omitted from the spec only when every shot is scenic, e.g. while generating the
     character sheet itself from the style anchor; any use_char=true shot without a sheet aborts.
-Spec schema: assets/keyframes-spec-template.json
+
+Cross-Shot Continuity Lock (spec "continuity_bible", see references/continuity-bible.md):
+  - Shots declare scene / items / char_state by id; the prompt gets byte-identical locked descriptions of the
+    set, costume, props and vehicles, and persistent costume pieces / carried props are auto-included.
+  - References grow per shot: style anchor, character sheet(s), the APPROVED scene master (coverage shots),
+    the object sheet, optional ref_shots; derive=true re-frames the scene master itself as image_1.
+  - Scene masters are generated first; coverage shots abort if their master keyframe does not exist yet.
+  - The bible is linted before any GPU work (--skip-lint to bypass), and every final prompt + reference list
+    is written to <out_dir>/keyframe_prompts.json for audit and I2V reuse.
+Spec schema: assets/keyframes-spec-template.json, assets/continuity-bible-template.json
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import mimetypes
@@ -34,6 +44,9 @@ import urllib.request
 import uuid
 from pathlib import Path
 from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import continuity as cont  # noqa: E402
 
 
 PROFILES = {
@@ -92,8 +105,7 @@ def upload_image(base_url: str, token: str | None, path: Path, upload_name: str)
 def build_graph(
     prof: dict,
     prompt: str,
-    style_up: str,
-    char_up: str | None,
+    ref_uploads: list[str],
     *,
     seed: int,
     steps: int,
@@ -102,6 +114,7 @@ def build_graph(
     prefix: str,
     negative: str,
 ) -> dict:
+    """ref_uploads[0] becomes images.image_1 (it also fixes the output size), then image_2, image_3, ..."""
     if prof["unet_loader"] == "UNETLoader":
         unet_node = {"class_type": "UNETLoader", "inputs": {"unet_name": prof["unet_name"], "weight_dtype": "default"}}
     else:
@@ -113,13 +126,11 @@ def build_graph(
         "prompt": prompt,
         "negative_prompt": negative,
         "resolution": resolution,
-        "images.image_1": ["10", 0],
     }
     graph: dict = {
         "1": unet_node,
         "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": prof["clip_name"], "type": "qwen_image", "device": "default"}},
         "4": {"class_type": "VAELoader", "inputs": {"vae_name": prof["vae_name"]}},
-        "10": {"class_type": "LoadImage", "inputs": {"image": style_up}},
         "15": {
             "class_type": "QwenImage21Cache",
             "inputs": {"model": ["1", 0], "device": prof["cache_device"], "dtype": prof["cache_dtype"]},
@@ -143,10 +154,37 @@ def build_graph(
         "6": {"class_type": "VAEDecode", "inputs": {"samples": ["5", 0], "vae": ["4", 0]}},
         "7": {"class_type": "SaveImage", "inputs": {"images": ["6", 0], "filename_prefix": prefix}},
     }
-    if char_up:
-        graph["11"] = {"class_type": "LoadImage", "inputs": {"image": char_up}}
-        enc_inputs["images.image_2"] = ["11", 0]
+    for i, up in enumerate(ref_uploads, 1):
+        node_id = str(100 + i)
+        graph[node_id] = {"class_type": "LoadImage", "inputs": {"image": up}}
+        enc_inputs[f"images.image_{i}"] = [node_id, 0]
     return graph
+
+
+def make_board(paths: list[Path], out: Path, height: int = 1152) -> Path:
+    """Tile several references left->right into one image (used only when refs exceed --max-refs)."""
+    ims = []
+    for p in paths:
+        im = Image.open(p).convert("RGB")
+        ims.append(im.resize((max(1, round(im.width * height / im.height)), height), Image.Resampling.LANCZOS))
+    gap = 16
+    board = Image.new("RGB", (sum(i.width for i in ims) + gap * (len(ims) - 1), height), (236, 232, 222))
+    x = 0
+    for im in ims:
+        board.paste(im, (x, 0))
+        x += im.width + gap
+    board.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+    board.save(out, quality=95)
+    return out
+
+
+def fit_refs(refs: list[tuple[Path, str]], max_refs: int, tmp_dir: Path, tag: str) -> list[tuple[Path, str]]:
+    if len(refs) <= max_refs:
+        return refs
+    keep, extra = refs[: max_refs - 1], refs[max_refs - 1:]
+    board = make_board([p for p, _ in extra], tmp_dir / f"board_{tag}.jpg")
+    role = "a reference board combining, left to right: " + " | ".join(r for _, r in extra)
+    return keep + [(board, role)]
 
 
 def run_prompt(base_url: str, token: str | None, graph: dict, timeout: int = 420) -> bytes:
@@ -201,6 +239,13 @@ def main() -> int:
     ap.add_argument("--steps", type=int, default=None)
     ap.add_argument("--cfg", type=float, default=None)
     ap.add_argument("--seed-offset", type=int, default=0)
+    ap.add_argument("--max-refs", type=int, default=6,
+                    help="Max reference slots per shot (TextEncodeQwenImage21 accepts 16); extras are tiled into one board")
+    ap.add_argument("--masters-only", action="store_true",
+                    help="Generate only scene master shots (approve them before generating coverage shots)")
+    ap.add_argument("--skip-lint", action="store_true", help="Do not abort on continuity-bible lint issues")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="Print the final prompts and reference plan without contacting ComfyUI")
     args = ap.parse_args()
 
     prof = dict(PROFILES[args.profile])
@@ -208,9 +253,8 @@ def main() -> int:
     steps = args.steps or prof["steps"]
     cfg = args.cfg if args.cfg is not None else prof["cfg"]
 
-    spec = json.loads(args.spec.read_text(encoding="utf-8"))
+    spec, bible, bible_path = cont.load_spec_and_bible(args.spec)
     out_dir = Path(spec["out_dir"])
-    out_dir.mkdir(parents=True, exist_ok=True)
     style_anchor = Path(spec["style_anchor"])
     char_sheet = Path(spec["char_sheet"]) if spec.get("char_sheet") else None
     negative = spec.get(
@@ -219,41 +263,103 @@ def main() -> int:
         "greasy shiny plastic skin, photorealistic real human photography, deformed hands, extra limbs",
     )
 
+    if bible is not None:
+        report = cont.lint(spec, bible, bible_path=bible_path)
+        for w in report["warnings"]:
+            print(f"[continuity warn] {w}", flush=True)
+        if report["issues"]:
+            msg = "\n  ".join(report["issues"])
+            if not args.skip_lint:
+                raise SystemExit(f"Continuity bible lint failed (fix the bible/spec or pass --skip-lint):\n  {msg}")
+            print(f"[continuity] lint issues ignored (--skip-lint):\n  {msg}", flush=True)
+    elif any(s.get("use_char") or s.get("scene") or s.get("items") for s in spec["shots"]):
+        print("[continuity warn] spec has no continuity_bible: props, vehicles, costumes and sets are free-drawn "
+              "per shot and will drift at cuts (see references/continuity-bible.md)", flush=True)
+
+    orig_index = {s["key"]: i for i, s in enumerate(spec["shots"], 1)}
     shots = [s for s in spec["shots"] if not args.only or s["key"] in args.only]
+    masters = set()
+    if bible is not None:
+        masters = {sc.get("master") for sc in (bible.get("scenes") or {}).values() if sc.get("master")}
+        if args.masters_only:
+            shots = [s for s in shots if s["key"] in masters]
+        # Bootstrap sheets (continuity=false) first, then scene masters, then coverage shots, so every
+        # shot in the same run can reference what it depends on.
+        boot = [s for s in shots if not cont.uses_continuity(s, bible)]
+        rest = [s for s in shots if cont.uses_continuity(s, bible)]
+        shots = boot + [s for s in rest if s["key"] in masters] + [s for s in rest if s["key"] not in masters]
 
     def wants_char(shot: dict) -> bool:
         # Default: character shots when a char sheet exists; scenic shots must set "use_char": false explicitly.
         return bool(shot.get("use_char", char_sheet is not None))
 
-    need_char = any(wants_char(s) for s in shots)
-    if need_char and char_sheet is None:
-        bad = [s["key"] for s in shots if wants_char(s)]
-        raise SystemExit(f"Shots {bad} request use_char=true but spec has no char_sheet (text-only character shots are banned).")
+    for s in shots:
+        s.setdefault("use_char", wants_char(s))
+
+    def plan(shot: dict) -> tuple[str, list[tuple[Path, str]]]:
+        if cont.uses_continuity(shot, bible):
+            refs = cont.shot_reference_plan(shot, bible, bible_path, style_anchor=style_anchor,
+                                            spec_char_sheet=char_sheet, keyframes_dir=out_dir)
+            if shot["use_char"] and len(refs) < 2:
+                raise SystemExit(f"{shot['key']}: use_char=true but no character sheet (text-only character shots are banned).")
+            refs = fit_refs(refs, max(2, args.max_refs), tmp_dir, shot["key"])
+            return cont.compose_keyframe_prompt(shot, bible, [r for _, r in refs]), refs
+        # Legacy / bootstrap path: style anchor (+ char sheet), prompt used verbatim.
+        refs = [(style_anchor, "style")]
+        if shot["use_char"]:
+            if char_sheet is None:
+                raise SystemExit(f"{shot['key']}: use_char=true but spec has no char_sheet (text-only character shots are banned).")
+            refs.append((char_sheet, "character sheet"))
+        return shot["prompt"], refs
 
     tmp_dir = out_dir.parent / "_qwen21_refs"
-    tmp_dir.mkdir(exist_ok=True)
-    style_ref = tmp_dir / "ref_style_anchor.jpg"
-    char_ref = tmp_dir / "ref_char_sheet.jpg"
-    refs = [(style_anchor, style_ref)] + ([(char_sheet, char_ref)] if need_char else [])
-    for src, dst in refs:
-        im = Image.open(src).convert("RGB")
-        im.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
-        im.save(dst, quality=96)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    if not args.dry_run:
+        out_dir.mkdir(parents=True, exist_ok=True)
 
-    style_up = upload_image(args.url, args.token, style_ref, "poetry_ref_style_anchor.jpg")
-    char_up = upload_image(args.url, args.token, char_ref, "poetry_ref_char_sheet.jpg") if need_char else None
-    print(f"[{args.profile}] Uploaded refs to {args.url}: image_1={style_up}, image_2={char_up}", flush=True)
+    upload_cache: dict[str, str] = {}
+
+    def upload_ref(path: Path) -> str:
+        if not path.is_file():
+            raise SystemExit(f"Reference image not found: {path} (generate and approve it first; scene masters "
+                             f"must exist before their coverage shots: run --masters-only, review, then the rest)")
+        st = path.stat()
+        digest = hashlib.sha1(f"{path.resolve()}|{st.st_mtime_ns}|{st.st_size}".encode()).hexdigest()[:12]
+        if digest not in upload_cache:
+            dst = tmp_dir / f"ref_{digest}.jpg"
+            im = Image.open(path).convert("RGB")
+            im.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+            im.save(dst, quality=96)
+            upload_cache[digest] = upload_image(args.url, args.token, dst, f"poetry_ref_{digest}.jpg")
+        return upload_cache[digest]
+
+    log_path = out_dir / "keyframe_prompts.json"
+    log: dict = {}
+    if log_path.is_file():
+        try:
+            log = json.loads(log_path.read_text(encoding="utf-8"))
+        except Exception:
+            log = {}
 
     for idx, s in enumerate(shots, 1):
         t0 = time.time()
-        use_char = wants_char(s)
-        print(f"[{idx}/{len(shots)}] {s['key']} (use_char={use_char}, res={res}, steps={steps}, cfg={cfg}) ...", flush=True)
+        seed = int(s.get("seed", 108200 + orig_index[s["key"]])) + args.seed_offset
+        if args.dry_run:
+            # Masters generated earlier in this same run will exist by the time coverage shots run.
+            prompt, refs = plan(s)
+            print(json.dumps({"key": s["key"], "seed": seed, "master": s["key"] in masters,
+                              "refs": [f"image_{i}: {p}" for i, (p, _) in enumerate(refs, 1)],
+                              "prompt": prompt}, ensure_ascii=False, indent=2), flush=True)
+            continue
+        prompt, refs = plan(s)
+        ups = [upload_ref(p) for p, _ in refs]
+        print(f"[{idx}/{len(shots)}] {s['key']} (use_char={s['use_char']}, refs={len(ups)}, res={res}, "
+              f"steps={steps}, cfg={cfg}) ...", flush=True)
         g = build_graph(
             prof,
-            s["prompt"],
-            style_up,
-            char_up if use_char else None,
-            seed=int(s.get("seed", 108200 + idx)) + args.seed_offset,
+            prompt,
+            ups,
+            seed=seed,
             steps=steps,
             cfg=cfg,
             resolution=res,
@@ -271,6 +377,9 @@ def main() -> int:
             im = im.crop((left, top, left + 1920, top + 1080))
         out_path = out_dir / f"{s['key']}.jpg"
         im.save(out_path, quality=96, subsampling=0)
+        log[s["key"]] = {"seed": seed, "profile": args.profile, "prompt": prompt,
+                         "refs": [str(p) for p, _ in refs], "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        log_path.write_text(json.dumps(log, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"  -> SAVED {out_path.name} ({im.size[0]}x{im.size[1]}, {out_path.stat().st_size//1024} KB) in {time.time()-t0:.1f}s", flush=True)
         # Clear ComfyUI VRAM cache between shots to prevent fragmentation spill on 16GB cards
         try:

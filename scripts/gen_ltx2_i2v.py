@@ -278,9 +278,30 @@ def main() -> int:
     ap.add_argument("--no-upscale", action="store_true")
     ap.add_argument("--unload", action="store_true", help="Unload checkpoint from VRAM after this shot (default: keep cached for multi-shot speed)")
     ap.add_argument("--timeout", type=float, default=900.0)
+    ap.add_argument("--continuity-spec", type=Path, default=None,
+                    help="Keyframe spec with continuity_bible: appends the shot's locked set/costume/prop/vehicle "
+                         "descriptions to --prompt so they stay stable through the clip (use with --shot)")
+    ap.add_argument("--shot", default=None, help="Shot key in --continuity-spec (default: --image file stem)")
+    ap.add_argument("--print-prompt", action="store_true", help="Print the final prompt and exit (no GPU work)")
     args = ap.parse_args()
     if args.length < 9 or (args.length - 1) % 8 != 0:
         ap.error(f"--length must be 8n+1 (e.g. 241, 289, 313); got {args.length}")
+    if args.continuity_spec:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import continuity as cont  # noqa: E402
+
+        c_spec, c_bible, _ = cont.load_spec_and_bible(args.continuity_spec)
+        key = args.shot or args.image.stem
+        c_shot = next((s for s in c_spec.get("shots", []) if s.get("key") == key), None)
+        if c_shot is None:
+            ap.error(f"shot '{key}' not found in {args.continuity_spec}")
+        if cont.uses_continuity(c_shot, c_bible):
+            args.prompt = f"{args.prompt.rstrip('. ')}. {cont.i2v_clause(c_shot, c_bible)}"
+        else:
+            print(f"[ltx-i2v] WARNING: shot '{key}' has no continuity bible entry; prompt left unchanged", file=sys.stderr)
+    if args.print_prompt:
+        print(args.prompt)
+        return 0
     if abs(args.fps - 30.0) > 0.01:
         print(f"[ltx-i2v] WARNING: --fps {args.fps:g} != 30 fps master; build_episode_master.py will reject this "
               f"clip unless the manifest sets allow_fps_conversion=true (legacy, causes judder)", file=sys.stderr)
@@ -410,6 +431,7 @@ def main() -> int:
         "frames": args.length,
         "fps": args.fps,
         "temporal_size": eff_temporal_size,
+        "prompt": args.prompt,
     }, ensure_ascii=False))
     return 0
 

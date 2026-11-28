@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.3.1",
+  "schema_version": "2.4.0",
   "opening_structure": "full_poem_first_then_appreciation",
   "editions": {
     "required_editions": ["appreciation", "recitation"],
@@ -28,6 +28,30 @@
     "face_likeness_qa_sheet_required": true,
     "whole_episode_style_qa_sheet_required": true,
     "text_only_character_shots_banned": true
+  },
+  "continuity": {
+    "guide": "references/continuity-bible.md",
+    "bible_required": true,
+    "bible_template": "assets/continuity-bible-template.json",
+    "locked_categories": ["characters+costume_states", "props", "vehicles", "creatures", "set_dressing", "scenes(set, time_of_day, weather, light, screen_direction)"],
+    "object_sheet_required_for_recurring_items": true,
+    "scene_master_required_for_multi_shot_scenes": true,
+    "state_change_requires_continuity_break": true,
+    "free_text_redescription_of_locked_items_banned": true,
+    "keyframe_lint": "python scripts/check_consistency.py continuity-lint <keyframes_spec.json> --check-files",
+    "keyframe_sheet": "python scripts/check_consistency.py continuity-sheet --spec <keyframes_spec.json> --output <qa>/continuity_qa.png",
+    "clip_gate": {
+      "command": "python scripts/check_consistency.py continuity-clips --manifest <manifest.json>",
+      "mode": "heuristic_warn_plus_mandatory_visual_cut_sheet",
+      "limits": {
+        "warn_cut_delta_e": 12.0,
+        "warn_cut_top_delta_e": 14.0,
+        "warn_cut_hist_dist": 0.45,
+        "warn_in_clip_delta_e": 8.0,
+        "warn_in_clip_top_delta_e": 10.0,
+        "warn_in_clip_hist_dist": 0.35
+      }
+    }
   },
   "narration_craft": {
     "style": "warm_human_storytelling_exposition",
@@ -70,7 +94,9 @@
   "delivery_env_vars": {
     "review_dir": "POETRY_VIDEO_REVIEW_DIR",
     "publish_dir": "POETRY_VIDEO_PUBLISH_DIR",
+    "archive_dir": "POETRY_VIDEO_ARCHIVE_DIR",
     "fallback_root": "POETRY_VIDEO_DELIVERY_ROOT",
+    "published_index_filename": "已发布诗词索引.md",
     "hardcoded_paths_banned": true
   },
   "compute_routing": {
@@ -205,6 +231,7 @@
     "mandatory_covers": {
       "cover_16x9_poetic_A": [1920, 1080],
       "cover_16x9_emotional_B": [1920, 1080],
+      "cover_4x3_xiaohongshu": [1440, 1080],
       "cover_3x4_vertical": [1080, 1440]
     },
     "heavy_serif_pure_hanzi_only": true,

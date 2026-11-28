@@ -6,8 +6,9 @@ Every episode MUST produce a complete, visually inspected `publish_kit/` directo
 
 1. **Cover A (`cover_16x9_A_<slug>.jpg`, `1920×1080`)** — Poetic vertical calligraphy + cinnabar seal edition for `16:9` horizontal cover slots (Douyin / Xigua / Toutiao / Bilibili).
 2. **Cover B (`cover_16x9_B_<slug>.jpg`, `1920×1080`)** — High-CTR emotional portrait + bold two-line hook edition for `16:9` horizontal A/B testing.
-3. **Vertical Cover (`cover_3x4_vertical.jpg`, `1080×1440`)** — 3:4 movie-poster composition for Douyin / Toutiao vertical cover slots and mobile feeds.
-4. **Multi-Platform Copy (`publish_copy.md`)** — Ready-to-paste titles, descriptions, verified chapter timestamps, tags, and interactive pinned comment for **抖音创作者中心（抖音 / 西瓜视频 / 今日头条 / 番茄小说）** (plus optional **Bilibili** and **小红书 / 微信视频号**; YouTube is not required) — explicitly covering **both** the main **赏析版 (Appreciation Edition)** and the short-form pure **朗诵版 (Recitation Edition)** so creators can publish or pair both editions cleanly.
+3. **Xiaohongshu `4:3` Cover (`cover_4x3_xiaohongshu.jpg`, `1440×1080`)** — Independently composed `4:3` landscape cover for Xiaohongshu (paired with the `1920×1080` 16:9 landscape master; supports `"emotional"` and `"poetic"` layouts).
+4. **Vertical `3:4` Cover (`cover_3x4_vertical.jpg`, `1080×1440`)** — `3:4` vertical movie-poster composition for Douyin / Toutiao / WeChat Channels mobile feed slots (do NOT use `3:4` for Xiaohongshu).
+5. **Multi-Platform Copy (`publish_copy.md`)** — Ready-to-paste titles, descriptions, verified chapter timestamps, tags, and interactive pinned comment for **抖音创作者中心（抖音 / 西瓜视频 / 今日头条 / 番茄小说）** and **小红书** (plus optional **Bilibili** and **微信视频号**; YouTube is not required) — explicitly covering **both** the main **赏析版 (Appreciation Edition)** and the short-form pure **朗诵版 (Recitation Edition)** so creators can publish or pair both editions cleanly.
 
 ## Cover Design & Typography Invariants
 
@@ -16,7 +17,7 @@ Every episode MUST produce a complete, visually inspected `publish_kit/` directo
 - **Pure-Hanzi guard for `SourceHanSerifSC-Heavy.ttf`:** the bundled heavy serif subset lacks ASCII spaces, middots (`·`), pipes (`|`), Latin letters, and digits, which render as `□` tofu boxes. Pass **strictly pure Hanzi** to `SourceHanSerifSC-Heavy.ttf` and put any mixed line (`EP01`, `·`, `|`, years) in `LXGWWenKai-Medium.ttf`.
 - **Zero overlap on subject:** never let title, hook, or subtitle touch the poet's face, headwear, or silhouette. For `cover_3x4_vertical.jpg`, select a wide keyframe with open sky/mist across the top 35% headroom. Use `dark_theme: true` / `top_dark: true` for night poems.
 - **Public brand safety:** NEVER print third-party animation studio or internal style-benchmark names (e.g. `追光`, `Light Chaser`, `Pixar`, `Ghibli`) on public thumbnails or copy. Keep public badges strictly channel-native (`古诗词赏析 · EP0X`, `国风动画 · 古诗词赏析 EP0X`).
-- **Mandatory visual inspection:** open and inspect all 3 rendered JPEGs before staging. Re-render immediately if any glyph, halo, crop, or margin looks crowded or unaligned.
+- **Mandatory visual inspection:** open and inspect all 4 rendered JPEGs (`16:9` A/B, `4:3` Xiaohongshu, `3:4` vertical) before staging. Re-render immediately if any glyph, halo, crop, or margin looks crowded or unaligned.
 
 ## Multi-Platform Copy Invariants (`publish_copy.md`)
 

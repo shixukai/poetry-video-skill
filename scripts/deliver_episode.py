@@ -4,15 +4,17 @@
 NEVER hardcodes local or NAS paths. Configure destinations via environment variables:
   - POETRY_VIDEO_REVIEW_DIR   : Directory for rendered episodes awaiting review (creates <slug>/ subfolder)
   - POETRY_VIDEO_PUBLISH_DIR  : Directory for user-approved episodes ready to publish
-  - POETRY_VIDEO_DELIVERY_ROOT: Optional fallback root (auto-resolves to <root>/待评审 and <root>/待发布)
+  - POETRY_VIDEO_ARCHIVE_DIR  : Directory for published episodes & 已发布诗词索引.md (fallback: sibling 已发布)
+  - POETRY_VIDEO_DELIVERY_ROOT: Optional fallback root (auto-resolves to <root>/待评审, <root>/待发布, <root>/已发布)
 
 Subcommands:
-  stage    Copy rendered master MP4, QA contact sheets, script, SRT, audio, keyframes, and clips into
-           <POETRY_VIDEO_REVIEW_DIR>/<slug>/
-  approve  Move an approved episode subfolder from <POETRY_VIDEO_REVIEW_DIR>/<slug>/ to
-           <POETRY_VIDEO_PUBLISH_DIR>/<slug>/ (SMB-safe copy + file/size + master sha256 verify + remove).
-           Refuses to overwrite an existing publish folder unless --force is given.
-  status   Show currently configured environment variables and staged/approved episode folders
+  stage           Copy rendered master MP4, QA contact sheets, script, SRT, audio, keyframes, and clips into
+                  <POETRY_VIDEO_REVIEW_DIR>/<slug>/
+  approve         Move an approved episode subfolder from <POETRY_VIDEO_REVIEW_DIR>/<slug>/ to
+                  <POETRY_VIDEO_PUBLISH_DIR>/<slug>/ (SMB-safe copy + file/size + master sha256 verify + remove).
+                  Refuses to overwrite an existing publish folder unless --force is given.
+  status          Show currently configured environment variables, published index status, and episode folders
+  check-duplicate Check 已发布诗词索引.md and 已发布/待发布/待评审 folders before creating new content
 """
 from __future__ import annotations
 
@@ -20,10 +22,19 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+PUBLISHED_INDEX_FILENAME = "已发布诗词索引.md"
+_STRIP_WRAP_RE = re.compile(r"[\s《》〈〉「」『』“”\"'‘’【】\[\]()（）]+")
+_DYNASTY_PREFIX_RE = re.compile(
+    r"^(?:先秦|汉|两汉|魏晋|南北朝|晋|隋|唐|初唐|盛唐|中唐|晚唐|五代|宋|北宋|南宋|辽|金|元|明|清|近代)[·•・\s]+"
+)
+_TITLE_SPLIT_RE = re.compile(r"[·•・:：—\-－]+")
+_EP_PREFIX_RE = re.compile(r"^EP\d+[_\-\s]+", re.IGNORECASE)
 
 
 def resolve_dirs() -> tuple[Path | None, Path | None]:
@@ -34,6 +45,87 @@ def resolve_dirs() -> tuple[Path | None, Path | None]:
     rev = Path(rev_env) if rev_env else (Path(root_env) / "待评审" if root_env else None)
     pub = Path(pub_env) if pub_env else (Path(root_env) / "待发布" if root_env else None)
     return rev, pub
+
+
+def resolve_archive_dir(pub: Path | None = None) -> Path | None:
+    arc_env = (os.environ.get("POETRY_VIDEO_ARCHIVE_DIR") or "").strip()
+    root_env = (os.environ.get("POETRY_VIDEO_DELIVERY_ROOT") or "").strip()
+    if arc_env:
+        return Path(arc_env)
+    if root_env:
+        return Path(root_env) / "已发布"
+    if pub is None:
+        _, pub = resolve_dirs()
+    if pub is not None and pub.name == "待发布":
+        return pub.parent / "已发布"
+    return None
+
+
+def _norm_author(author: str) -> str:
+    s = _STRIP_WRAP_RE.sub("", (author or "").strip())
+    return _DYNASTY_PREFIX_RE.sub("", s).lower()
+
+
+def _split_poem_title(title: str) -> tuple[str, str, str]:
+    parts = [p for p in _TITLE_SPLIT_RE.split((title or "").strip()) if p.strip()]
+    cleaned = [_STRIP_WRAP_RE.sub("", p).lower() for p in parts]
+    cleaned = [c for c in cleaned if c]
+    if not cleaned:
+        return ("", "", "")
+    return ("".join(cleaned), cleaned[0], "".join(cleaned[1:]) if len(cleaned) > 1 else "")
+
+
+def _parse_slug_author_title(slug: str) -> tuple[str, str]:
+    core = _EP_PREFIX_RE.sub("", (slug or "").strip())
+    parts = [p.strip() for p in core.split("_") if p.strip()]
+    if len(parts) >= 2:
+        return (parts[0], "·".join(parts[1:]))
+    return ("", core)
+
+
+def _match_poem(cand_author: str, cand_title: str, rec_author: str, rec_title: str) -> str | None:
+    ca, ra = _norm_author(cand_author), _norm_author(rec_author)
+    if ca and ra and ca != ra:
+        return None
+    cf, cb, cs = _split_poem_title(cand_title)
+    rf, rb, rs = _split_poem_title(rec_title)
+    if not cf or not rf:
+        return None
+    if cf == rf:
+        return "exact"
+    if cb == rb:
+        if cs and rs and cs != rs:
+            return "same_cipai_warning"
+        return "likely"
+    return None
+
+
+def _read_published_index(index_path: Path | None) -> list[dict[str, str]]:
+    if index_path is None or not index_path.is_file():
+        return []
+    rows: list[dict[str, str]] = []
+    for raw_line in index_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) < 2:
+            continue
+        if cells[0] == "作者" and cells[1] in ("诗词题目", "题目", "诗题"):
+            continue
+        if all(re.fullmatch(r":?-{2,}:?", c.replace(" ", "")) for c in cells if c):
+            continue
+        if not cells[0] and not cells[1]:
+            continue
+        rows.append({
+            "author": cells[0],
+            "poem_title": cells[1],
+            "slug": cells[2] if len(cells) > 2 else "",
+            "editions": cells[3] if len(cells) > 3 else "",
+            "published_at": cells[4] if len(cells) > 4 else "",
+            "platforms": cells[5] if len(cells) > 5 else "",
+        })
+    return rows
 
 
 def sha256_file(p: Path) -> str:
@@ -179,11 +271,11 @@ def cmd_approve(args: argparse.Namespace) -> int:
         pk_dir = src_sub / "publish_kit"
         pk_covers = [p for p in pk_dir.iterdir() if p.is_file() and p.suffix.lower() in {".jpg", ".jpeg", ".png"}] if pk_dir.is_dir() else []
         pk_copy = pk_dir / "publish_copy.md"
-        if len(pk_covers) < 3 or not pk_copy.is_file():
+        if len(pk_covers) < 4 or not pk_copy.is_file():
             print(json.dumps({
                 "status": "error",
                 "message": (
-                    f"Mandatory publish_kit incomplete in {src_sub}: expected >=3 cover images and publish_copy.md "
+                    f"Mandatory publish_kit incomplete in {src_sub}: expected >=4 cover images (16:9 A/B, 4:3 Xiaohongshu, 3:4 vertical) and publish_copy.md "
                     f"(found {len(pk_covers)} covers, publish_copy.md={pk_copy.is_file()}). "
                     "Stage publish_kit first (deliver_episode.py stage --publish-kit-dir ...) or pass --allow-no-publish-kit only with explicit user approval."
                 ),
@@ -252,20 +344,104 @@ def cmd_approve(args: argparse.Namespace) -> int:
 
 def cmd_status(_args: argparse.Namespace) -> int:
     rev_dir, pub_dir = resolve_dirs()
+    arc_dir = resolve_archive_dir(pub_dir)
+    idx_path = (arc_dir / PUBLISHED_INDEX_FILENAME) if arc_dir is not None else None
+    idx_rows = _read_published_index(idx_path)
+
     def _list(d: Path | None) -> list[str]:
         if d is None or not d.is_dir():
             return []
-        return sorted(p.name for p in d.iterdir() if p.is_dir())
+        return sorted(p.name for p in d.iterdir() if p.is_dir() and not p.name.startswith("."))
 
     print(json.dumps({
         "POETRY_VIDEO_REVIEW_DIR": str(rev_dir) if rev_dir else None,
         "POETRY_VIDEO_PUBLISH_DIR": str(pub_dir) if pub_dir else None,
+        "POETRY_VIDEO_ARCHIVE_DIR": str(arc_dir) if arc_dir else None,
         "review_dir_accessible": bool(rev_dir and rev_dir.is_dir()),
         "publish_dir_accessible": bool(pub_dir and pub_dir.is_dir()),
+        "archive_dir_accessible": bool(arc_dir and arc_dir.is_dir()),
+        "published_index_path": str(idx_path) if idx_path else None,
+        "published_index_exists": bool(idx_path and idx_path.is_file()),
+        "published_index_count": len(idx_rows),
         "pending_review": _list(rev_dir),
         "ready_to_publish": _list(pub_dir),
+        "archived_published": _list(arc_dir),
     }, ensure_ascii=False, indent=2))
     return 0
+
+
+def cmd_check_duplicate(args: argparse.Namespace) -> int:
+    rev_dir, pub_dir = resolve_dirs()
+    arc_dir = resolve_archive_dir(pub_dir)
+    idx_path = (arc_dir / PUBLISHED_INDEX_FILENAME) if arc_dir is not None else None
+    idx_rows = _read_published_index(idx_path)
+
+    def _scan_dir(d: Path | None, label: str) -> list[dict[str, str]]:
+        if d is None or not d.is_dir():
+            return []
+        found: list[dict[str, str]] = []
+        for sub in sorted(d.iterdir()):
+            if not sub.is_dir() or sub.name.startswith("."):
+                continue
+            a, t = _parse_slug_author_title(sub.name)
+            found.append({"source": label, "slug": sub.name, "author": a, "poem_title": t})
+        return found
+
+    queue_entries = (
+        _scan_dir(arc_dir, "archive_dir")
+        + _scan_dir(pub_dir, "publish_dir")
+        + _scan_dir(rev_dir, "review_dir")
+    )
+
+    if args.list_all:
+        print(json.dumps({
+            "status": "ok",
+            "published_index_path": str(idx_path) if idx_path else None,
+            "published_index_exists": bool(idx_path and idx_path.is_file()),
+            "published_poems": idx_rows,
+            "folder_queues": queue_entries,
+        }, ensure_ascii=False, indent=2))
+        return 0
+
+    cand_author = (args.author or "").strip()
+    cand_title = (args.poem_title or "").strip()
+    query = (args.query or "").strip()
+    if not cand_title and not query:
+        print(json.dumps({"status": "error", "message": "Pass --poem-title (with optional --author), --query, or --list"}, ensure_ascii=False))
+        return 2
+
+    matches: list[dict[str, str]] = []
+    warnings: list[dict[str, str]] = []
+
+    def _check(entry: dict[str, str], source: str) -> None:
+        if query:
+            q = _STRIP_WRAP_RE.sub("", query).lower()
+            blob = _STRIP_WRAP_RE.sub("", f"{entry.get('author', '')}{entry.get('poem_title', '')}{entry.get('slug', '')}").lower()
+            if q and q in blob:
+                matches.append({"source": source, "match_type": "query", **entry})
+            return
+        m = _match_poem(cand_author, cand_title, entry.get("author", ""), entry.get("poem_title", ""))
+        if m in ("exact", "likely"):
+            matches.append({"source": source, "match_type": m, **entry})
+        elif m == "same_cipai_warning":
+            warnings.append({"source": source, "match_type": m, **entry})
+
+    for row in idx_rows:
+        _check(row, "published_index")
+    for qrow in queue_entries:
+        _check(qrow, qrow["source"])
+
+    is_dup = len(matches) > 0
+    print(json.dumps({
+        "status": "duplicate" if is_dup else "clear",
+        "duplicate": is_dup,
+        "candidate": {"author": cand_author, "poem_title": cand_title, "query": query},
+        "published_index_path": str(idx_path) if idx_path else None,
+        "published_index_exists": bool(idx_path and idx_path.is_file()),
+        "matches": matches,
+        "warnings": warnings,
+    }, ensure_ascii=False, indent=2))
+    return 1 if is_dup else 0
 
 
 def main() -> int:
@@ -290,8 +466,15 @@ def main() -> int:
     p_ap.add_argument("--allow-no-publish-kit", action="store_true", help="Bypass mandatory publish_kit check (explicit user override only)")
     p_ap.set_defaults(func=cmd_approve)
 
-    p_stat = sub.add_parser("status", help="Show env-configured delivery directories and episode queues")
+    p_stat = sub.add_parser("status", help="Show env-configured delivery directories, index status, and episode queues")
     p_stat.set_defaults(func=cmd_status)
+
+    p_dup = sub.add_parser("check-duplicate", help="Check 已发布诗词索引.md and 已发布/待发布/待评审 folders before creating new content")
+    p_dup.add_argument("--author", default="", help="Candidate poet name (e.g. 苏轼)")
+    p_dup.add_argument("--poem-title", default="", help="Candidate poem title (e.g. 定风波)")
+    p_dup.add_argument("--query", default="", help="Optional free-text search keyword")
+    p_dup.add_argument("--list", dest="list_all", action="store_true", help="List all indexed published poems and queued folders")
+    p_dup.set_defaults(func=cmd_check_duplicate)
 
     args = ap.parse_args()
     return args.func(args)

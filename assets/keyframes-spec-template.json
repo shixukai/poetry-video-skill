@@ -1,32 +1,65 @@
 {
   "_notes": [
-    "Input for scripts/gen_qwen21_keyframes.py --spec.",
+    "Input for scripts/gen_qwen21_keyframes.py --spec. List shots in PLAY ORDER (continuity states are checked in this order).",
     "style_anchor is the channel's character-free 3D Guofeng frame (image_1 for every shot); keep it in the channel workspace, not in the skill.",
-    "use_char=true shots also attach char_sheet as image_2; scenic shots must set use_char=false.",
-    "Bootstrapping the character sheet: omit char_sheet, use one shot with use_char=false and a 3-view turnaround prompt, approve it, then reference it here.",
+    "continuity_bible (relative to this file or absolute) locks sets, costumes, props and vehicles: assets/continuity-bible-template.json, references/continuity-bible.md.",
+    "Continuity shots: scene (bible scene id), use_char, optional characters/char_state/scene_state, items (bible item ids visible in frame), framing, action (what happens - never re-describe locked objects), seed. The script composes the prompt and attaches style anchor + character sheet + approved scene master + object sheet.",
+    "derive=true (coverage of the same set): the approved scene master becomes image_1 and is re-framed - strongest background/set lock. ref_shots: extra approved keyframes to match (e.g. reverse angle).",
+    "continuity_break: required (a short reason tied to the verse) whenever char_state or scene_state differs from the previous shot of that character/scene.",
+    "continuity=false + prompt: bootstrap shots (character sheet, object sheet) that ignore the bible. Order: style anchor -> char sheet + object sheet (approve) -> --masters-only (approve) -> all coverage shots.",
+    "use_char=true shots also attach the character sheet; scenic shots must set use_char=false.",
     "Keys starting with _ are ignored by the script."
   ],
   "style_anchor": "<channel_dir>/style_anchor.jpg",
   "char_sheet": "<episode_dir>/char_sheet_<poet>.jpg",
+  "continuity_bible": "continuity_bible.json",
   "out_dir": "<episode_dir>/keyframes",
   "shots": [
     {
-      "key": "kf01_opening_wide",
+      "key": "sheet_objects",
+      "continuity": false,
       "use_char": false,
-      "seed": 108201,
-      "prompt": "Light Chaser theatrical 3D Guofeng animated film still, <establishing landscape for the poem>, soft natural daylight through mist, shallow depth of field, open luminous sky on the right third, full-bleed 16:9"
+      "seed": 108190,
+      "prompt": "Light Chaser theatrical 3D Guofeng prop turnaround sheet on a plain warm-ivory studio plate, evenly lit: <paste every recurring prop / vehicle lock from the bible, each shown front and side>, same rendering style and materials as image_1"
     },
     {
-      "key": "kf02_poet_action",
+      "key": "kf01_<scene>_wide",
+      "scene": "s1_<set>",
       "use_char": true,
-      "seed": 108202,
-      "prompt": "Light Chaser theatrical 3D Guofeng animated film still, the poet from image_2 <physically enacting the verse>, matte woven robes, same face and costume as image_2, cinematic medium shot, full-bleed 16:9"
+      "items": ["<vehicle id>"],
+      "framing": "wide establishing shot",
+      "action": "<the poet physically enacting the first verse inside the set>",
+      "seed": 108201
+    },
+    {
+      "key": "kf02_<scene>_medium",
+      "scene": "s1_<set>",
+      "use_char": true,
+      "derive": true,
+      "items": ["<vehicle id>"],
+      "framing": "medium shot, slightly lower angle",
+      "action": "<the next physical beat of the verse>",
+      "seed": 108202
+    },
+    {
+      "key": "kf03_<scene>_clearing",
+      "scene": "s1_<set>",
+      "scene_state": "<state_id e.g. clearing>",
+      "continuity_break": "<verse reason, e.g. the rain stops on line 3>",
+      "use_char": true,
+      "derive": true,
+      "framing": "medium wide shot",
+      "action": "<the beat that motivates the change>",
+      "seed": 108203
     },
     {
       "key": "kf_finale_horizon",
+      "scene": "s1_<set>",
+      "scene_state": "<state_id e.g. clearing>",
       "use_char": false,
-      "seed": 108299,
-      "prompt": "Light Chaser theatrical 3D Guofeng animated film still, serene wide horizon matching the poem's closing mood, calm open sky, steady composition, full-bleed 16:9"
+      "framing": "serene wide horizon, calm open sky, steady composition",
+      "action": "<the closing image of the poem inside the same set>",
+      "seed": 108299
     }
   ]
 }

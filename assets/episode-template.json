@@ -7,6 +7,7 @@
     "full_poem_finale.columns: every original line, right-to-left; dark_theme=true for night poems.",
     "Clips must be 30 fps and at least as long as their span: run build_episode_master.py --manifest <m> --plan-clips after voice synthesis and generate each shot with gen_ltx2_i2v.py --length <ltx_length>.",
     "Per-shot optional keys: stabilize = off (default) | tripod | smooth (smoothing/zoom apply only to smooth/tripod); trim_end. Keep stabilize only if check_consistency.py motion shows lower shake.",
+    "Per-shot continuity keys: scene = the keyframe spec's scene id, keyframe = source keyframe key. check_consistency.py continuity-clips --manifest <m> uses them to pair every same-scene cut (outgoing last frame | incoming first frame).",
     "allow_fps_conversion=true is ONLY for rebuilding legacy 24 fps episodes; it blends frames (judder) and turns the motion gate into a report."
   ],
   "schema_version": "2.2.0",
@@ -37,28 +38,38 @@
     {
       "beat": 1,
       "file": "shot_01_opening.mp4",
+      "scene": "s1_<set>",
+      "keyframe": "kf01_<scene>_wide",
       "seam_rgb": [224, 228, 224]
     },
     {
       "beat": 2,
       "file": "shot_02_poem_arc.mp4",
+      "scene": "s1_<set>",
+      "keyframe": "kf02_<scene>_medium",
       "seam_rgb": [224, 228, 224]
     },
     {
       "beat": 3,
       "file": "shot_03_appreciation_a.mp4",
+      "scene": "s1_<set>",
+      "keyframe": "kf03_<scene>_clearing",
       "weight": 1.0,
       "seam_rgb": [224, 228, 224]
     },
     {
       "beat": 3,
       "file": "shot_04_appreciation_b.mp4",
+      "scene": "s1_<set>",
+      "keyframe": "kf04_<scene>_detail",
       "weight": 1.0,
       "seam_rgb": [224, 228, 224]
     },
     {
       "span": "finale",
       "file": "shot_finale_horizon.mp4",
+      "scene": "s1_<set>",
+      "keyframe": "kf_finale_horizon",
       "seam_rgb": [232, 226, 214]
     }
   ],

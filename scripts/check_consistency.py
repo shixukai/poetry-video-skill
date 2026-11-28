@@ -10,6 +10,9 @@ Subcommands:
   contact-sheet  Build a multi-episode visual consistency comparison grid from rendered videos.
   keyframe-sheet Build character_face_qa.png / all_keyframes_qa.png grids from keyframe images.
   publish-kit    Audit mandatory 16:9 A/B + 3:4 covers and multi-platform publish_copy.md before delivery.
+  continuity-lint   Lint the keyframe spec + continuity bible (scenes, costume states, props, vehicles, masters).
+  continuity-sheet  Build continuity_qa.png: keyframes grouped per scene / recurring object / character.
+  continuity-clips  Cut-continuity QA on clips: same-scene cut pairs + in-clip first/last drift sheet.
 """
 
 from __future__ import annotations
@@ -714,9 +717,10 @@ def cmd_publish_kit(args: argparse.Namespace) -> int:
     banned_brands = pk_cfg.get("banned_public_studio_names", ["追光", "Light Chaser", "Pixar", "Ghibli"])
     issues: list[str] = []
 
-    # 1. Verify mandatory cover dimensions (at least two 1920x1080 16:9 covers + one 1080x1440 3:4 vertical cover)
+    # 1. Verify mandatory cover dimensions (two 1920x1080 16:9 covers + one 1440x1080 4:3 Xiaohongshu cover + one 1080x1440 3:4 vertical cover)
     covers: list[dict[str, Any]] = []
     n_16x9 = 0
+    n_4x3 = 0
     n_3x4 = 0
     for p in sorted(pk_dir.iterdir()):
         if not p.is_file() or p.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
@@ -726,13 +730,17 @@ def cmd_publish_kit(args: argparse.Namespace) -> int:
         covers.append({"file": p.name, "width": w, "height": h, "bytes": p.stat().st_size})
         if (w, h) == (1920, 1080):
             n_16x9 += 1
+        elif (w, h) == (1440, 1080):
+            n_4x3 += 1
         elif (w, h) == (1080, 1440):
             n_3x4 += 1
 
     if n_16x9 < 2:
         issues.append(f"Expected >=2 16:9 covers (1920x1080) for A/B testing; found {n_16x9}")
+    if n_4x3 < 1:
+        issues.append(f"Expected >=1 4:3 landscape cover (1440x1080) for Xiaohongshu; found {n_4x3}")
     if n_3x4 < 1:
-        issues.append(f"Expected >=1 3:4 vertical cover (1080x1440) for mobile/Xiaohongshu; found {n_3x4}")
+        issues.append(f"Expected >=1 3:4 vertical cover (1080x1440) for Douyin/mobile; found {n_3x4}")
 
     # 2. Verify publish_copy.md presence, platform coverage, chapters, and brand/resolution honesty
     copy_p = pk_dir / pk_cfg.get("copy_file", "publish_copy.md")
@@ -758,12 +766,314 @@ def cmd_publish_kit(args: argparse.Namespace) -> int:
         "publish_kit_dir": str(pk_dir),
         "covers": covers,
         "count_16x9": n_16x9,
+        "count_4x3": n_4x3,
         "count_3x4": n_3x4,
         "copy_file_present": copy_p.is_file(),
         "issues": issues,
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if not issues else 1
+
+
+# ---------------------------------------------------------------- continuity (props / vehicles / costume / sets)
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+def _cont():
+    import continuity  # noqa: WPS433 (local module next to this script)
+
+    return continuity
+
+
+def _continuity_limits(tokens: dict[str, Any]) -> dict[str, float]:
+    lim = {"warn_cut_delta_e": 12.0, "warn_cut_top_delta_e": 14.0, "warn_cut_hist_dist": 0.45,
+           "warn_in_clip_delta_e": 8.0, "warn_in_clip_top_delta_e": 10.0, "warn_in_clip_hist_dist": 0.35}
+    lim.update(((tokens.get("continuity") or {}).get("clip_gate") or {}).get("limits", {}))
+    return lim
+
+
+def _group_sheet(groups: list[tuple[str, list[tuple[Any, str, bool]]]], out: Path, tw: int, cols: int,
+                 tile_aspect: float = 16 / 9) -> None:
+    """groups: [(header, [(path_or_PIL_image, label, is_ref), ...]), ...] -> one labelled sheet."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    th = round(tw / tile_aspect)
+    label_h, gap, head_h = 34, 8, 44
+    try:
+        font = ImageFont.truetype(str(SHEET_LABEL_FONT), 19)
+        head_font = ImageFont.truetype(str(SHEET_LABEL_FONT), 24)
+    except OSError:
+        font = head_font = ImageFont.load_default()
+    cols = max(1, cols)
+    width = cols * tw + (cols + 1) * gap
+    blocks = []
+    for header, cells in groups:
+        rows = max(1, -(-len(cells) // cols))
+        block = Image.new("RGB", (width, head_h + rows * (th + label_h + gap) + gap), (10, 13, 15))
+        d = ImageDraw.Draw(block)
+        d.rectangle([0, 0, width, head_h - 4], fill=(32, 40, 42))
+        d.text((12, 8), header, fill=(240, 226, 196), font=head_font)
+        for i, (src, label, is_ref) in enumerate(cells):
+            r, c = divmod(i, cols)
+            cell = Image.new("RGB", (tw, th + label_h), (18, 23, 25))
+            cd = ImageDraw.Draw(cell)
+            im = None
+            if hasattr(src, "size"):
+                im = src.copy()
+            elif src is not None and Path(src).is_file():
+                im = Image.open(src).convert("RGB")
+            if im is not None:
+                im.thumbnail((tw, th), Image.Resampling.LANCZOS)
+                cell.paste(im, ((tw - im.width) // 2, (th - im.height) // 2))
+            else:
+                cd.text((tw // 2 - 60, th // 2 - 12), "MISSING", fill=(220, 90, 80), font=head_font)
+            cd.text((10, th + 6), label, fill=(242, 181, 120) if is_ref else (236, 232, 222), font=font)
+            if is_ref:
+                cd.rectangle([0, 0, tw - 1, th + label_h - 1], outline=(188, 62, 58), width=4)
+            block.paste(cell, (gap + c * (tw + gap), head_h + gap + r * (th + label_h + gap)))
+        blocks.append(block)
+    sheet = Image.new("RGB", (width, sum(b.height for b in blocks)), (10, 13, 15))
+    y = 0
+    for b in blocks:
+        sheet.paste(b, (0, y))
+        y += b.height
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out)
+
+
+def cmd_continuity_lint(args: argparse.Namespace) -> int:
+    c = _cont()
+    spec, bible, bible_path = c.load_spec_and_bible(args.spec, args.bible)
+    report = c.lint(spec, bible, bible_path=bible_path, check_files=args.check_files)
+    report["spec"] = str(args.spec)
+    report["bible"] = str(bible_path) if bible_path else None
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["status"] == "passed" else 1
+
+
+def cmd_continuity_sheet(args: argparse.Namespace) -> int:
+    """Keyframe continuity board: one block per scene (master first), per recurring object (object sheet first)
+    and per character (character sheet first), so drift between shots is visible side by side before I2V."""
+    c = _cont()
+    spec, bible, bible_path = c.load_spec_and_bible(args.spec, args.bible)
+    if bible is None:
+        print(json.dumps({"status": "error", "message": "spec has no continuity_bible"}, ensure_ascii=False))
+        return 2
+    kdir = Path(args.keyframes_dir or spec["out_dir"])
+    shots = [s for s in spec["shots"] if c.uses_continuity(s, bible) and s.get("scene") in (bible.get("scenes") or {})]
+    for s in shots:
+        s.setdefault("use_char", bool(spec.get("char_sheet")))
+    kf = {s["key"]: kdir / f"{s['key']}.jpg" for s in shots}
+
+    def label(s: dict) -> str:
+        bits = [s["key"]]
+        if s.get("scene_state", "default") != "default":
+            bits.append(f"[{s['scene_state']}]")
+        cs = s.get("char_state", "default")
+        if s.get("use_char") and cs != "default":
+            bits.append(f"<{cs if isinstance(cs, str) else ','.join(cs.values())}>")
+        if s.get("continuity_break"):
+            bits.append("BREAK")
+        return " ".join(bits)
+
+    groups: list[tuple[str, list[tuple[Any, str, bool]]]] = []
+    missing = [k for k, p in kf.items() if not p.is_file()]
+    for sid, sc in (bible.get("scenes") or {}).items():
+        ss = [s for s in shots if s["scene"] == sid]
+        if not ss:
+            continue
+        m = sc.get("master")
+        ordered = [s for s in ss if s["key"] == m] + [s for s in ss if s["key"] != m]
+        env = ", ".join(str(sc.get(f, "")) for f in c.SCENE_ENV_FIELDS if sc.get(f))
+        cells = [(kf[s["key"]], ("MASTER " if s["key"] == m else "") + label(s), s["key"] == m) for s in ordered]
+        groups.append((f"SCENE {sid} · {env}"[:140], cells))
+    items = bible.get("items") or {}
+    for iid, it in items.items():
+        ss = [s for s in shots if iid in c.effective_items(s, bible)]
+        if len(ss) < 2:
+            continue
+        sheet = c.bible_file(bible, bible_path, it.get("sheet") or (bible.get("item_sheet") if it.get("kind") in c.SHEET_KINDS else None))
+        ref_label = "REF object sheet"
+        if sheet is None and it.get("owner"):  # costume pieces are locked by the owner's character sheet
+            sheet = c.character_sheet_for(it["owner"], bible, bible_path, Path(spec["char_sheet"]) if spec.get("char_sheet") else None)
+            ref_label = "REF character sheet"
+        cells = ([(sheet, ref_label, True)] if sheet else []) + [(kf[s["key"]], label(s), False) for s in ss]
+        groups.append((f"{it.get('kind', 'item').upper()} {iid} · {it.get('lock', '')}"[:140], cells))
+    for cid, ch in (bible.get("characters") or {}).items():
+        ss = [s for s in shots if cid in c.shot_characters(s, bible)]
+        if not ss:
+            continue
+        sheet = c.character_sheet_for(cid, bible, bible_path, Path(spec["char_sheet"]) if spec.get("char_sheet") else None)
+        cells = ([(sheet, "REF character sheet", True)] if sheet else []) + [(kf[s["key"]], label(s), False) for s in ss]
+        groups.append((f"CHARACTER {cid} · costume & carried props", cells))
+    if not groups:
+        print(json.dumps({"status": "error", "message": "no continuity shots found"}, ensure_ascii=False))
+        return 2
+    out = Path(args.output)
+    _group_sheet(groups, out, int(args.tile_width), int(args.cols))
+    print(json.dumps({
+        "status": "built" if not missing else "built_with_missing",
+        "output": str(out),
+        "blocks": len(groups),
+        "missing_keyframes": missing,
+        "next": "Inspect every block left to right: set geography, background landmarks, time of day, light "
+                "direction, every object's shape/color/material/hand, costume pieces. Regenerate any outlier "
+                "(prefer derive=true from the scene master) before I2V.",
+    }, ensure_ascii=False, indent=2))
+    return 0 if not missing else 1
+
+
+def _extract_frame(video: Path, out_png: Path, *, at_s: float | None = None, from_end_s: float | None = None) -> bool:
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
+    if from_end_s is not None:
+        cmd += ["-sseof", f"-{from_end_s:.3f}"]
+    elif at_s is not None:
+        cmd += ["-ss", f"{max(0.0, at_s):.3f}"]
+    cmd += ["-i", str(video), "-frames:v", "1", "-update", "1", str(out_png)]
+    return subprocess.run(cmd, capture_output=True).returncode == 0 and out_png.is_file()
+
+
+def _lab_stats(png: Path) -> dict[str, Any]:
+    import numpy as np
+    from PIL import Image
+
+    rgb = np.asarray(Image.open(png).convert("RGB").resize((192, 108), Image.Resampling.BOX), np.float32) / 255.0
+    lin = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    m = np.array([[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750], [0.0193339, 0.1191920, 0.9503041]])
+    xyz = (lin @ m.T) / np.array([0.95047, 1.0, 1.08883])
+    f = np.where(xyz > 0.008856, np.cbrt(xyz), 7.787 * xyz + 16.0 / 116.0)
+    lab = np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], axis=-1)
+    hist, _ = np.histogramdd(lab.reshape(-1, 3), bins=(8, 8, 8), range=((0, 100), (-60, 60), (-60, 60)))
+    hist = hist.ravel() / max(1.0, hist.sum())
+    return {"mean": lab.reshape(-1, 3).mean(0), "top": lab[: lab.shape[0] // 3].reshape(-1, 3).mean(0), "hist": hist}
+
+
+def _lab_compare(a: dict[str, Any], b: dict[str, Any]) -> dict[str, float]:
+    import numpy as np
+
+    bc = float(np.sum(np.sqrt(a["hist"] * b["hist"])))
+    return {
+        "delta_e": round(float(np.linalg.norm(a["mean"] - b["mean"])), 2),
+        "top_delta_e": round(float(np.linalg.norm(a["top"] - b["top"])), 2),
+        "hist_dist": round(float(np.sqrt(max(0.0, 1.0 - bc))), 3),
+    }
+
+
+def cmd_continuity_clips(args: argparse.Namespace) -> int:
+    """Cut-continuity QA on animated clips: for every cut between two shots of the same scene, compare the
+    outgoing last frame with the incoming first frame (overall palette, top-third sky/background band,
+    Lab histogram), and for every clip compare its first and last frame (in-clip morphing of light, set or
+    objects). Writes qa/continuity_clips_qa.json + a side-by-side cut sheet. Metrics are heuristics that
+    point at suspicious cuts; the sheet is the gate."""
+    from PIL import Image
+
+    manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+    tokens = load_tokens()
+    lim = _continuity_limits(tokens)
+    clips_dir = Path(manifest["clips_dir"])
+    qa_dir = Path(manifest.get("qa_dir") or clips_dir.parent / "qa")
+    shots = [s for s in manifest["shots"]]
+    if not any(s.get("scene") for s in shots):
+        print(json.dumps({"status": "error", "message": "manifest shots carry no 'scene' keys; add the keyframe "
+                          "spec's scene id (and 'keyframe') to every shot"}, ensure_ascii=False))
+        return 2
+    breaks: dict[str, str] = {}
+    if args.spec:  # declared continuity breaks (scene/costume state changes) are labelled instead of flagged
+        spec_shots = json.loads(Path(args.spec).read_text(encoding="utf-8")).get("shots", [])
+        breaks = {s["key"]: s["continuity_break"] for s in spec_shots if s.get("continuity_break")}
+    tmp = qa_dir / "_continuity_tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    frames: list[dict[str, Any]] = []
+    missing = []
+    for i, s in enumerate(shots):
+        f = clips_dir / s["file"]
+        if not f.is_file():
+            missing.append(s["file"])
+            frames.append({})
+            continue
+        first, last = tmp / f"{i:02d}_first.png", tmp / f"{i:02d}_last.png"
+        ok1 = _extract_frame(f, first, at_s=0.05)
+        ok2 = (_extract_frame(f, last, at_s=float(s["trim_end"]) - 0.06) if s.get("trim_end")
+               else _extract_frame(f, last, from_end_s=0.12))
+        frames.append({"first": first if ok1 else None, "last": last if ok2 else None})
+
+    in_clip, cuts = [], []
+    warn_count = 0
+    for i, s in enumerate(shots):
+        fr = frames[i]
+        if not fr.get("first") or not fr.get("last"):
+            continue
+        m = _lab_compare(_lab_stats(fr["first"]), _lab_stats(fr["last"]))
+        w = [k for k, lk in (("delta_e", "warn_in_clip_delta_e"), ("top_delta_e", "warn_in_clip_top_delta_e"),
+                             ("hist_dist", "warn_in_clip_hist_dist")) if m[k] > lim[lk]]
+        warn_count += bool(w)
+        in_clip.append({"file": s["file"], "scene": s.get("scene"), **m, "warnings": w})
+    for i in range(len(shots) - 1):
+        a, b = shots[i], shots[i + 1]
+        same = a.get("scene") and a.get("scene") == b.get("scene")
+        if not same and not args.all_cuts:
+            continue
+        fa, fb = frames[i].get("last"), frames[i + 1].get("first")
+        if not fa or not fb:
+            continue
+        m = _lab_compare(_lab_stats(fa), _lab_stats(fb))
+        w = []
+        declared = breaks.get(b.get("keyframe", ""))
+        if same and not declared:
+            w = [k for k, lk in (("delta_e", "warn_cut_delta_e"), ("top_delta_e", "warn_cut_top_delta_e"),
+                                 ("hist_dist", "warn_cut_hist_dist")) if m[k] > lim[lk]]
+        warn_count += bool(w)
+        cuts.append({"from": a["file"], "to": b["file"], "scene": a.get("scene") if same else
+                     f"{a.get('scene')} -> {b.get('scene')}", "same_scene": bool(same), **m, "warnings": w,
+                     "declared_break": declared,
+                     "_a": fa, "_b": fb})
+
+    def pair(p1: Path, p2: Path) -> Image.Image:
+        i1, i2 = Image.open(p1).convert("RGB"), Image.open(p2).convert("RGB")
+        h = 360
+        i1 = i1.resize((round(i1.width * h / i1.height), h))
+        i2 = i2.resize((round(i2.width * h / i2.height), h))
+        im = Image.new("RGB", (i1.width + i2.width + 6, h), (188, 62, 58))
+        im.paste(i1, (0, 0))
+        im.paste(i2, (i1.width + 6, 0))
+        return im
+
+    groups = []
+    if cuts:
+        groups.append(("CUTS · outgoing last frame | incoming first frame", [
+            (pair(cu["_a"], cu["_b"]),
+             f"{'!! ' if cu['warnings'] else ''}{'BREAK ' if cu['declared_break'] else ''}"
+             f"{Path(cu['from']).stem} > {Path(cu['to']).stem}  "
+             f"dE {cu['delta_e']} top {cu['top_delta_e']} h {cu['hist_dist']}", bool(cu["warnings"]))
+            for cu in cuts]))
+    if in_clip:
+        groups.append(("IN-CLIP · first frame | last frame", [
+            (pair(frames[i]["first"], frames[i]["last"]),
+             f"{'!! ' if r['warnings'] else ''}{Path(r['file']).stem}  dE {r['delta_e']} top {r['top_delta_e']} "
+             f"h {r['hist_dist']}", bool(r["warnings"]))
+            for i, r in zip([j for j, f in enumerate(frames) if f.get("first") and f.get("last")], in_clip)]))
+    out_png = Path(args.output) if args.output else qa_dir / "continuity_cuts_qa.png"
+    if groups:
+        _group_sheet(groups, out_png, int(args.tile_width), 2, tile_aspect=32 / 9)
+    shutil.rmtree(tmp, ignore_errors=True)
+    for cu in cuts:
+        cu.pop("_a", None)
+        cu.pop("_b", None)
+    report = {
+        "status": "failed" if missing else ("review" if warn_count else "passed"),
+        "limits": lim,
+        "missing_clips": missing,
+        "warning_count": warn_count,
+        "cuts": cuts,
+        "in_clip": in_clip,
+        "sheet": str(out_png) if groups else None,
+        "note": "Heuristic palette/background metrics; the cut sheet must still be inspected by eye.",
+    }
+    qa_dir.mkdir(parents=True, exist_ok=True)
+    (qa_dir / "continuity_clips_qa.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 1 if missing else 0
 
 
 def main() -> int:
@@ -813,6 +1123,29 @@ def main() -> int:
     p_pk.add_argument("publish_kit_dir")
     p_pk.add_argument("--master-height", type=int, default=1080, help="Master vertical resolution for resolution-claim check (default 1080)")
     p_pk.set_defaults(func=cmd_publish_kit)
+
+    p_cl = sub.add_parser("continuity-lint", help="Lint keyframe spec + continuity bible before keyframe generation")
+    p_cl.add_argument("spec", help="Keyframe spec JSON (with continuity_bible)")
+    p_cl.add_argument("--bible", default=None, help="Override the spec's continuity_bible path")
+    p_cl.add_argument("--check-files", action="store_true", help="Also require style anchor / char / object sheets to exist")
+    p_cl.set_defaults(func=cmd_continuity_lint)
+
+    p_csh = sub.add_parser("continuity-sheet", help="Build continuity_qa.png grouped per scene / object / character")
+    p_csh.add_argument("--spec", required=True)
+    p_csh.add_argument("--bible", default=None)
+    p_csh.add_argument("--keyframes-dir", default=None, help="Default: spec out_dir")
+    p_csh.add_argument("--output", required=True)
+    p_csh.add_argument("--cols", type=int, default=5)
+    p_csh.add_argument("--tile-width", type=int, default=420)
+    p_csh.set_defaults(func=cmd_continuity_sheet)
+
+    p_cc = sub.add_parser("continuity-clips", help="Same-scene cut pairs + in-clip drift QA on animated clips")
+    p_cc.add_argument("--manifest", required=True, help="Episode manifest whose shots carry 'scene' keys")
+    p_cc.add_argument("--output", default=None, help="Default: <qa_dir>/continuity_cuts_qa.png")
+    p_cc.add_argument("--all-cuts", action="store_true", help="Also show cuts between different scenes")
+    p_cc.add_argument("--spec", default=None, help="Keyframe spec: cuts into a shot with continuity_break are labelled, not flagged")
+    p_cc.add_argument("--tile-width", type=int, default=760)
+    p_cc.set_defaults(func=cmd_continuity_clips)
 
     args = parser.parse_args()
     return args.func(args)

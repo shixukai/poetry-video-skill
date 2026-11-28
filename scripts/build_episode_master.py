@@ -508,11 +508,13 @@ def write_hyperframes_project(
     }}
     .title-col {{ display: flex; flex-direction: column; align-items: center; gap: 10px; }}
     .brush-title {{
-      display: flex; flex-direction: column; align-items: center; gap: 4px;
+      display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 10px;
       font-family: "SongBrushTitle", "SongTitleHeavy", serif;
       font-size: 94px; line-height: 1.02; color: #192024;
       text-shadow: 0 0 18px rgba(252, 246, 230, 0.90), 0 1px 4px rgba(255, 250, 238, 0.72);
     }}
+    .brush-title-col {{ display: flex; flex-direction: column; align-items: center; gap: 4px; }}
+    .brush-title-sub {{ font-size: 52px; margin-top: 26px; gap: 5px; opacity: 0.96; }}
     .ch {{ display: block; opacity: 0; }}
     .author-row {{ display: flex; flex-direction: column; align-items: center; gap: 14px; margin-top: 16px; }}
     .author-txt {{
@@ -567,10 +569,12 @@ def write_hyperframes_project(
     }}
     .fp-head {{ display: flex; flex-direction: column; align-items: center; gap: 18px; padding-left: 16px; }}
     .fp-title {{
-      display: flex; flex-direction: column; align-items: center; gap: 6px;
+      display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 10px;
       font-family: "SongBrushTitle", "SongTitleHeavy", serif;
       font-size: 86px; line-height: 1.02; color: {fp_ink}; text-shadow: {fp_shadow};
     }}
+    .fp-title-col {{ display: flex; flex-direction: column; align-items: center; gap: 6px; }}
+    .fp-title-sub {{ font-size: 50px; margin-top: 24px; gap: 5px; opacity: 0.96; }}
     .fp-meta {{
       writing-mode: vertical-rl; font-family: "SongWenKai", "SongPoetrySerif", serif;
       font-size: 26px; letter-spacing: 7px; color: {fp_sub}; text-shadow: {fp_shadow};
@@ -639,11 +643,20 @@ def write_hyperframes_project(
           tcol.className = "title-col";
           const bt = document.createElement("div");
           bt.className = "brush-title";
-          for (let k = 0; k < ov.title.length; k++) {{
-            const s = document.createElement("span");
-            s.className = "ch"; s.textContent = ov.title[k];
-            bt.appendChild(s); titleChs.push(s);
-          }}
+          const tParts = ov.title.split("\\n").filter(Boolean);
+          if (tParts.length > 1) {{ bt.style.fontSize = (ov.title_size || 74) + "px"; }}
+          else if (ov.title.length > 5) {{ bt.style.fontSize = (ov.title_size || Math.max(52, Math.round(450 / ov.title.length))) + "px"; }}
+          tParts.forEach(function (part, pIdx) {{
+            const col = document.createElement("div");
+            col.className = pIdx === 0 ? "brush-title-col" : "brush-title-col brush-title-sub";
+            if (pIdx > 0 && part.length > 6) {{ col.style.fontSize = Math.max(42, Math.round(350 / part.length)) + "px"; }}
+            for (let k = 0; k < part.length; k++) {{
+              const s = document.createElement("span");
+              s.className = "ch"; s.textContent = part[k];
+              col.appendChild(s); titleChs.push(s);
+            }}
+            bt.appendChild(col);
+          }});
           tcol.appendChild(bt);
           const arow = document.createElement("div");
           arow.className = "author-row";
@@ -746,9 +759,18 @@ def write_hyperframes_project(
 
       // === BUILD & ANIMATE FULL-POEM CLOSING SHOWCASE CARD ===
       const fpTitle = document.getElementById("fp-title");
-      for (let k = 0; k < fullPoem.title.length; k++) {{
-        const s = document.createElement("span"); s.textContent = fullPoem.title[k]; fpTitle.appendChild(s);
-      }}
+      const fpParts = fullPoem.title.split("\\n").filter(Boolean);
+      if (fpParts.length > 1) {{ fpTitle.style.fontSize = (fullPoem.title_size || 72) + "px"; }}
+      else if (fullPoem.title.length > 5) {{ fpTitle.style.fontSize = (fullPoem.title_size || Math.max(48, Math.round(420 / fullPoem.title.length))) + "px"; }}
+      fpParts.forEach(function (part, pIdx) {{
+        const col = document.createElement("div");
+        col.className = pIdx === 0 ? "fp-title-col" : "fp-title-col fp-title-sub";
+        if (pIdx > 0 && part.length > 6) {{ col.style.fontSize = Math.max(40, Math.round(340 / part.length)) + "px"; }}
+        for (let k = 0; k < part.length; k++) {{
+          const s = document.createElement("span"); s.textContent = part[k]; col.appendChild(s);
+        }}
+        fpTitle.appendChild(col);
+      }});
       document.getElementById("fp-meta").textContent = fullPoem.author;
       const fpSeal = document.getElementById("fp-seal");
       for (let k = 0; k < (fullPoem.seal || "").length; k++) {{

@@ -1,0 +1,423 @@
+#!/usr/bin/env python3
+"""Shared continuity-bible logic (场记 / 连戏锁) for keyframes, I2V prompts and QA.
+
+One episode-level `continuity_bible.json` (template: assets/continuity-bible-template.json) is the single
+source of truth for everything that must not change at a cut: characters (+ costume states), props,
+vehicles, creatures, set dressing, and scenes (set geography, time of day, weather, light, screen
+direction). The keyframe spec references it; shots declare WHAT is in frame by id instead of
+re-describing it in free text, so every shot receives byte-identical descriptions plus the same
+reference images (character sheet, item sheet, approved scene master).
+
+Used by:
+  gen_qwen21_keyframes.py  -> compose_keyframe_prompt(), shot_reference_plan(), lint()
+  gen_ltx2_i2v.py          -> i2v_clause()
+  check_consistency.py     -> lint(), continuity sheets
+"""
+from __future__ import annotations
+
+import json
+import re
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+ITEM_KINDS = {"prop", "vehicle", "creature", "costume", "set_dressing"}
+SHEET_KINDS = {"prop", "vehicle", "creature", "set_dressing"}  # drawn on the item sheet; costumes live on the char sheet
+SCENE_ENV_FIELDS = ("time_of_day", "weather", "light")
+SCENE_STATE_FIELDS = SCENE_ENV_FIELDS + ("palette",)
+STYLE_PREFIX = "Light Chaser theatrical 3D Guofeng animated film still"
+# Locks are injected verbatim into LTX I2V prompts, so they must obey the I2V prompt discipline
+# (motion-and-layout.md): no overlay/hardware words and no negated nouns (they bleed in at CFG 1.0).
+I2V_BANNED_WORDS = ("text", "calligraphy", "title", "seal", "blank", "margin", "camera", "tripod", "watermark")
+NEGATION_RE = re.compile(r"\b(no|without|not|never)\s+[a-z]", re.IGNORECASE)
+MIN_LOCK_CHARS = 25
+
+
+# ---------------------------------------------------------------- loading
+
+def load_json(path: str | Path) -> dict[str, Any]:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def resolve_path(base: Path, value: str | None) -> Path | None:
+    if not value:
+        return None
+    p = Path(value)
+    return p if p.is_absolute() else (base / p)
+
+
+def load_spec_and_bible(spec_path: str | Path, bible_override: str | Path | None = None):
+    """Return (spec, bible | None, bible_path | None). Relative bible paths resolve from the spec's folder."""
+    spec_path = Path(spec_path)
+    spec = load_json(spec_path)
+    ref = bible_override or spec.get("continuity_bible")
+    if not ref:
+        return spec, None, None
+    bible_path = resolve_path(spec_path.parent, str(ref))
+    return spec, load_json(bible_path), bible_path
+
+
+def bible_file(bible: dict, bible_path: Path | None, value: str | None) -> Path | None:
+    """Resolve a path stored inside the bible (relative to the bible file)."""
+    base = bible_path.parent if bible_path else Path(".")
+    return resolve_path(base, value)
+
+
+# ---------------------------------------------------------------- shot helpers
+
+def uses_continuity(shot: dict, bible: dict | None) -> bool:
+    return bible is not None and shot.get("continuity", True) is not False
+
+
+def shot_characters(shot: dict, bible: dict) -> list[str]:
+    """Characters in frame. Explicit `characters` list wins; otherwise use_char=true means the bible's
+    only character (or `poet`)."""
+    if not shot.get("use_char", False):
+        return []
+    if shot.get("characters"):
+        return list(shot["characters"])
+    if shot.get("character"):
+        return [shot["character"]]
+    chars = list((bible.get("characters") or {}).keys())
+    if len(chars) == 1:
+        return chars
+    return ["poet"] if "poet" in chars else chars[:1]
+
+
+def char_state_id(shot: dict, cid: str) -> str:
+    st = shot.get("char_state", "default")
+    if isinstance(st, dict):
+        return st.get(cid, "default")
+    return st or "default"
+
+
+def _state_def(states: dict | None, sid: str) -> dict:
+    raw = (states or {}).get(sid, "")
+    if isinstance(raw, str):
+        return {"text": raw, "removes": [], "adds": []}
+    return {"text": raw.get("text", ""), "removes": list(raw.get("removes", [])), "adds": list(raw.get("adds", []))}
+
+
+def scene_env(bible: dict, scene_id: str, state_id: str | None) -> dict[str, str]:
+    sc = bible["scenes"][scene_id]
+    env = {f: sc.get(f, "") for f in SCENE_STATE_FIELDS}
+    if state_id and state_id != "default":
+        env.update((sc.get("states") or {}).get(state_id, {}))
+    return env
+
+
+def effective_items(shot: dict, bible: dict) -> list[str]:
+    """Declared items + persistent items owned/worn by characters in frame (minus items their state
+    removes, plus items it adds). Auto-including persistent costume pieces and carried props is what
+    stops a hat, cape or staff from silently vanishing in the next shot."""
+    items = bible.get("items") or {}
+    out: list[str] = list(shot.get("items", []))
+    for cid in shot_characters(shot, bible):
+        st = _state_def((bible["characters"].get(cid) or {}).get("states"), char_state_id(shot, cid))
+        for iid, it in items.items():
+            if it.get("persistent") and it.get("owner") == cid and iid not in st["removes"] and iid not in out:
+                out.append(iid)
+        for iid in st["adds"]:
+            if iid not in out:
+                out.append(iid)
+    return out  # an explicitly declared item always stays (e.g. the removed hat lying on the table)
+
+
+def _char_text(bible: dict, cid: str, state_id: str) -> str:
+    ch = bible["characters"][cid]
+    st = _state_def(ch.get("states"), state_id)
+    label = ch.get("label", cid)
+    txt = f"{label}: {ch.get('lock', '').strip()}"
+    return f"{txt}; {st['text'].strip()}" if st["text"].strip() else txt
+
+
+def continuity_clause(shot: dict, bible: dict) -> str:
+    """Byte-identical locked descriptions for everything continuity-relevant in this shot."""
+    sid = shot["scene"]
+    sc = bible["scenes"][sid]
+    env = scene_env(bible, sid, shot.get("scene_state"))
+    parts = []
+    setting = sc.get("lock", "").strip()
+    env_txt = ", ".join(env[f].strip() for f in SCENE_ENV_FIELDS if env.get(f, "").strip())
+    parts.append(f"setting: {setting}" + (f"; {env_txt}" if env_txt else ""))
+    if sc.get("screen_direction"):
+        parts.append(f"screen direction: {sc['screen_direction'].strip()}")
+    for cid in shot_characters(shot, bible):
+        parts.append(_char_text(bible, cid, char_state_id(shot, cid)))
+    items = bible.get("items") or {}
+    locks = [items[i]["lock"].strip() for i in effective_items(shot, bible) if i in items]
+    if locks:
+        parts.append("objects: " + "; ".join(locks))
+    return ". ".join(p.rstrip(". ") for p in parts if p)
+
+
+# ---------------------------------------------------------------- reference images
+
+def item_sheets_for(shot: dict, bible: dict, bible_path: Path | None) -> list[Path]:
+    items = bible.get("items") or {}
+    sheets: list[Path] = []
+    default_sheet = bible_file(bible, bible_path, bible.get("item_sheet"))
+    for iid in effective_items(shot, bible):
+        it = items.get(iid) or {}
+        p = bible_file(bible, bible_path, it.get("sheet")) if it.get("sheet") else (
+            default_sheet if it.get("kind") in SHEET_KINDS else None)
+        if p is not None and p not in sheets:
+            sheets.append(p)
+    return sheets
+
+
+def character_sheet_for(cid: str, bible: dict, bible_path: Path | None, spec_char_sheet: Path | None) -> Path | None:
+    ch = (bible.get("characters") or {}).get(cid) or {}
+    return bible_file(bible, bible_path, ch.get("sheet")) if ch.get("sheet") else spec_char_sheet
+
+
+def scene_master_key(shot: dict, bible: dict) -> str | None:
+    return (bible["scenes"].get(shot["scene"]) or {}).get("master")
+
+
+def shot_reference_plan(
+    shot: dict,
+    bible: dict,
+    bible_path: Path | None,
+    *,
+    style_anchor: Path,
+    spec_char_sheet: Path | None,
+    keyframes_dir: Path,
+) -> list[tuple[Path, str]]:
+    """Ordered (path, role) references for one continuity shot.
+
+    master shot  : style anchor, character sheet(s), item sheet(s)
+    coverage shot: style anchor, character sheet(s), APPROVED scene master, item sheet(s), ref_shots
+    derive=true  : the approved scene master REPLACES the style anchor as image_1 (re-frame the same set;
+                   the master already carries the anchor's look) - strongest set/background lock.
+    """
+    refs: list[tuple[Path, str]] = []
+    master = scene_master_key(shot, bible)
+    is_master = master == shot["key"]
+    master_path = keyframes_dir / f"{master}.jpg" if master else None
+    derive = bool(shot.get("derive")) and not is_master and master_path is not None
+    if derive:
+        refs.append((master_path, "the approved master frame of this scene - keep its exact set, background "
+                                  "landmarks, objects, lighting and rendering style, and re-frame it as described"))
+    else:
+        refs.append((style_anchor, "the film's rendering style, lighting and lens reference"))
+    for cid in shot_characters(shot, bible):
+        sheet = character_sheet_for(cid, bible, bible_path, spec_char_sheet)
+        if sheet is not None:
+            label = (bible["characters"].get(cid) or {}).get("label", cid)
+            refs.append((sheet, f"the character sheet of {label} - same face, hair, beard, headwear, costume "
+                                f"cut and colors"))
+    if master_path is not None and not is_master and not derive:
+        refs.append((master_path, "the approved master frame of this scene - keep the identical set geography, "
+                                  "background landmarks, objects and lighting direction"))
+    for sheet in item_sheets_for(shot, bible, bible_path):
+        refs.append((sheet, "the object sheet - reproduce these exact props and vehicles (shape, material, "
+                            "color, size)"))
+    for k in shot.get("ref_shots", []):
+        refs.append((keyframes_dir / f"{k}.jpg", f"approved shot {k} of the same sequence - match its objects "
+                                                  f"and set"))
+    return refs
+
+
+def roles_sentence(roles: list[str]) -> str:
+    return "Reference images: " + "; ".join(f"image_{i} is {r}" for i, r in enumerate(roles, 1)) + "."
+
+
+def compose_keyframe_prompt(shot: dict, bible: dict, roles: list[str]) -> str:
+    body = shot.get("prompt")
+    if not body:
+        lead = ", ".join(x for x in (STYLE_PREFIX, shot.get("framing", "").strip()) if x)
+        body = f"{lead}, {shot['action'].strip()}"
+    return (f"{body.rstrip('. ')}. Continuity lock - {continuity_clause(shot, bible)}. "
+            f"{roles_sentence(roles)} Full-bleed 16:9.")
+
+
+def i2v_clause(shot: dict, bible: dict) -> str:
+    """Appended to the positive LTX motion prompt so the clip keeps the locked objects stable."""
+    return (f"Everything stays exactly as in the first frame and consistent with the rest of the sequence - "
+            f"{continuity_clause(shot, bible)}.")
+
+
+# ---------------------------------------------------------------- lint
+
+def _mentions(alias: str, text: str) -> bool:
+    a = alias.lower().strip()
+    if not a:
+        return False
+    if re.fullmatch(r"[a-z0-9 \-']+", a):
+        return re.search(rf"(?<![a-z]){re.escape(a)}(?:e?s)?(?![a-z])", text) is not None
+    return a in text
+
+
+def _lock_problems(where: str, lock: str) -> list[str]:
+    out = []
+    low = lock.lower()
+    for w in I2V_BANNED_WORDS:
+        if re.search(rf"(?<![a-z]){w}(?![a-z])", low):
+            out.append(f"{where}: lock contains I2V-banned word '{w}' (bleeds into LTX prompts)")
+    if NEGATION_RE.search(lock):
+        out.append(f"{where}: lock contains a negated noun ('no/without ...'); describe only what IS there")
+    return out
+
+
+def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, check_files: bool = False) -> dict:
+    issues: list[str] = []
+    warnings: list[str] = []
+    if bible is None:
+        return {"status": "failed", "issues": ["keyframe spec has no continuity_bible (props, vehicles, costumes "
+                                                 "and sets would be free-drawn per shot and drift at every cut)"],
+                "warnings": [], "scenes": {}, "items": {}}
+    scenes = bible.get("scenes") or {}
+    items = bible.get("items") or {}
+    chars = bible.get("characters") or {}
+    if not scenes:
+        issues.append("bible defines no scenes")
+
+    for cid, ch in chars.items():
+        if len(ch.get("lock", "").strip()) < MIN_LOCK_CHARS:
+            issues.append(f"character {cid}: lock missing/too vague (age, face, hair/beard, headwear, robe cut, "
+                          f"colors, material, belt, shoes)")
+        issues += _lock_problems(f"character {cid}", ch.get("lock", ""))
+        for sid in (ch.get("states") or {}):
+            st = _state_def(ch.get("states"), sid)
+            issues += _lock_problems(f"character {cid} state {sid}", st["text"])
+            for iid in st["removes"] + st["adds"]:
+                if iid not in items:
+                    issues.append(f"character {cid} state {sid}: unknown item '{iid}'")
+    for iid, it in items.items():
+        if it.get("kind") not in ITEM_KINDS:
+            issues.append(f"item {iid}: kind must be one of {sorted(ITEM_KINDS)}")
+        lock = it.get("lock", "")
+        if len(lock.strip()) < MIN_LOCK_CHARS:
+            issues.append(f"item {iid}: lock missing/too vague (name shape, material, color, size, distinctive mark, "
+                          f"and which hand/side it is on)")
+        issues += _lock_problems(f"item {iid}", lock)
+        if it.get("persistent") and it.get("owner") not in chars:
+            issues.append(f"item {iid}: persistent items need an owner that is a bible character")
+    for sid, sc in scenes.items():
+        if len(sc.get("lock", "").strip()) < MIN_LOCK_CHARS:
+            issues.append(f"scene {sid}: set lock missing/too vague (geography, landmarks, ground, background "
+                          f"silhouettes, architecture)")
+        issues += _lock_problems(f"scene {sid}", sc.get("lock", ""))
+        for f in SCENE_ENV_FIELDS:
+            if not str(sc.get(f, "")).strip():
+                issues.append(f"scene {sid}: missing {f}")
+            issues += _lock_problems(f"scene {sid}.{f}", str(sc.get(f, "")))
+        for st_id, st in (sc.get("states") or {}).items():
+            for f, v in st.items():
+                issues += _lock_problems(f"scene {sid} state {st_id}.{f}", str(v))
+
+    all_keys = [s.get("key") for s in spec.get("shots", [])]
+    for k, n in Counter(all_keys).items():
+        if n > 1:
+            issues.append(f"duplicate shot key {k}")
+    key_set = set(all_keys)
+
+    per_scene: dict[str, list[str]] = {}
+    item_usage: Counter = Counter()
+    prev_scene_state: dict[str, str] = {}
+    prev_char_state: dict[str, str] = {}
+    for s in spec.get("shots", []):
+        if not uses_continuity(s, bible):
+            continue
+        k = s.get("key", "?")
+        if not s.get("action") and not s.get("prompt"):
+            issues.append(f"{k}: needs action (preferred) or prompt")
+        sid = s.get("scene")
+        if not sid:
+            issues.append(f"{k}: missing scene (every continuity shot belongs to exactly one bible scene; set "
+                          f"\"continuity\": false only for sheets/bootstraps)")
+            continue
+        if sid not in scenes:
+            issues.append(f"{k}: unknown scene '{sid}'")
+            continue
+        per_scene.setdefault(sid, []).append(k)
+        brk = s.get("continuity_break")
+        sst = s.get("scene_state", "default")
+        if sst != "default" and sst not in (scenes[sid].get("states") or {}):
+            issues.append(f"{k}: unknown scene_state '{sst}' for {sid}")
+        if sid in prev_scene_state and prev_scene_state[sid] != sst and not brk:
+            issues.append(f"{k}: scene {sid} changes state {prev_scene_state[sid]} -> {sst} without "
+                          f"continuity_break (time/weather/light would jump at the cut)")
+        prev_scene_state[sid] = sst
+        for cid in shot_characters(s, bible):
+            if cid not in chars:
+                issues.append(f"{k}: unknown character '{cid}'")
+                continue
+            cst = char_state_id(s, cid)
+            if cst != "default" and cst not in (chars[cid].get("states") or {}):
+                issues.append(f"{k}: unknown char_state '{cst}' for {cid}")
+            if cid in prev_char_state and prev_char_state[cid] != cst and not brk:
+                issues.append(f"{k}: {cid} costume state {prev_char_state[cid]} -> {cst} without continuity_break")
+            prev_char_state[cid] = cst
+        allowed = scenes[sid].get("allowed_items")
+        for iid in s.get("items", []):
+            if iid not in items:
+                issues.append(f"{k}: unknown item '{iid}'")
+            elif allowed is not None and iid not in allowed:
+                issues.append(f"{k}: item '{iid}' is not in allowed_items of scene {sid}")
+        eff = effective_items(s, bible)
+        for iid in eff:
+            if iid in items:
+                item_usage[iid] += 1
+        text = " ".join(str(s.get(f, "")) for f in ("prompt", "action", "framing")).lower()
+        for iid, it in items.items():
+            for bad in it.get("forbid", []):
+                if _mentions(bad, text):
+                    issues.append(f"{k}: '{bad}' is a forbidden variant of item {iid}")
+            if iid not in eff:
+                for al in it.get("aliases", []):
+                    if _mentions(al, text):
+                        issues.append(f"{k}: text mentions '{al}' but item {iid} is not in this shot's items "
+                                      f"(undeclared objects are free-drawn and drift)")
+                        break
+        for rk in s.get("ref_shots", []):
+            if rk not in key_set:
+                issues.append(f"{k}: ref_shots '{rk}' is not a shot key")
+        if s.get("derive") and not scenes[sid].get("master"):
+            issues.append(f"{k}: derive=true needs a master for scene {sid}")
+
+    for sid, ks in per_scene.items():
+        m = scenes[sid].get("master")
+        if len(ks) >= 2 and not m:
+            issues.append(f"scene {sid} has {len(ks)} shots but no master (approve one wide establishing frame "
+                          f"first and reference it from the rest)")
+        if m and m not in ks:
+            issues.append(f"scene {sid}: master '{m}' is not one of its shots {ks}")
+    for sid in scenes:
+        if sid not in per_scene:
+            warnings.append(f"scene {sid} is defined but unused")
+
+    multi = sorted(i for i, c in item_usage.items() if c >= 2 and items[i].get("kind") in SHEET_KINDS)
+    if multi and not bible.get("item_sheet") and not all(items[i].get("sheet") for i in multi):
+        issues.append(f"items {multi} recur across shots but bible has no item_sheet (generate one object "
+                      f"turnaround sheet from the style anchor and approve it)")
+    for iid in items:
+        if iid not in item_usage:
+            warnings.append(f"item {iid} is defined but never in frame")
+
+    files: dict[str, bool] = {}
+    if check_files:
+        if bible.get("item_sheet"):
+            files["item_sheet"] = bool(bible_file(bible, bible_path, bible["item_sheet"]).is_file())
+        for cid, ch in chars.items():
+            if ch.get("sheet"):
+                files[f"char_sheet:{cid}"] = bool(bible_file(bible, bible_path, ch["sheet"]).is_file())
+        for iid, it in items.items():
+            if it.get("sheet"):
+                files[f"item_sheet:{iid}"] = bool(bible_file(bible, bible_path, it["sheet"]).is_file())
+        for name in ("style_anchor", "char_sheet"):
+            if spec.get(name):
+                files[name] = Path(spec[name]).is_file()
+        for name, ok in files.items():
+            if not ok:
+                issues.append(f"missing reference file: {name}")
+
+    return {
+        "status": "passed" if not issues else "failed",
+        "issues": issues,
+        "warnings": warnings,
+        "scenes": {sid: {"shots": ks, "master": scenes[sid].get("master")} for sid, ks in per_scene.items()},
+        "items": dict(item_usage),
+        "files": files,
+    }
