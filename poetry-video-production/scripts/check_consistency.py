@@ -5,6 +5,7 @@ Subcommands:
   script         Screen narration text for textbook clichés, exam-style jargon, AI tone, and banned phrases.
   polyphone      Audit & apply IndexTTS-2.5 <字|PINYIN> polyphone annotations from config/polyphone-glossary.json.
   fonts          Audit HyperFrames project for commercial-safe SIL OFL fonts only and verify local font files exist.
+  captions       Audit HyperFrames captions.html for one unified subtitle style, zero .cap-verse fork, clean punctuation, and single-line cap.
   video          Verify resolution, fps, codec, pix_fmt, sample rate, channels, LUFS and true peak against brand tokens.
   motion         Per-shot temporal QA: periodic judder (fps conversion/blending), duplicate frames, shake, wobble.
   contact-sheet  Build a multi-episode visual consistency comparison grid from rendered videos.
@@ -32,78 +33,8 @@ SKILL_ROOT = Path(__file__).resolve().parent.parent
 SHARED_ROOT = SKILL_ROOT.parent / "shared"
 TOKENS_PATH = SHARED_ROOT / "config" / "brand-tokens.json"
 
-BANNED_GROUPS: dict[str, list[str]] = {
-    "textbook_lecture": [
-        "今天我们来学习",
-        "今天我们来赏析",
-        "这首诗表达了",
-        "这首词表达了",
-        "这首词抒发了",
-        "这首诗抒发了",
-        "全诗分为",
-        "第一句写了",
-        "第二句写了",
-        "综上所述",
-        "总结一下",
-        "由此可见",
-        "总而言之",
-        "不难看出",
-    ],
-    "ai_cliche_sentiment": [
-        "读懂了人生",
-        "生命的真谛",
-        "灵魂得到了升华",
-        "岁月的长河",
-        "穿越千年的时光",
-        "何尝不是如此",
-        "人生亦是如此",
-        "让我们一起走进",
-        "不妨静下心来",
-        "治愈了无数人",
-        "不禁潸然泪下",
-    ],
-    "clickbait_or_shouting": [
-        "99%的人",
-        "90%的人",
-        "千万别再",
-        "凭什么",
-        "凭啥",
-        "一秒看懂",
-        "先说结论",
-        "记住这一点",
-        "点赞收藏",
-    ],
-    "slide_colon": [
-        "核心在于：",
-        "关键在于：",
-        "原因如下：",
-        "第一点：",
-        "第二点：",
-    ],
-    "exam_style_appreciation": [
-        "开篇一个",
-        "诗眼落在",
-        "全藏在",
-        "过片之后",
-        "颈联",
-        "尾联",
-        "以动衬静",
-        "以物自比",
-        "几何构图",
-        "典故收束全诗",
-        "表现了作者",
-    ],
-    "cheap_transition": [
-        "刚刚这首",
-        "刚才这首",
-        "上面这首",
-        "刚才那首",
-        "下面我们",
-        "接下来我们",
-        "接下来一起",
-        "下面一起",
-    ],
-}
+sys.path.insert(0, str(SHARED_ROOT / "scripts"))
+from episode_standards import BANNED_SCRIPT_GROUPS as BANNED_GROUPS, screen_script_text  # noqa: E402
 
 
 def load_tokens() -> dict[str, Any]:
@@ -116,19 +47,7 @@ def cmd_script(args: argparse.Namespace) -> int:
         print(json.dumps({"status": "error", "message": f"File not found: {path}"}, ensure_ascii=False))
         return 2
     text = path.read_text(encoding="utf-8")
-    findings: list[dict[str, str]] = []
-    for category, phrases in BANNED_GROUPS.items():
-        for phrase in phrases:
-            if phrase in text:
-                findings.append({"severity": "blocking", "category": category, "match": phrase})
-
-    strawman = re.findall(r"(?:你以为.{1,18}其实|并非.{1,16}而是|不是.{1,12}而是)", text)
-    if len(strawman) >= 2:
-        findings.append({
-            "severity": "warning",
-            "category": "strawman_reversal_density",
-            "match": "; ".join(strawman),
-        })
+    findings = screen_script_text(text)
 
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
     blocking = [f for f in findings if f["severity"] == "blocking"]
@@ -625,11 +544,14 @@ BANNED_PROPRIETARY_FONTS = [
 
 
 def cmd_fonts(args: argparse.Namespace) -> int:
+    sys.path.insert(0, str(SHARED_ROOT / "scripts"))
+    from screen_typography import exported_type_issues
+
     proj = Path(args.project)
     if not proj.exists():
         print(json.dumps({"status": "error", "message": f"Project not found: {proj}"}, ensure_ascii=False))
         return 2
-    issues: list[dict[str, str]] = []
+    issues = exported_type_issues(proj)
     # Check asset filenames
     fonts_dir = proj / "assets" / "fonts"
     if fonts_dir.is_dir():
@@ -654,6 +576,25 @@ def cmd_fonts(args: argparse.Namespace) -> int:
     report = {
         "status": "passed" if not issues else "failed",
         "project": str(proj),
+        "issues": issues,
+    }
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if not issues else 1
+
+
+def cmd_captions(args: argparse.Namespace) -> int:
+    sys.path.insert(0, str(SHARED_ROOT / "scripts"))
+    from screen_typography import exported_caption_issues
+
+    proj = Path(args.project)
+    if not proj.exists():
+        print(json.dumps({"status": "error", "message": f"Project not found: {proj}"}, ensure_ascii=False))
+        return 2
+    issues = exported_caption_issues(proj)
+    report = {
+        "status": "passed" if not issues else "failed",
+        "project": str(proj),
+        "issue_count": len(issues),
         "issues": issues,
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -1160,6 +1101,10 @@ def main() -> int:
     p_fonts = sub.add_parser("fonts", help="Audit HyperFrames project for commercial-free OFL fonts ONLY (blocks Windows proprietary fonts)")
     p_fonts.add_argument("project")
     p_fonts.set_defaults(func=cmd_fonts)
+
+    p_caps = sub.add_parser("captions", help="Audit HyperFrames captions.html for one unified bottom-subtitle style and clean formatting")
+    p_caps.add_argument("project")
+    p_caps.set_defaults(func=cmd_captions)
 
     p_video = sub.add_parser("video", help="Audit rendered MP4 video/audio specs")
     p_video.add_argument("video")

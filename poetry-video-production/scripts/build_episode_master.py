@@ -30,10 +30,22 @@ import sys
 import tempfile
 from pathlib import Path
 
-import numpy as np
-import soundfile as sf
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SKILL_ROOT.parent / "shared" / "scripts"))
+from episode_standards import MASTER_SIZE, plan_card
+from finale_template import check_handoff_finale, finale_css, finale_markup
+from screen_typography import (  # noqa: E402
+    WRAPPER_QUOTE_PAIRS,
+    caption_spec,
+    caption_style_css,
+    check_type_overrides,
+    column_title_px,
+    font_css,
+    seal_layout,
+    title_parts,
+    type_css,
+)
 sys.path.insert(0, str(SKILL_ROOT / "scripts"))
 from stabilize_and_conform import stabilize_and_conform, probe_dur, probe_fps, ltx_frames_for  # noqa: E402
 
@@ -48,32 +60,53 @@ CHECK_SCRIPT = SKILL_ROOT / "scripts" / "check_consistency.py"
 AMBIENCE_KINDS = ("rain", "midnight_river", "frontier_wind")
 
 
-def split_clean_captions(text: str, start: float, end: float, is_poem: bool, max_chars: int = 21) -> list[dict]:
-    """Split a spoken sentence proportionally across clause punctuation into comfortable single-line captions."""
-    clean = text.strip()
-    if is_poem:
-        # Split long poems cleanly at 。/？/； into balanced poetic captions
-        if len(clean) <= 22:
-            return [{"text": f"「{clean}」", "start": round(start, 3), "end": round(end, 3), "verse": True}]
-        parts = [p.strip() for p in re.split(r"(?<=[。？！；])", clean) if p.strip()]
-    else:
-        # Strip trailing sentence period for cleaner broadcast subtitle look
-        clean_disp = re.sub(r"[。]$", "", clean)
-        if len(clean_disp) <= max_chars:
-            return [{"text": clean_disp, "start": round(start, 3), "end": round(end, 3), "verse": False}]
-        raw_clauses = [c.strip() for c in re.split(r"(?<=[，。；！？——])", clean_disp) if c.strip()]
-        # Merge tiny clauses so no orphan 2-4 char subtitle flashes
-        parts: list[str] = []
-        for c in raw_clauses:
-            c_clean = re.sub(r"[，。；——]+$", "", c).strip()
-            if not c_clean:
+def _clean_caption_text(text: str, strip_chars: str) -> str:
+    """Normalize any caption cue (poem or narration) to one unified broadcast subtitle form."""
+    s = re.sub(r"<([^|<>]+)\|[A-Za-z0-9]+>", r"\1", text).strip()
+    trail_re = re.compile(rf"[{re.escape(strip_chars)}]+$") if strip_chars else None
+    changed = True
+    while changed and s:
+        changed = False
+        for lo, hi in WRAPPER_QUOTE_PAIRS:
+            if s.startswith(lo) and s.endswith(hi) and len(s) >= 2:
+                s = s[len(lo) : len(s) - len(hi)].strip()
+                changed = True
+        if trail_re:
+            ns = trail_re.sub("", s).strip()
+            if ns != s:
+                s = ns
+                changed = True
+    return s
+
+
+def split_clean_captions(text: str, start: float, end: float, is_poem: bool, max_chars: int | None = None) -> list[dict]:
+    """Split spoken verse or commentary into uniform, single-line broadcast subtitles (identical style & punctuation rules)."""
+    spec = caption_spec()
+    limit = int(max_chars if max_chars is not None else spec["max_chars_per_cue"])
+    strip_chars = spec["strip_trailing_punctuation"]
+    role = "poem" if is_poem else "narration"
+
+    clean_disp = _clean_caption_text(text, strip_chars)
+    if not clean_disp:
+        return []
+    if len(clean_disp) <= limit:
+        return [{"text": clean_disp, "start": round(start, 3), "end": round(end, 3), "role": role}]
+
+    raw_clauses = [c.strip() for c in re.split(r"(?<=[，。；！？——])", clean_disp) if c.strip()]
+    # Merge adjacent short clauses up to `limit` so no orphan 2-4 char subtitle flashes
+    parts: list[str] = []
+    for c in raw_clauses:
+        c_clean = _clean_caption_text(c, strip_chars)
+        if not c_clean:
+            continue
+        if parts:
+            joiner = "" if parts[-1][-1] in "？！" else "，"
+            if len(parts[-1]) + len(joiner) + len(c_clean) <= limit:
+                parts[-1] = parts[-1] + joiner + c_clean
                 continue
-            if parts and len(parts[-1]) + len(c_clean) + 1 <= max_chars:
-                parts[-1] = parts[-1] + "，" + c_clean
-            else:
-                parts.append(c_clean)
-        if not parts:
-            parts = [clean_disp]
+        parts.append(c_clean)
+    if not parts:
+        parts = [clean_disp]
 
     total_w = sum(max(1, len(p)) for p in parts)
     dur = max(0.4, end - start)
@@ -83,14 +116,16 @@ def split_clean_captions(text: str, start: float, end: float, is_poem: bool, max
         frac = max(1, len(p)) / total_w
         seg_d = dur * frac if idx < len(parts) - 1 else max(0.25, end - cur)
         nxt = min(end, cur + seg_d)
-        disp = f"「{p}」" if is_poem else p
-        cues.append({"text": disp, "start": round(cur, 3), "end": round(max(cur + 0.25, nxt - 0.03), 3), "verse": is_poem})
+        cues.append({"text": p, "start": round(cur, 3), "end": round(max(cur + 0.25, nxt - 0.03), 3), "role": role})
         cur = nxt
     return cues
 
 
 def build_ambience_wav(out_wav: Path, kind: str, dur_s: float, fade_zero_at: float | None = None, sr: int = 48000) -> None:
     """Synthesize subtle commercial-safe natural ambience bed (rain, midnight_river, or frontier_wind)."""
+    import numpy as np
+    import soundfile as sf
+
     if kind not in AMBIENCE_KINDS:
         raise ValueError(f"Unknown ambience '{kind}'; expected one of {AMBIENCE_KINDS}")
     n = int(dur_s * sr)
@@ -370,14 +405,10 @@ def write_hyperframes_project(
     <title>{html.escape(manifest['title'])}</title>
     <script src="assets/vendor/gsap.min.js"></script>
     <style>
-      @font-face {{ font-family: "SongPoetrySerif"; src: url("assets/fonts/NotoSerifSC-VF.ttf") format("truetype"); font-weight: 200 900; }}
-      @font-face {{ font-family: "SongTitleHeavy"; src: url("assets/fonts/SourceHanSerifSC-Heavy.ttf") format("truetype"); font-weight: 900; }}
-      @font-face {{ font-family: "SongBrushTitle"; src: url("assets/fonts/MaShanZheng-Regular.ttf") format("truetype"); font-weight: 400; }}
-      @font-face {{ font-family: "SongWenKai"; src: url("assets/fonts/LXGWWenKai-Regular.ttf") format("truetype"); font-weight: 400; }}
-      @font-face {{ font-family: "SongWenKaiMed"; src: url("assets/fonts/LXGWWenKai-Medium.ttf") format("truetype"); font-weight: 500; }}
+      {font_css("assets/fonts")}
       * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-      html, body, #root {{ width: 1920px; height: 1080px; overflow: hidden; background: #121719; position: relative; }}
-      #cinema-base {{ position: absolute; inset: 0; width: 1920px; height: 1080px; object-fit: cover; z-index: 1; }}
+      html, body, #root {{ width: {MASTER_SIZE[0]}px; height: {MASTER_SIZE[1]}px; overflow: hidden; background: #121719; position: relative; }}
+      #cinema-base {{ position: absolute; inset: 0; width: {MASTER_SIZE[0]}px; height: {MASTER_SIZE[1]}px; object-fit: cover; z-index: 1; }}
       #scroll-vignette {{
         position: absolute; inset: 0; z-index: 24; pointer-events: none;
         background: radial-gradient(ellipse at 50% 48%, rgba(14, 18, 20, 0) 64%, rgba(10, 14, 16, 0.26) 100%);
@@ -386,7 +417,7 @@ def write_hyperframes_project(
     </style>
   </head>
   <body>
-    <div id="root" data-composition-id="main" data-start="0" data-duration="{total_dur:.3f}" data-width="1920" data-height="1080">
+    <div id="root" data-composition-id="main" data-start="0" data-duration="{total_dur:.3f}" data-width="{MASTER_SIZE[0]}" data-height="{MASTER_SIZE[1]}">
       <video
         id="cinema-base"
         class="clip"
@@ -400,9 +431,9 @@ def write_hyperframes_project(
         playsinline
         data-layout-ignore
       ></video>
-      <div id="scroll-atmosphere" class="clip" data-composition-id="scroll-atmosphere" data-composition-src="compositions/scroll-atmosphere.html" data-start="0" data-duration="{total_dur:.3f}" data-track-index="2" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index: 10"></div>
-      <div id="poetry-overlays" class="clip" data-composition-id="poetry-overlays" data-composition-src="compositions/poetry-overlays.html" data-start="0" data-duration="{total_dur:.3f}" data-track-index="3" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index: 14"></div>
-      <div id="captions-layer" class="clip" data-composition-id="captions-layer" data-composition-src="compositions/captions.html" data-start="0" data-duration="{total_dur:.3f}" data-track-index="4" data-track-kind="captions" data-width="1920" data-height="1080" style="z-index: 18"></div>
+      <div id="scroll-atmosphere" class="clip" data-composition-id="scroll-atmosphere" data-composition-src="compositions/scroll-atmosphere.html" data-start="0" data-duration="{total_dur:.3f}" data-track-index="2" data-track-kind="graphics" data-width="{MASTER_SIZE[0]}" data-height="{MASTER_SIZE[1]}" style="z-index: 10"></div>
+      <div id="poetry-overlays" class="clip" data-composition-id="poetry-overlays" data-composition-src="compositions/poetry-overlays.html" data-start="0" data-duration="{total_dur:.3f}" data-track-index="3" data-track-kind="graphics" data-width="{MASTER_SIZE[0]}" data-height="{MASTER_SIZE[1]}" style="z-index: 14"></div>
+      <div id="captions-layer" class="clip" data-composition-id="captions-layer" data-composition-src="compositions/captions.html" data-start="0" data-duration="{total_dur:.3f}" data-track-index="4" data-track-kind="captions" data-width="{MASTER_SIZE[0]}" data-height="{MASTER_SIZE[1]}" style="z-index: 18"></div>
       <div id="scroll-vignette" data-layout-ignore></div>
       <div id="end-ink-veil" data-layout-ignore></div>
 
@@ -431,9 +462,9 @@ def write_hyperframes_project(
     atmos_html = f"""<template>
   <style>
     #root {{ position: absolute; inset: 0; pointer-events: none; overflow: hidden; }}
-    #atmos-canvas {{ position: absolute; inset: 0; width: 1920px; height: 1080px; pointer-events: none; }}
+    #atmos-canvas {{ position: absolute; inset: 0; width: {MASTER_SIZE[0]}px; height: {MASTER_SIZE[1]}px; pointer-events: none; }}
   </style>
-  <div id="root" data-composition-id="scroll-atmosphere" data-width="1920" data-height="1080">
+  <div id="root" data-composition-id="scroll-atmosphere" data-width="{MASTER_SIZE[0]}" data-height="{MASTER_SIZE[1]}">
     <canvas id="atmos-canvas" width="1920" height="1080" data-layout-ignore></canvas>
   </div>
   <script>
@@ -487,7 +518,11 @@ def write_hyperframes_project(
 
     # --- 3. compositions/poetry-overlays.html (Per-beat Calligraphy + Pinned Verse Anchor During Appreciation + MANDATORY Full-Poem Finale!) ---
     overlays_cfg = []
+    full_poem = manifest["full_poem_finale"]
+    if any(seg.get("role") == "poem" for seg in voice_segs):
+        full_poem = plan_card(voice_segs, full_poem, manifest)
     raw_overlays = manifest.get("verse_overlays", [])
+    check_type_overrides(full_poem, raw_overlays)
     for idx_ov, ov in enumerate(raw_overlays):
         b_idx = int(ov["beat"]) - 1
         b_st, b_en = beat_ranges[b_idx]
@@ -524,8 +559,10 @@ def write_hyperframes_project(
             else:
                 pin_end = round(max(pin_start + 0.80, finale_start - 0.45), 3)
 
+        seal, seal_style = seal_layout(ov.get("author") or full_poem["author"], ov.get("seal") or full_poem.get("seal"), opening=True)
+        parts = title_parts(ov.get("title", ""))
         overlays_cfg.append({
-            **ov,
+            **ov, "title_columns": parts, "secondary_sizes": [column_title_px("opening_secondary", part) for part in parts], "seal": seal, "seal_style": seal_style,
             "pin_only": pin_only,
             "panel_in": round(max(0.0, b_st + (0.0 if b_idx == 0 else 0.15)), 3),
             "panel_out": round(p_out, 3),
@@ -536,28 +573,9 @@ def write_hyperframes_project(
             "pin_side": ov.get("pin_side", "right"),
         })
 
-    full_poem = manifest["full_poem_finale"]
-    fp_dark = bool(full_poem.get("dark_theme", False))
-    fp_ink = "#f4efe2" if fp_dark else "#182024"
-    fp_sub = "#d4d9dc" if fp_dark else "#3b4644"
-    fp_shadow = "0 2px 18px rgba(8, 12, 18, 0.85)" if fp_dark else "0 0 22px rgba(252, 246, 232, 0.92), 0 1px 4px rgba(255, 250, 238, 0.72)"
-    fp_veil_bg = (
-        "radial-gradient(ellipse at 50% 48%, rgba(12, 18, 28, 0.80) 0%, rgba(12, 18, 28, 0.62) 62%, rgba(10, 14, 22, 0.42) 100%)"
-        if fp_dark else
-        "radial-gradient(ellipse at 50% 48%, rgba(250, 244, 230, 0.84) 0%, rgba(250, 244, 230, 0.68) 58%, rgba(246, 238, 220, 0.36) 100%)"
-    )
-    fp_col_count = len(full_poem["columns"])
-    # Automatically scale vertical font size elegantly for 4-col (28 char), 8-col (40 char), or 12-col (62 char) poems!
-    fp_font_px = 54 if fp_col_count <= 5 else (44 if fp_col_count <= 8 else 36)
-    fp_gap_px = 40 if fp_col_count <= 5 else (28 if fp_col_count <= 8 else 20)
-    fp_char_gap = 12 if fp_col_count <= 5 else (9 if fp_col_count <= 8 else 7)
-
     overlays_html = f"""<template>
   <style>
-    @font-face {{ font-family: "SongPoetrySerif"; src: url("assets/fonts/NotoSerifSC-VF.ttf") format("truetype"); font-weight: 200 900; }}
-    @font-face {{ font-family: "SongTitleHeavy"; src: url("assets/fonts/SourceHanSerifSC-Heavy.ttf") format("truetype"); font-weight: 900; }}
-    @font-face {{ font-family: "SongBrushTitle"; src: url("assets/fonts/MaShanZheng-Regular.ttf") format("truetype"); font-weight: 400; }}
-    @font-face {{ font-family: "SongWenKai"; src: url("assets/fonts/LXGWWenKai-Regular.ttf") format("truetype"); font-weight: 400; }}
+    {font_css("assets/fonts")}
     #root {{ position: absolute; inset: 0; pointer-events: none; overflow: hidden; }}
 
     .callig-panel {{
@@ -568,23 +586,21 @@ def write_hyperframes_project(
     .title-col {{ display: flex; flex-direction: column; align-items: center; gap: 10px; }}
     .brush-title {{
       display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 10px;
-      font-family: "SongBrushTitle", "SongTitleHeavy", serif;
-      font-size: 94px; line-height: 1.02; color: #192024;
+      line-height: 1.02; color: #192024;
       text-shadow: 0 0 18px rgba(252, 246, 230, 0.90), 0 1px 4px rgba(255, 250, 238, 0.72);
     }}
     .brush-title-col {{ display: flex; flex-direction: column; align-items: center; gap: 4px; }}
-    .brush-title-sub {{ font-size: 52px; margin-top: 26px; gap: 5px; opacity: 0.96; }}
+    .brush-title-sub {{ margin-top: 26px; gap: 5px; opacity: 0.96; }}
     .ch {{ display: block; opacity: 0; }}
     .author-row {{ display: flex; flex-direction: column; align-items: center; gap: 14px; margin-top: 16px; }}
     .author-txt {{
-      writing-mode: vertical-rl; font-family: "SongWenKai", "SongPoetrySerif", serif;
-      font-size: 26px; letter-spacing: 6px; color: #2b3538; opacity: 0;
+      writing-mode: vertical-rl; letter-spacing: 6px; color: #2b3538; opacity: 0;
       text-shadow: 0 0 14px rgba(252, 246, 230, 0.88);
     }}
     .seal {{
       width: 38px; height: 38px; background: rgba(158, 42, 43, 0.92); border: 2px solid #9e2a2b;
-      color: #f4eee1; font-family: "SongBrushTitle", "SongTitleHeavy", serif;
-      font-size: 17px; line-height: 1.02; display: flex; flex-direction: column;
+      color: #f4eee1;
+      line-height: 1.02; display: flex; flex-direction: column;
       align-items: center; justify-content: center; border-radius: 2px; opacity: 0;
     }}
     .v-rule {{
@@ -595,7 +611,7 @@ def write_hyperframes_project(
     .verse-wrap {{ display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 20px; margin-top: 14px; }}
     .verse-col {{
       display: flex; flex-direction: column; align-items: center; gap: 10px;
-      font-family: "SongPoetrySerif", serif; font-weight: 700; font-size: 46px; line-height: 1.08;
+      line-height: 1.08;
       color: #192024;
       text-shadow: 0 0 18px rgba(252, 246, 230, 0.92), 0 1px 4px rgba(255, 250, 238, 0.74);
     }}
@@ -610,78 +626,22 @@ def write_hyperframes_project(
     }}
     .pinned-col {{
       display: flex; flex-direction: column; align-items: center; gap: 5px;
-      font-family: "SongPoetrySerif", serif; font-weight: 600; font-size: 27px; line-height: 1.08;
+      line-height: 1.08;
       color: #f4efe2; text-shadow: 0 1px 6px rgba(6, 10, 14, 0.85);
     }}
-    .pinned-accent {{ color: #f2b578; font-weight: 700; }}
+    .pinned-accent {{ color: #f2b578; }}
 
-    /* === MANDATORY FULL-POEM CLOSING SHOWCASE SCROLL === */
-    #full-poem-finale {{
-      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-      background: {fp_veil_bg}; opacity: 0;
-    }}
-    .fp-frame {{
-      display: flex; flex-direction: row-reverse; align-items: flex-start; gap: {fp_gap_px + 12}px;
-      padding: 46px 72px;
-      border-top: 1.5px solid rgba(158, 42, 43, 0.32);
-      border-bottom: 1.5px solid rgba(158, 42, 43, 0.32);
-    }}
-    .fp-head {{ display: flex; flex-direction: column; align-items: center; gap: 18px; padding-left: 16px; }}
-    .fp-title {{
-      display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 10px;
-      font-family: "SongBrushTitle", "SongTitleHeavy", serif;
-      font-size: 86px; line-height: 1.02; color: {fp_ink}; text-shadow: {fp_shadow};
-    }}
-    .fp-title-col {{ display: flex; flex-direction: column; align-items: center; gap: 6px; }}
-    .fp-title-sub {{ font-size: 50px; margin-top: 24px; gap: 5px; opacity: 0.96; }}
-    .fp-meta {{
-      writing-mode: vertical-rl; font-family: "SongWenKai", "SongPoetrySerif", serif;
-      font-size: 26px; letter-spacing: 7px; color: {fp_sub}; text-shadow: {fp_shadow};
-    }}
-    .fp-seal {{
-      width: 42px; height: 42px; background: rgba(158, 42, 43, 0.94); border: 2px solid #9e2a2b;
-      color: #f6f0e2; font-family: "SongBrushTitle", "SongTitleHeavy", serif;
-      font-size: 18px; line-height: 1.02; display: flex; flex-direction: column;
-      align-items: center; justify-content: center; border-radius: 2px;
-    }}
-    .fp-rule {{
-      width: 1.5px; height: 520px; align-self: center;
-      background: linear-gradient(to bottom, rgba(158, 42, 43, 0.08), rgba(158, 42, 43, 0.52), rgba(158, 42, 43, 0.08));
-      transform-origin: top center;
-    }}
-    .fp-body {{ display: flex; flex-direction: row-reverse; align-items: flex-start; gap: {fp_gap_px}px; margin-top: 8px; }}
-    .fp-col {{
-      display: flex; flex-direction: column; align-items: center; gap: {fp_char_gap}px;
-      font-family: "SongPoetrySerif", serif; font-weight: 700; font-size: {fp_font_px}px; line-height: 1.08;
-      color: {fp_ink}; text-shadow: {fp_shadow}; opacity: 0;
-    }}
-    .fp-stanza-gap {{
-      width: 1px; height: 420px; margin: 18px 8px 0 8px;
-      background: linear-gradient(to bottom, rgba(74, 107, 98, 0.06), rgba(74, 107, 98, 0.45), rgba(74, 107, 98, 0.06));
-      opacity: 0;
-    }}
-    .fp-accent {{ color: #a82b2c; }}
+    {finale_css(full_poem)}
   </style>
 
-  <div id="root" data-composition-id="poetry-overlays" data-width="1920" data-height="1080">
+  <div id="root" data-composition-id="poetry-overlays" data-width="{MASTER_SIZE[0]}" data-height="{MASTER_SIZE[1]}">
     <div id="verse-panels-host"></div>
-    <div id="full-poem-finale">
-      <div class="fp-frame">
-        <div class="fp-head" id="fp-head" style="opacity:0">
-          <div class="fp-title" id="fp-title"></div>
-          <div class="fp-meta" id="fp-meta"></div>
-          <div class="fp-seal" id="fp-seal" data-layout-ignore></div>
-        </div>
-        <div class="fp-rule" id="fp-rule" data-layout-ignore></div>
-        <div class="fp-body" id="fp-body"></div>
-      </div>
-    </div>
+    {finale_markup(full_poem)}
   </div>
 
   <script>
     (function () {{
       const overlays = {json.dumps(overlays_cfg, ensure_ascii=False)};
-      const fullPoem = {json.dumps(full_poem, ensure_ascii=False)};
       const finaleStart = {finale_start:.3f};
       const host = document.getElementById("verse-panels-host");
       const tl = gsap.timeline({{ paused: true }});
@@ -702,16 +662,14 @@ def write_hyperframes_project(
           tcol.className = "title-col";
           const bt = document.createElement("div");
           bt.className = "brush-title";
-          const tParts = ov.title.split("\\n").filter(Boolean);
-          if (tParts.length > 1) {{ bt.style.fontSize = (ov.title_size || 74) + "px"; }}
-          else if (ov.title.length > 5) {{ bt.style.fontSize = (ov.title_size || Math.max(52, Math.round(450 / ov.title.length))) + "px"; }}
+          const tParts = ov.title_columns;
           tParts.forEach(function (part, pIdx) {{
             const col = document.createElement("div");
             col.className = pIdx === 0 ? "brush-title-col" : "brush-title-col brush-title-sub";
-            if (pIdx > 0 && part.length > 6) {{ col.style.fontSize = Math.max(42, Math.round(350 / part.length)) + "px"; }}
+            if (pIdx) col.style.setProperty("--secondary-title-size", ov.secondary_sizes[pIdx] + "px");
             for (let k = 0; k < part.length; k++) {{
               const s = document.createElement("span");
-              s.className = "ch"; s.textContent = part[k];
+              s.className = part[k] === "·" ? "ch fp-dot" : "ch"; s.textContent = part[k];
               col.appendChild(s); titleChs.push(s);
             }}
             bt.appendChild(col);
@@ -723,7 +681,8 @@ def write_hyperframes_project(
           au.className = "author-txt"; au.textContent = ov.author || "";
           const se = document.createElement("div");
           se.className = "seal"; se.setAttribute("data-layout-ignore", "");
-          const stxt = ov.seal || "";
+          se.style.cssText = ov.seal_style;
+          const stxt = ov.seal;
           for (let k = 0; k < stxt.length; k++) {{
             const sp = document.createElement("span"); sp.textContent = stxt[k]; se.appendChild(sp);
           }}
@@ -743,7 +702,6 @@ def write_hyperframes_project(
         (ov.columns || []).forEach(function (colText) {{
           const cEl = document.createElement("div");
           cEl.className = "verse-col";
-          if (ov.font_size) cEl.style.fontSize = ov.font_size + "px";
           for (let k = 0; k < colText.length; k++) {{
             const sp = document.createElement("span");
             sp.className = "ch";
@@ -817,45 +775,7 @@ def write_hyperframes_project(
       }});
 
       // === BUILD & ANIMATE FULL-POEM CLOSING SHOWCASE CARD ===
-      const fpTitle = document.getElementById("fp-title");
-      const fpParts = fullPoem.title.split("\\n").filter(Boolean);
-      if (fpParts.length > 1) {{ fpTitle.style.fontSize = (fullPoem.title_size || 72) + "px"; }}
-      else if (fullPoem.title.length > 5) {{ fpTitle.style.fontSize = (fullPoem.title_size || Math.max(48, Math.round(420 / fullPoem.title.length))) + "px"; }}
-      fpParts.forEach(function (part, pIdx) {{
-        const col = document.createElement("div");
-        col.className = pIdx === 0 ? "fp-title-col" : "fp-title-col fp-title-sub";
-        if (pIdx > 0 && part.length > 6) {{ col.style.fontSize = Math.max(40, Math.round(340 / part.length)) + "px"; }}
-        for (let k = 0; k < part.length; k++) {{
-          const s = document.createElement("span"); s.textContent = part[k]; col.appendChild(s);
-        }}
-        fpTitle.appendChild(col);
-      }});
-      document.getElementById("fp-meta").textContent = fullPoem.author;
-      const fpSeal = document.getElementById("fp-seal");
-      for (let k = 0; k < (fullPoem.seal || "").length; k++) {{
-        const s = document.createElement("span"); s.textContent = fullPoem.seal[k]; fpSeal.appendChild(s);
-      }}
-      const fpBody = document.getElementById("fp-body");
-      const fpCols = [];
-      const stanzaBreakAfter = fullPoem.stanza_break_after || -1;
-      fullPoem.columns.forEach(function (colText, idx) {{
-        const cEl = document.createElement("div");
-        cEl.className = "fp-col";
-        for (let k = 0; k < colText.length; k++) {{
-          const sp = document.createElement("span");
-          sp.textContent = colText[k];
-          cEl.appendChild(sp);
-        }}
-        fpBody.appendChild(cEl);
-        fpCols.push(cEl);
-        if (idx === stanzaBreakAfter) {{
-          const gap = document.createElement("div");
-          gap.className = "fp-stanza-gap"; gap.setAttribute("data-layout-ignore", "");
-          fpBody.appendChild(gap);
-          fpCols.push(gap);
-        }}
-      }});
-
+      const fpCols = document.querySelectorAll("#fp-body > *");
       tl.fromTo("#full-poem-finale", {{ opacity: 0 }}, {{ opacity: 1, duration: 0.95, ease: "power2.out" }}, finaleStart);
       tl.fromTo("#fp-head", {{ opacity: 0, y: -12 }}, {{ opacity: 1, y: 0, duration: 0.65, ease: "power3.out" }}, finaleStart + 0.25);
       tl.fromTo("#fp-rule", {{ scaleY: 0, opacity: 0 }}, {{ scaleY: 1, opacity: 1, duration: 0.65, ease: "power3.out" }}, finaleStart + 0.35);
@@ -880,22 +800,12 @@ def write_hyperframes_project(
     scrim_end = round(min(finale_start - 0.15, cues[-1]["end"] + 0.25), 3) if cues else finale_start
     captions_html = f"""<template>
   <style>
-    @font-face {{ font-family: "SongWenKaiMed"; src: url("assets/fonts/LXGWWenKai-Medium.ttf") format("truetype"); font-weight: 500; }}
-    @font-face {{ font-family: "SongPoetrySerif"; src: url("assets/fonts/NotoSerifSC-VF.ttf") format("truetype"); font-weight: 200 900; }}
+    {font_css("assets/fonts")}
+    {type_css(full_poem["title"], len(full_poem["columns"]), captions=True)}
     #root {{ position: absolute; inset: 0; pointer-events: none; }}
-    .cap-scrim {{
-      position: absolute; left: 0; right: 0; bottom: 0; height: 174px; opacity: 0;
-      background: linear-gradient(to top, rgba(12, 16, 18, 0.76) 0%, rgba(12, 16, 18, 0.36) 56%, rgba(12, 16, 18, 0) 100%);
-    }}
-    .cap-cue {{
-      position: absolute; left: 160px; right: 160px; bottom: 48px; text-align: center;
-      font-family: "SongWenKaiMed", "SongPoetrySerif", serif; font-weight: 500;
-      font-size: 38px; line-height: 1.35; letter-spacing: 2.5px; color: #f6f1e6;
-      text-shadow: 0 2px 12px rgba(10, 14, 16, 0.80); opacity: 0;
-    }}
-    .cap-verse {{ font-family: "SongPoetrySerif", serif; font-size: 35px; color: #f2e8d0; letter-spacing: 5px; }}
+    {caption_style_css()}
   </style>
-  <div id="root" data-composition-id="captions-layer" data-width="1920" data-height="1080">
+  <div id="root" data-composition-id="captions-layer" data-width="{MASTER_SIZE[0]}" data-height="{MASTER_SIZE[1]}">
     <div id="cap-scrim" class="cap-scrim" data-layout-ignore></div>
     <div id="cap-host"></div>
   </div>
@@ -910,7 +820,7 @@ def write_hyperframes_project(
       cues.forEach(function (c, i) {{
         const div = document.createElement("div");
         div.id = "cap-" + i;
-        div.className = c.verse ? "cap-cue cap-verse" : "cap-cue";
+        div.className = "cap-cue";
         div.setAttribute("data-layout-allow-caption-zone", "");
         div.textContent = c.text;
         host.appendChild(div);
@@ -942,6 +852,9 @@ def main() -> int:
     voice_segs = voice_rec["segments"]
     voice_plan = json.loads(Path(manifest["voice_plan_json"]).read_text(encoding="utf-8"))
     plan_segs = voice_plan["jobs"][0]["segments"]
+    finale = plan_card(plan_segs, manifest.get("full_poem_finale"), manifest)
+    check_handoff_finale(manifest, args.manifest.resolve().parent, finale, FONTS_SRC)
+    manifest["full_poem_finale"] = finale
     assert len(voice_segs) == len(plan_segs), "voice_summary segment count mismatch with voice_plan"
     for vs, ps in zip(voice_segs, plan_segs):
         vs["beat"] = int(ps["beat"])
@@ -1098,8 +1011,9 @@ def main() -> int:
     # 3. Write complete HyperFrames project (with Full-Poem Closing Showcase!)
     write_hyperframes_project(manifest, voice_segs, beat_ranges, shot_cuts, total_dur, finale_start, proj_dir)
 
-    # 4. Run SIL OFL font gate & HyperFrames lint
+    # 4. Run SIL OFL font gate, unified caption style gate & HyperFrames lint
     subprocess.run([sys.executable, str(CHECK_SCRIPT), "fonts", str(proj_dir)], check=True)
+    subprocess.run([sys.executable, str(CHECK_SCRIPT), "captions", str(proj_dir)], check=True)
     subprocess.run([HYPERFRAMES_CMD, "lint", str(proj_dir), "--json"], check=True)
 
     # 5. Render HyperFrames -> broadcast loudness master (-15.5 LUFS, TP <= -1.8 dBTP)

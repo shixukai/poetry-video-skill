@@ -4,7 +4,7 @@ Three Codex skills cover a classical Chinese poetry episode from selection to pu
 
 | Stage | Skill entry point | Deliverable |
 | --- | --- | --- |
-| Preprocessing | [poetry-video-preprocessing](poetry-video-preprocessing/SKILL.md) | Duplicate check, first and last images for every shot, and reviewed cuts in both editions |
+| Preprocessing | [poetry-video-preprocessing](poetry-video-preprocessing/SKILL.md) | Duplicate check, first and last images for every shot, reviewed cuts in both editions, and one standard package per poem after creator confirmation |
 | Production | [poetry-video-production](poetry-video-production/SKILL.md) | Recitation and appreciation masters, audio, covers and release materials |
 | Publishing | [poetry-video-publishing](poetry-video-publishing/SKILL.md) | Authorized platform submissions, release records and verified archival |
 
@@ -25,7 +25,8 @@ For account-specific publishing preferences, set `POETRY_VIDEO_PUBLISHING_CONFIG
 | Environment variable | Contents | Folder under the delivery root |
 | --- | --- | --- |
 | `POETRY_VIDEO_DELIVERY_ROOT` | Parent directory for the channel | — |
-| `POETRY_VIDEO_PREPROCESS_DIR` | Source images, references, first/last frames, edit lists and visual review | `预处理` |
+| `POETRY_VIDEO_PREPROCESS_DIR` | Creator-confirmed storyboard packages only: per poem, two frames per shot, `分镜说明.md`, both edit lists and the receipt | `预处理` |
+| `POETRY_VIDEO_PREPROCESS_WORK_DIR` | Local preprocessing workspaces (references, generations, plates, review, previews). Must lie outside the preprocessing folder | — (local; defaults to `./work/poetry-previews`) |
 | `POETRY_VIDEO_REVIEW_DIR` | Finished episodes awaiting review | `待评审` |
 | `POETRY_VIDEO_PUBLISH_DIR` | Approved episodes awaiting publication | `待发布` |
 | `POETRY_VIDEO_ARCHIVE_DIR` | Confirmed editions, archive receipts and the published-poem index | `已发布` |

@@ -7,6 +7,8 @@ from typing import Any
 
 ROOT = "POETRY_VIDEO_DELIVERY_ROOT"
 PREPROCESS_DIR = "POETRY_VIDEO_PREPROCESS_DIR"
+# Local preprocessing workspaces. Never inside the shared preprocessing folder.
+PREPROCESS_WORK_DIR = "POETRY_VIDEO_PREPROCESS_WORK_DIR"
 AREAS = {
     "preprocess_dir": (PREPROCESS_DIR, "预处理"),
     "review_dir": ("POETRY_VIDEO_REVIEW_DIR", "待评审"),

@@ -1,26 +1,40 @@
 # Working files and commands
 
-`K` denotes the preprocessing skill directory, `P` the production skill directory and `E` the resolved episode workspace. Set `POETRY_VIDEO_PREPROCESS_DIR` to the absolute shared materials directory, or set `POETRY_VIDEO_DELIVERY_ROOT` to use its `预处理` folder. Pass an episode name to use `<preprocess_dir>/<episode>/`. Each command reports `episode_dir`. An open Windows app can read the current user's saved settings. An absolute path also opens an existing workspace directly. The CLI locates the sibling production skill, with an optional `--production <P>` override. Use Python 3.10+ and Pillow for review boards.
+`K` denotes the preprocessing skill directory, `P` the production skill directory and `E` the local episode workspace. Use Python 3.10+ and Pillow. The CLI locates the sibling production skill, with an optional `--production <P>` override. Each command prints JSON with `episode_dir` and `status`; exit code 0 means the step passed, 1 means a reported finding (for example `duplicate`) and 2 an error.
 
-## Duplicate check
+## Locations
+
+| Setting | Meaning |
+| --- | --- |
+| `POETRY_VIDEO_PREPROCESS_WORK_DIR` | Absolute **local** work root. A bare episode name opens `<work root>/<episode>/`. Without it the work root is `./work/poetry-previews/`. It must lie outside the preprocessing folder. |
+| `POETRY_VIDEO_PREPROCESS_DIR` (or `<POETRY_VIDEO_DELIVERY_ROOT>/预处理`) | Shared preprocessing folder. Read for duplicate checks, `verify --delivered` and `audit`; written only by a confirmed `deliver`. |
+
+Name the episode `<作者>_<诗题>[_<副题>]`, the `episode_slug` from the [shared standards](../../shared/references/episode-standards.md). `dedup` reports it as `standard_name`; `deliver` always uses it for the destination folder, whatever the local folder is called. An absolute path also opens an existing local workspace directly.
+
+## 1. Duplicate check
 
 ```text
 python <K>/scripts/preprocess.py dedup <episode> --author "叶绍翁" --title "游园不值"
 ```
 
-The production queues use `POETRY_VIDEO_DELIVERY_ROOT` or the individual review, publish and archive environment variables in the [repository guide](../../README.md). The checker reads successful receipts from sibling episode directories. A short-lived file lock serializes simultaneous selections in the same shared workspace. Resuming the same directory excludes its own receipt.
+The production queues use `POETRY_VIDEO_DELIVERY_ROOT` or the individual review, publish and archive environment variables in the [repository guide](../../README.md). The checker also reads receipts from local sibling workspaces and every package in the preprocessing folder. Its receipt `qa/preprocess/dedup.json` and its lock stay in the local work root. Resuming the same local directory excludes its own receipt.
 
-A `duplicate` result identifies the source. For `needs_comparison`, check subtitles, first lines or original texts, then repeat with `--distinction "evidence distinguishing the two poems"`. This option resolves same-tune warnings. An actual duplicate or unavailable source stays visible in the receipt.
+A `duplicate` result identifies the source. For `needs_comparison`, check subtitles, first lines or original texts, then repeat with `--distinction "evidence distinguishing the two poems"`. An actual duplicate or unavailable source stays visible in the receipt. To revise this poem's own delivered package from a new workspace, add `--revise`: the matching package at the standard name is recorded as `revision_of`, and every other match still blocks.
 
-## Inputs
+## 2. Workspace
 
-After a clear check, create `E/preprocess.json` with the exact author and title checked above and the real documents for both editions.
+```text
+python <K>/scripts/preprocess.py init <episode>
+```
+
+After a clear check, `init` writes `E/preprocess.json` with the checked author and title, the 1920 × 1080 size and the standard input names, and creates the standard folders. It never overwrites an existing `preprocess.json`. The report lists the inputs to author next with their shared templates, and `nonstandard_inputs` lists any input that departs from the standard names.
 
 ```json
 {
   "author": "叶绍翁",
   "title": "游园不值",
   "size": [1920, 1080],
+  "recitation_arc": "",
   "keyframes_spec": "keyframes_spec.json",
   "editions": {
     "recitation": {"manifest": "cuts/recitation.json", "voice_plan": "script/recitation.json"},
@@ -29,20 +43,23 @@ After a clear check, create `E/preprocess.json` with the exact author and title 
 }
 ```
 
+## 3. Inputs
+
 - Each text plan uses the [voice-plan format](../../shared/assets/voice-plan-template.json). Read `beat`, `role` and original `text` from `jobs[0].segments[]`. A beat can have several sentences. Audio is optional at this stage. If `voice_plan` is omitted, use `voice_plan_json` from the corresponding edit manifest.
 - Edit manifests use the [production shot-list format](../../shared/assets/episode-template.json). A shared opening could be `{"keyframe":"verse_wide","beat":1}`. The appreciation edit might add `{"keyframe":"visitor_waiting","beat":2}` and `{"keyframe":"detail_revealed","beat":2}`. Finish each edition with a dedicated `{"keyframe":"closing","span":"finale"}`. Compare the complete recited text against the original poem and the commentary visuals against the actual explanations.
 - Each playable shot in the [keyframe specification](../../shared/assets/keyframes-spec-template.json) has a `key`, `scene` and `action`. Use `entry_state` and `exit_state` for visible action facts. A master used only for reference can set `reference_only: true`; character and object sheets use `continuity: false`. Use `hold_reason` for deliberately identical endpoint pixels.
 - Paths in `preprocess.json` are relative to `E`. A manifest's own `voice_plan_json` is relative to that manifest. Character sheets, item sheets and optional `master_image` paths are relative to the continuity bible. A played scene master uses its first frame. A reference-only master defaults to `<out_dir>/<master>.jpg`; set `master_image` for another approved file.
-- `plan` checks every scripted beat and every playable shot in the two edit orders. Include transitions and closing cards with their own backgrounds.
+- `plan` checks every scripted beat, every playable shot in both edit orders, the shared narration-craft gate (`brand-tokens.json → narration_craft` — blocking textbook clichés, exam jargon, cheap presenter transitions and leaked `<字|PINYIN>` display tags) and the shared continuity/footwear/style checks on shot and storyboard visual descriptions. Each edition's final storyboard entry prints the title, author and complete on-screen poem from the poem-role segments. This display has no additional voice beat. When the manifest supplies `full_poem_finale.columns`, their characters and order must match those segments. Both editions share the same card specification, including when their closing shots differ.
+
+## 4. 分镜说明
 
 ```text
 python <K>/scripts/preprocess.py plan <episode>
 python <P>/scripts/check_consistency.py footwear <positive-visual-prompt.txt>
+python <P>/scripts/check_consistency.py style-prompt <positive-visual-prompt.txt>
 ```
 
-## 分镜说明
-
-`plan` validates the scripts and edit lists, then writes `E/分镜说明.md` before images are generated. It lists the recitation edition and appreciation edition separately in playback order. Shots sharing a beat appear under the same verse or narration. Each shot has its own opening image, action and ending image. On `review` and `verify` the document is rebuilt from the inputs, with links to the available frame PNGs. The CLI and the verified handoff report its path in `storyboard`.
+`plan` validates the scripts and edit lists, then writes `E/分镜说明.md` before images are generated. It lists the recitation edition and appreciation edition separately in playback order. Shots sharing a beat appear under the same verse or narration. Each shot has its own opening image, action and ending image. On `review` and `verify` the document is rebuilt from the inputs, with links to the available frame PNGs. The CLI and the verified receipt report its path in `storyboard`.
 
 For a new plan, write the creator-facing notes in Chinese in these three source files. Edit the sources to revise the generated document.
 
@@ -61,11 +78,25 @@ For a new plan, write the creator-facing notes in Chinese in these three source 
 
 - In each edition's edit manifest, add `cut_reason` to the incoming shot when it follows another one. For the branch close-up after the waiting shot, use `{"keyframe":"s05","beat":3,"cut_reason":"顺着书生抬起的目光切到墙头，揭晓他刚看见的红杏。"}`. A shared finale can have different reasons in the two edits.
 
-Earlier projects can run the same commands. Their existing framing, actions, continuity states and documented transitions populate the storyboard. Missing endpoint descriptions or cut reasons are marked “待补” so the creator can add them before handoff. If the episode already contains a handwritten `分镜说明.md`, the CLI keeps it and reports a separate generated file.
+Earlier projects can run the same commands. Their existing framing, actions, continuity states and documented transitions populate the storyboard. Missing endpoint descriptions or cut reasons are marked “待补” so the creator can add them before confirmation. If the workspace already contains a handwritten `分镜说明.md`, the CLI keeps it and writes `分镜说明_生成版.md`; delivery still exports the generated document under the standard name `分镜说明.md`.
 
-## Images and review
+## 5–6. Images and the closing card
 
-Store original generations in `E/originals/`, references in `E/refs/` and delivery PNGs in `E/frames/<key>/first.png` and `last.png`. Preserve the original when conforming to the episode size. Copy hosted-engine temporary results to the shared episode directory before handoff.
+For a poem or commentary shot, put an exact phrase from its own voice beat in `storyboard.text_cue`. Use `storyboard.visual_evidence` to describe the visible relationship, gesture, motion, weather, light or scale that conveys it. For instance, a kindly question needs a legible relationship between speaker and listener. Review the actual images independently and record what is visible in the pair's `text_image_observation`.
+
+Store hosted-engine originals in `E/originals/`, logged prompts in `E/prompts/`, references in `E/refs/` and 1920 × 1080 PNGs in `E/frames/<key>/first.png` and `last.png`. Preserve the original when conforming to the episode size.
+
+For a closing shot, keep its unlettered, delivery-size opening and closing images in `refs/plates/<key>/first.png` and `last.png`. Existing episodes can point the shot's `background_plates.first` and `.last` at their clean sources. Then run:
+
+```text
+python <K>/scripts/preprocess.py compose-finale <episode>
+```
+
+The still compositor and production master use the same HTML, CSS and bundled fonts. For a new card `compose-finale` finds a local Chrome, Edge or Chromium. If the executable is in a nonstandard location, set `POETRY_VIDEO_CHROMIUM` to its path. It renders the fully visible lettering once and saves the transparent layer and template fingerprint under `refs/lettering/<key>/`. A matching cached layer can be reused and verified offline with Pillow.
+
+Set `full_poem_finale` in both manifests to the same title, dynasty and author, seal text, verse columns, stanza breaks and theme. Use the documented author name when no separate seal inscription is supplied. The template adjusts spacing for the number of columns and fits longer titles and poems. Both final PNGs are the matching clean plate plus the same layer. Read each actual PNG against the `finale_card` in its review context at full and reduced size, then record `"full_text_readable": {"first":"pass","last":"pass"}`. A substituted layout, a shifted text layer or an unlettered plate fails `verify`. After a template, text or font change, rerun `compose-finale` and review the new frames.
+
+## 7–8. Review and local preview
 
 ```text
 python <K>/scripts/preprocess.py review <episode>
@@ -74,6 +105,41 @@ python <K>/scripts/preprocess.py verify <episode>
 
 Open all pages listed in the `boards` section of `qa/preprocess/review.json`. Inspect both endpoints per shot and every adjacent cut per edition. Each row includes its scene and script context. Record `pass` or `fail` in `result` and a concrete `observation`, for example “The right knuckles remain on the same door plank after the cut to profile.” Recheck the last visible character state after a cutaway.
 
-After changing an image or edit order, rerun `review`. Matching decisions are retained and affected rows return to `pending`. Run `verify` after all rows pass; the resulting `qa/preprocess/handoff.json` lists edit orders, review counts, dimensions and SHA-256 hashes.
+On each pairs page the left image is the channel reference, followed by the opening and closing frames. Record an actual material, lighting, depth or sculpting comparison in the pair's `style_observation`, including scenic and finale backgrounds. Mark a style drift as `fail`. A missing style observation blocks `verify`.
 
-For animation, the production `gen_ltx2_i2v.py` accepts `--image <E>/frames/<key>/first.png --continuity-spec <spec> --shot <key>`. Describe the approved ending state in the motion prompt and compare the last usable decoded frame with `last.png`. Engines with two endpoint inputs can take both approved images directly.
+After changing an image or edit order, rerun `review`. Matching decisions are retained and affected rows return to `pending`. Any command that writes marks an earlier local receipt `requires_verification`. Run `verify` after all rows pass. It writes `qa/preprocess/handoff.json` with `status: verified_local`, the edit orders, review counts, dimensions, frame hashes, `standard_name` and `preview_id`, and renders `分镜总览.jpg`. The `preview_id` covers every package file under its delivery name: both frames per shot, the storyboard and both edit lists. The overview is derived from those frames and is not part of the package.
+
+## 9–10. Confirmation and delivery
+
+Show the local `分镜说明.md`, `分镜总览.jpg`, the lettered closing frame and any revised frames, and wait for the creator to explicitly confirm the final effect of that version. The operator supplies the `preview_id` on the creator's behalf only after that confirmation.
+
+```text
+python <K>/scripts/preprocess.py deliver <episode> --approved-preview <confirmed-preview-id> [--replace]
+```
+
+`deliver` reads the local workspace without writing to it, except for the final `qa/preprocess/delivery.json` record. In order it:
+
+1. requires a `verified_local` receipt whose `preview_id` equals the confirmed one, re-runs every `verify` check read-only and recomputes the preview hash;
+2. requires a complete storyboard (`missing_storyboard_fields` is empty — no `待补` placeholders or missing `recitation_arc`) and 1920 × 1080 opaque 8-bit RGB frames;
+3. resolves `<preprocessing folder>/<standard_name>` and refuses when the same poem exists under another folder name;
+4. returns `already_delivered` when that folder already holds this preview; refuses to touch a folder that is not a valid standard package; and requires `--replace` to supersede an earlier confirmed version;
+5. copies the 2N + 4 files into a `.preprocess-transfer-*` sibling, writes the receipt (`verified`, `delivered`, `preview_id`, `delivered_at`), verifies the staging copy strictly (zero extra files of any kind), and exposes it with one rename. A replaced package is moved into the same temporary folder and removed with it.
+
+Any failure before the rename leaves the preprocessing folder exactly as it was. If the temporary folder cannot be removed afterwards, the status is `delivered_cleanup_pending` with its path; remove it once the share releases it. Use the `episode_dir` returned by `deliver` for the creator's links.
+
+## Inspect the preprocessing folder
+
+```text
+python <K>/scripts/preprocess.py verify --delivered <episode>
+python <K>/scripts/preprocess.py audit
+```
+
+`verify --delivered` checks the package of that name in the preprocessing folder read-only: folder name, exact inventory, hashes, frame format, edit orders, finale template and `preview_id`. Auto-generated OS or NAS metadata (`Thumbs.db`, `.DS_Store`, `desktop.ini`, `._*`, `@eaDir`) is ignored for validity and reported under `os_metadata`; any other unexpected file fails. `audit` reads the whole folder and reports `standard_packages`, `invalid_packages`, `nonstandard_folders` (for example older full workspaces or reservations), `stray_files`, `interrupted_transfers` and `os_metadata`. Neither command writes. Show the creator what `audit` finds; clearing older content is the creator's decision.
+
+To revise an older folder that is not a standard package, copy it to a local workspace, make the changes there, show the preview and deliver after confirmation once the creator has cleared or renamed the old folder.
+
+## Production import
+
+For animation, the production `gen_ltx2_i2v.py` accepts `--image <package>/frames/<key>/first.png --continuity-spec <spec> --shot <key>`. Describe the approved ending state in the motion prompt and compare the last usable decoded frame with `last.png`. Engines with two endpoint inputs can take both approved images directly.
+
+For the finale, animate the clean `background_plates` from the local workspace and apply the full-poem typography once in the edit. The text-bearing `frames/<key>/` pair is the readable storyboard reference.

@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.4.1",
+  "schema_version": "2.4.2",
   "opening_structure": "full_poem_first_then_appreciation",
   "editions": {
     "required_editions": ["appreciation", "recitation"],
@@ -66,6 +66,53 @@
   },
   "narration_craft": {
     "style": "warm_human_storytelling_exposition",
+    "banned_textbook_lecture": [
+      "今天我们来学习",
+      "今天我们来赏析",
+      "这首诗表达了",
+      "这首词表达了",
+      "这首词抒发了",
+      "这首诗抒发了",
+      "全诗分为",
+      "第一句写了",
+      "第二句写了",
+      "综上所述",
+      "总结一下",
+      "由此可见",
+      "总而言之",
+      "不难看出"
+    ],
+    "banned_ai_cliche_sentiment": [
+      "读懂了人生",
+      "生命的真谛",
+      "灵魂得到了升华",
+      "岁月的长河",
+      "穿越千年的时光",
+      "何尝不是如此",
+      "人生亦是如此",
+      "让我们一起走进",
+      "不妨静下心来",
+      "治愈了无数人",
+      "不禁潸然泪下"
+    ],
+    "banned_clickbait_or_shouting": [
+      "99%的人",
+      "90%的人",
+      "千万别再",
+      "凭什么",
+      "凭啥",
+      "一秒看懂",
+      "先说结论",
+      "记住这一点",
+      "点赞收藏"
+    ],
+    "banned_slide_colon": [
+      "核心在于：",
+      "关键在于：",
+      "原因如下：",
+      "第一点：",
+      "第二点："
+    ],
     "banned_exam_jargon": [
       "开篇一个",
       "诗眼落在",
@@ -103,12 +150,25 @@
     "dedicated_finale_shot_required": true
   },
   "delivery_env_vars": {
+    "preprocess_dir": "POETRY_VIDEO_PREPROCESS_DIR",
+    "preprocess_work_dir": "POETRY_VIDEO_PREPROCESS_WORK_DIR",
     "review_dir": "POETRY_VIDEO_REVIEW_DIR",
     "publish_dir": "POETRY_VIDEO_PUBLISH_DIR",
     "archive_dir": "POETRY_VIDEO_ARCHIVE_DIR",
+    "export_dir": "POETRY_VIDEO_EXPORT_DIR",
     "fallback_root": "POETRY_VIDEO_DELIVERY_ROOT",
     "published_index_filename": "已发布诗词索引.md",
     "hardcoded_paths_banned": true
+  },
+  "preprocessing_handoff": {
+    "format": "poetry-preprocessing/1",
+    "receipt": "qa/preprocess/handoff.json",
+    "storyboard": "分镜说明.md",
+    "overview": "分镜总览.jpg",
+    "frame_sides": ["first", "last"],
+    "frame_format": "PNG",
+    "frame_color_mode": "8-bit RGB opaque",
+    "storyboard_edition_order": ["recitation", "appreciation"]
   },
   "compute_routing": {
     "policy": "colab_highspec_first",
@@ -184,7 +244,6 @@
     "ink_secondary": "#2B3538",
     "seal_cinnabar": "#9E2A2B",
     "caption_ivory": "#F6F1E6",
-    "caption_verse_gold": "#F0E6CF",
     "calligraphy_halo": "rgba(252, 244, 220, 0.85)"
   },
   "mood_palette_presets": {
@@ -201,6 +260,35 @@
     "annotation_regular": "LXGWWenKai-Regular.ttf",
     "caption_medium": "LXGWWenKai-Medium.ttf",
     "banned_proprietary": ["simkai", "simfang", "simsun", "simhei", "msyh", "kaiti", "fangsong", "stsong", "pingfang"]
+  },
+  "screen_typography_1080p": {
+    "title": {"face": "brush_title", "weight": 400, "px": 86, "multicolumn_px": 72, "long_measure": 420, "min_px": 48},
+    "secondary_title": {"face": "brush_title", "weight": 400, "px": 50, "long_measure": 340, "min_px": 40},
+    "opening_title": {"face": "brush_title", "weight": 400, "px": 94, "multicolumn_px": 74, "long_measure": 450, "min_px": 52},
+    "opening_secondary": {"face": "brush_title", "weight": 400, "px": 52, "long_measure": 350, "min_px": 42},
+    "opening_verse": {"face": "verse_serif", "weight": 700, "px": 46},
+    "opening_seal": {"face": "brush_title", "weight": 400, "px": 17},
+    "verse": {"face": "verse_serif", "weight": 700, "px": 54, "six_to_eight_columns_px": 44, "nine_plus_columns_px": 36},
+    "attribution": {"face": "annotation_regular", "weight": 400, "px": 26},
+    "seal": {"face": "brush_title", "weight": 400, "px": 18},
+    "pinned_verse": {"face": "verse_serif", "weight": 600, "px": 27},
+    "caption": {
+      "face": "caption_medium",
+      "weight": 500,
+      "px": 38,
+      "color": "#F6F1E6",
+      "line_height": 1.35,
+      "letter_spacing_px": 2.5,
+      "text_shadow": "0 2px 12px rgba(10, 14, 16, 0.80)",
+      "bottom_px": 48,
+      "side_margin_px": 160,
+      "scrim_height_px": 174,
+      "max_chars_per_cue": 22,
+      "hard_max_chars_per_cue": 32,
+      "single_style_all_roles": true,
+      "quote_wrappers_allowed": false,
+      "strip_trailing_punctuation": "，。；、——"
+    }
   },
   "audio_cctv1_locked": {
     "scheme": "CCTV_1_MalePoem_FemaleNarration_Guqin",

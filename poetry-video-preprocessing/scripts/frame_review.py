@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 
 from PIL import Image, ImageDraw, ImageFont
 
+from finale_card import cached_layer, plate_path
+from finale_template import template_digest
 from preprocess import read_json, require, write_json
 from storyboard import STORYBOARD_NAME
 
@@ -46,17 +48,20 @@ def board_font(root):
         return ImageFont.load_default()
 
 
-def make_boards(group, rows, qa, root):
+def make_boards(group, rows, qa, root, anchor=None):
     width, height, heading, rows_per_page = 448, 252, 32, 4
     pages = []
     font = board_font(root)
     for start in range(0, len(rows), rows_per_page):
         batch = rows[start:start + rows_per_page]
-        page = Image.new("RGB", (2 * width, (height + heading) * len(batch)), "#20252a")
+        page = Image.new("RGB", ((3 if anchor else 2) * width, (height + heading) * len(batch)), "#20252a")
         draw = ImageDraw.Draw(page)
         for pos, row in enumerate(batch):
             top = pos * (height + heading)
-            for side, (label, path) in enumerate((row["left"], row["right"])):
+            images = [row["left"], row["right"]]
+            if anchor:
+                images.insert(0, ("Channel style reference", anchor))
+            for side, (label, path) in enumerate(images):
                 left = side * width
                 draw.text((left + 8, top + 4), label, font=font, fill="#f6f3ea")
                 with Image.open(path) as im:
@@ -67,9 +72,52 @@ def make_boards(group, rows, qa, root):
     return pages
 
 
+def make_overview(target, project, shots, orders, root):
+    """The standard creator preview: both editions in playback order, opening | closing frame per shot."""
+    from storyboard import EDITION_NAMES
+
+    thumb_w, thumb_h, label_h, gap, per_row, margin, heading = 320, 180, 34, 16, 3, 32, 64
+    cell_w = 2 * thumb_w + 4
+    font = board_font(root)
+    sections = [(label, orders[edition]) for edition, label in EDITION_NAMES.items()]
+    rows_needed = [-(-len(order) // per_row) for _, order in sections]
+    width = 2 * margin + per_row * cell_w + (per_row - 1) * gap
+    height = margin + heading + sum(heading + n * (thumb_h + label_h + gap) for n in rows_needed) + margin
+    page = Image.new("RGB", (width, height), "#1d2226")
+    draw = ImageDraw.Draw(page)
+    draw.text((margin, margin), f"《{project['title']}》 {project['author']}  分镜总览", font=font, fill="#f6f3ea")
+    top = margin + heading
+    for (label, order), count in zip(sections, rows_needed):
+        draw.text((margin, top + 18), f"{label}  ·  {len(order)} 镜", font=font, fill="#e9d8a6")
+        top += heading
+        for index, row in enumerate(order):
+            column, line = index % per_row, index // per_row
+            left = margin + column * (cell_w + gap)
+            cell_top = top + line * (thumb_h + label_h + gap)
+            title = shots[row["key"]].get("storyboard", {}).get("title") or ""
+            caption = f"{index + 1:02d}  {row['key']}" + (f"  {title}" if title else "")
+            draw.text((left, cell_top + 4), caption, font=font, fill="#f6f3ea")
+            for offset, side in enumerate(("first", "last")):
+                with Image.open(target.parent / "frames" / row["key"] / f"{side}.png") as im:
+                    thumb = im.convert("RGB").resize((thumb_w, thumb_h), Image.Resampling.LANCZOS)
+                page.paste(thumb, (left + offset * (thumb_w + 4), cell_top + label_h))
+        top += count * (thumb_h + label_h + gap)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(target.stem + ".tmp.jpg")
+    page.save(temporary, quality=90)
+    temporary.replace(target)
+    return target.name
+
+
 def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, *, storyboard_name=STORYBOARD_NAME):
     reference_signature = fingerprint(bible, sorted(file_hash(path) for path in refs))
+    project = read_json(episode / "preprocess.json")
+    spec_path = episode / project["keyframes_spec"]
+    anchor = spec_path.parent / read_json(spec_path)["style_anchor"]
+    recipes = {}
+    lettering_pixels = set()
     usage = defaultdict(list)
+    cards = {order[-1]["key"]: order[-1]["finale_card"] for order in orders.values()}
     for edition, order in orders.items():
         for row in order:
             usage[row["key"]].append((edition, row["beat"], row["script"]))
@@ -87,12 +135,45 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
                 f"{key}: identical endpoint pixels; provide the intended motion or document a deliberate hold")
         frame_files[key] = files
         shot_signatures[key] = fingerprint(shot, usage[key], reference_signature)
+        card_context = {}
+        if key in cards:
+            recipe = template_digest(cards[key], size, root.parent / "shared/assets/fonts")
+            recipes[key] = recipe
+            layer = cached_layer(episode, key, size, recipe)
+            if layer is not None:
+                lettering_pixels.add(hashlib.sha256(layer.tobytes()).digest())
+            plate_hashes = {}
+            off_style = []
+            for side in files:
+                plate = plate_path(episode, shot, side)
+                require(plate.is_file(), f"{key}/{side}: missing clean closing-card plate: {plate}")
+                with Image.open(plate) as im:
+                    require(im.size == size, f"{key}/{side}: clean plate and finale frame need the same dimensions")
+                    plate_hashes[side] = hashlib.sha256(im.convert("RGB").tobytes()).hexdigest()
+                    if layer is not None:
+                        expected = Image.alpha_composite(im.convert("RGBA"), layer).convert("RGB")
+                        if hashlib.sha256(expected.tobytes()).hexdigest() != pixels[side]:
+                            off_style.append(side)
+            blank = [side for side in files if plate_hashes[side] == pixels[side]]
+            if command == "verify":
+                require(not blank, f"{key}: closing frame matches the clean plate; full poem missing from {', '.join(blank)}")
+                require(layer is not None and not off_style,
+                        f"{key}: channel finale style mismatch ({', '.join(off_style) or 'template or layer changed'}). "
+                        "Run compose-finale, review both endpoints, then verify.")
+            shot_signatures[key] = fingerprint(shot_signatures[key], cards[key], plate_hashes, recipe)
+            card_context = {"finale_card": cards[key], "matches_clean_plate": blank,
+                            "off_template": off_style if layer is not None else list(files)}
+        elif shot.get("storyboard", {}).get("text_cue"):
+            notes = shot["storyboard"]
+            card_context = {"text_cue": notes["text_cue"], "visual_evidence": notes["visual_evidence"]}
         groups["pairs"].append({
             "id": f"shot/{key}", "sig": fingerprint(shot_signatures[key], pixels),
             "left": (f"{key}  FIRST", files["first"]), "right": (f"{key}  LAST", files["last"]),
             "context": {"scene": shot["scene"], "action": shot.get("action"), "entry": shot.get("entry_state", {}),
-                        "exit": shot.get("exit_state", {}), "script": usage[key]},
+                        "exit": shot.get("exit_state", {}), "script": usage[key], **card_context},
         })
+    if command == "verify":
+        require(len(lettering_pixels) == 1, "Both editions must share the same rendered finale lettering")
     for edition, order in orders.items():
         rows = []
         for outgoing, incoming in zip(order, order[1:]):
@@ -108,7 +189,8 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
                 "left": (f"{a}  LAST", left), "right": (f"{b}  FIRST", right),
                 "context": {"from_scene": shots[a]["scene"], "to_scene": shots[b]["scene"],
                             "transition": shots[b].get("continuity_break"), "cut_reason": reason, "from_script": outgoing["script"],
-                            "to_script": incoming["script"]},
+                            "to_script": incoming["script"],
+                            **({"to_finale_card": cards[b]} if b in cards else {})},
             })
         groups[f"cuts-{edition}"] = rows
 
@@ -121,13 +203,19 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
     if command == "review":
         decisions, pages = [], {}
         for group, rows in groups.items():
-            pages[group] = make_boards(group, rows, qa, root)
+            pages[group] = make_boards(group, rows, qa, root, anchor if group == "pairs" else None)
             for row in rows:
                 prior = old.get(row["id"], {})
                 if prior.get("signature") != row["sig"]:
                     prior = {}
                 decisions.append({"id": row["id"], "signature": row["sig"], "context": row["context"],
                                   "result": prior.get("result", "pending"), "observation": prior.get("observation", "")})
+                if group == "pairs":
+                    decisions[-1]["style_observation"] = prior.get("style_observation", "")
+                if "finale_card" in row["context"]:
+                    decisions[-1]["full_text_readable"] = prior.get("full_text_readable", {"first": "pending", "last": "pending"})
+                elif group == "pairs":
+                    decisions[-1]["text_image_observation"] = prior.get("text_image_observation", "")
         write_json(decisions_path, {"boards": pages, "rows": decisions})
         return {"status": "awaiting_visual_review", "record": str(decisions_path), "boards": pages}
 
@@ -136,17 +224,29 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
     for row in expected:
         decision = old[row["id"]]
         observation = decision.get("observation")
+        if row["id"].startswith("shot/"):
+            style = decision.get("style_observation")
+            require(isinstance(style, str) and style.strip(),
+                    f"{row['id']}: compare both frames with the channel reference and record a visible match in style_observation")
+        if "finale_card" in row["context"]:
+            require(decision.get("full_text_readable") == {"first": "pass", "last": "pass"},
+                    f"{row['id']}: read the complete closing card in both PNGs and record full_text_readable for first and last")
+        elif row["id"].startswith("shot/"):
+            evidence = decision.get("text_image_observation")
+            require(isinstance(evidence, str) and evidence.strip(),
+                    f"{row['id']}: record how the actual frame pair conveys its script in text_image_observation")
         if (decision.get("signature") != row["sig"] or decision.get("result") != "pass"
                 or not isinstance(observation, str) or not observation.strip()):
             failed.append(row["id"])
     require(not failed, "Pending, rejected or changed rows: " + ", ".join(failed))
-    project = read_json(episode / "preprocess.json")
     receipt = {"status": "verified", "verified_at": datetime.now(timezone.utc).isoformat(),
                "author": project["author"], "title": project["title"], "keyframes_spec": project["keyframes_spec"],
                "edit_lists": {e: project["editions"][e]["manifest"] for e in orders}, "storyboard": storyboard_name,
                "visual_record": "qa/preprocess/review.json",
                "technical": {"unique_shots": len(shots), "image_count": len(frame_hashes), "size": list(size)},
-               "visual": {"pair_reviews": len(shots), "cut_reviews": {e: len(o) - 1 for e, o in orders.items()}},
+               "visual": {"pair_reviews": len(shots), "cut_reviews": {e: len(o) - 1 for e, o in orders.items()},
+                          "finale_template_sha256": recipes, "finale_cards": cards,
+                          "finale_text": {key: {side: frame_hashes[f"frames/{key}/{side}.png"] for side in ("first", "last")}
+                                          for key in cards}},
                "orders": {e: [r["key"] for r in order] for e, order in orders.items()}, "sha256": frame_hashes}
-    write_json(qa / "handoff.json", receipt)
     return receipt

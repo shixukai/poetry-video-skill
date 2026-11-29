@@ -455,6 +455,13 @@ def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, chec
             val = str(s.get(field) or "")
             issues += footwear_issues(f"{k}.{field}", val)
             issues += character_style_issues(f"{k}.{field}", val)
+        sb = s.get("storyboard")
+        if isinstance(sb, dict):
+            # Screen visual descriptions only; text_cue quotes the original poem verbatim.
+            for field in ("framing", "first", "action", "last", "visual_evidence"):
+                val = str(sb.get(field) or "")
+                issues += footwear_issues(f"{k}.storyboard.{field}", val)
+                issues += character_style_issues(f"{k}.storyboard.{field}", val)
         if not uses_continuity(s, bible):
             continue
         if not s.get("action") and not s.get("prompt"):

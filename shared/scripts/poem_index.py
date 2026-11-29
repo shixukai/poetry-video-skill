@@ -36,6 +36,22 @@ def parse_slug_author_title(slug: str) -> tuple[str, str]:
     return ("", core)
 
 
+_SLUG_UNSAFE_RE = re.compile(r'[\\/:*?"<>|\s]+')
+
+
+def episode_slug(author: str, title: str) -> str:
+    """Standard episode folder name: ``<作者>_<诗题>[_<副题>]`` without a dynasty prefix."""
+    name = STRIP_WRAPPERS.sub("", _DYNASTY_PREFIX_RE.sub("", (author or "").strip()))
+    parts = [STRIP_WRAPPERS.sub("", part) for part in _TITLE_SPLIT_RE.split((title or "").strip())]
+    parts = [part for part in parts if part]
+    if not name or not parts:
+        raise ValueError("An episode name needs the author and the poem title")
+    slug = _SLUG_UNSAFE_RE.sub("_", "_".join([name, *parts])).strip(" ._")
+    if not slug or slug in (".", ".."):
+        raise ValueError(f"Cannot derive an episode folder name from {author!r} and {title!r}")
+    return slug
+
+
 def match_poem(cand_author: str, cand_title: str, rec_author: str, rec_title: str) -> str | None:
     ca, ra = norm_author(cand_author), norm_author(rec_author)
     if ca and ra and ca != ra:

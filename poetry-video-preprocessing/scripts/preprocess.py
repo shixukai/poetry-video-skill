@@ -1,4 +1,9 @@
-"""Deduplicate a poem, validate both shooting orders, and review designed frame pairs."""
+"""Standard preprocessing pipeline: dedup, init, plan, compose-finale, review, verify, deliver and audit.
+
+Every command except ``deliver`` writes only to the local episode workspace. The configured
+preprocessing folder is read-only until a creator-confirmed ``deliver`` promotes one complete,
+verified standard package into it with a single rename.
+"""
 from __future__ import annotations
 
 import argparse
@@ -6,15 +11,31 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-import unicodedata
 from datetime import datetime, timezone
 from tempfile import NamedTemporaryFile
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
-from channel_storage import DELIVERY_DIRS, PREPROCESS_DIR, exclusive_file_lock, resolve_storage
+from channel_storage import PREPROCESS_DIR, PREPROCESS_WORK_DIR, exclusive_file_lock, resolve_storage, user_environment_value
+from episode_standards import (EDIT_FILES, EDITIONS, MASTER_SIZE, OVERVIEW_NAME, POLYPHONE_TAG_RE, TRANSFER_PREFIX,
+                               plan_card, screen_script_text, verse_characters)
+from poem_index import episode_slug, match_poem, parse_slug_author_title
 
-EDITIONS = ("recitation", "appreciation")
+
+QA_DIR = Path("qa") / "preprocess"
+DEDUP_RECEIPT = QA_DIR / "dedup.json"
+REVIEW_RECORD = QA_DIR / "review.json"
+LOCAL_RECEIPT = QA_DIR / "handoff.json"
+DELIVERY_RECORD = QA_DIR / "delivery.json"
+# Standard names for the inputs of a new episode. Older projects may keep other names in preprocess.json.
+STANDARD_INPUTS = {
+    "keyframes_spec": "keyframes_spec.json",
+    "editions": {edition: {"manifest": EDIT_FILES[edition], "voice_plan": f"script/{edition}.json"}
+                 for edition in EDITIONS},
+}
+STANDARD_DIRS = ("script", "cuts", "refs/plates", "prompts", "originals", "frames", "qa/preprocess")
+OK_STATUSES = ("clear", "initialized", "planned", "composed", "awaiting_visual_review", "verified",
+               "verified_local", "delivered", "already_delivered", "clean")
 
 
 def read_json(path):
@@ -46,23 +67,55 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def episode_directory(requested):
-    if requested.is_absolute():
-        return requested.resolve()
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+# --- Locations --------------------------------------------------------------------------------
+
+def check_folder_name(name):
+    require(name not in ("", ".", "..") and not any(c in name for c in '\\/:*?"<>|')
+            and not name.endswith((" ", ".")) and not name.startswith("."),
+            f"Invalid episode folder name: {name!r}")
+    return name
+
+
+def preprocess_root(*, required=True):
+    """The shared preprocessing folder, or None when it is not configured."""
     root = resolve_storage()["preprocess_dir"]
-    if root is None or len(requested.parts) != 1 or requested.anchor or requested.name == "..":
-        legacy = requested.resolve()
-        if (legacy / "preprocess.json").is_file() or (legacy / "qa" / "preprocess" / "dedup.json").is_file():
-            return legacy
-        require(root is not None, f"Set {PREPROCESS_DIR} or POETRY_VIDEO_DELIVERY_ROOT for new episode names")
-        raise ValueError(f"Supply one episode name under {PREPROCESS_DIR}, or an explicit absolute episode path")
-    require(not any(c in requested.name for c in '\\/:*?"<>|') and not requested.name.endswith((" ", ".")),
-            f"Invalid episode folder name: {requested.name!r}")
-    require(root.is_absolute() and root.is_dir(), f"{PREPROCESS_DIR} is not an accessible absolute directory: {root}")
-    root = root.resolve(strict=True)
-    episode = (root / requested.name).resolve()
-    require(episode.parent == root, f"Episode folder must resolve directly under {PREPROCESS_DIR}: {requested}")
-    return episode
+    if root is None:
+        require(not required, f"Set {PREPROCESS_DIR} or POETRY_VIDEO_DELIVERY_ROOT for the preprocessing folder")
+        return None
+    require(root.is_absolute(), f"{PREPROCESS_DIR} must be an absolute directory: {root}")
+    if required:
+        require(root.is_dir(), f"{PREPROCESS_DIR} is not an accessible directory: {root}")
+        return root.resolve(strict=True)
+    return root.resolve()
+
+
+def work_root():
+    configured = user_environment_value(PREPROCESS_WORK_DIR)
+    if configured:
+        root = Path(configured)
+        require(root.is_absolute(), f"{PREPROCESS_WORK_DIR} must be an absolute local directory: {root}")
+        return root.resolve()
+    return (Path.cwd() / "work" / "poetry-previews").resolve()
+
+
+def in_preprocess_root(path):
+    root = preprocess_root(required=False)
+    return bool(root and path.resolve().is_relative_to(root))
+
+
+def episode_directory(requested, *, delivered=False):
+    """A bare name opens ``<work root>/<name>``, or the delivered package with ``delivered``; a path opens itself."""
+    if requested.is_absolute() or len(requested.parts) != 1:
+        require(not delivered, "Give --delivered the episode folder name, not a path")
+        return requested.resolve()
+    name = check_folder_name(requested.name)
+    if delivered:
+        return preprocess_root() / name
+    return work_root() / name
 
 
 def production_root(override):
@@ -84,14 +137,59 @@ def production_query(root, *arguments):
     return result
 
 
-def deduplicate(args, episode, qa, root, area):
-    import deliver_episode
+# --- Duplicate check --------------------------------------------------------------------------
 
+def episode_identity(folder, *, fallback_slug=False):
+    """Author and title of an earlier preprocessing episode, or None. Reads only."""
+    qa = folder / QA_DIR
+    for name, accepted in (("handoff.json", lambda r: r.get("status") in ("verified", "verified_local")),
+                           ("dedup.json", lambda r: r.get("status") == "clear")):
+        path = qa / name
+        if path.is_file():
+            try:
+                record = read_json(path)
+            except (OSError, ValueError):
+                continue
+            if accepted(record) and record.get("author") and record.get("title"):
+                return record["author"], record["title"]
+    if fallback_slug:
+        config_path = folder / "preprocess.json"
+        if config_path.is_file():
+            try:
+                record = read_json(config_path)
+            except (OSError, ValueError):
+                record = {}
+            if record.get("author") and record.get("title"):
+                return record["author"], record["title"]
+        author, title = parse_slug_author_title(folder.name)
+        if author and title:
+            return author, title
+    return None
+
+
+def preprocessing_matches(author, title, locations, *, exclude=()):
+    """Same-poem episodes among local workspaces and the shared preprocessing folder."""
+    found = []
+    excluded = {Path(p).resolve() for p in exclude}
+    for label, location in locations:
+        for folder in sorted(location.iterdir()):
+            if not folder.is_dir() or folder.name.startswith(".") or folder.resolve() in excluded:
+                continue
+            identity = episode_identity(folder, fallback_slug=(label == "preprocessing"))
+            level = identity and match_poem(author, title, *identity)
+            if level:
+                found.append({"source": label, "project": folder.name, "path": str(folder), "author": identity[0],
+                              "poem_title": identity[1], "match_type": level})
+    return found
+
+
+def deduplicate(args, episode, root):
     author, title = args.author.strip(), args.title.strip()
     require(author and title, "Author and full poem title are required")
-    receipt = {"status": "checking", "author": author, "title": title,
-               "checked_at": datetime.now(timezone.utc).isoformat()}
-    path = qa / "dedup.json"
+    slug = episode_slug(author, title)
+    receipt = {"status": "checking", "author": author, "title": title, "standard_name": slug,
+               "checked_at": now()}
+    path = episode / DEDUP_RECEIPT
     write_json(path, receipt)
     try:
         sources = production_query(root, "status")
@@ -103,22 +201,25 @@ def deduplicate(args, episode, qa, root, area):
         require(result.get("status") in ("clear", "duplicate") and result.get("published_index_exists"),
                 "Production index could not be confirmed")
         matches, warnings = list(result["matches"]), list(result["warnings"])
-        for folder in sorted(area.iterdir()):
-            if not folder.is_dir() or folder.resolve() == episode:
-                continue
-            other_path = folder / "qa" / "preprocess" / "dedup.json"
-            if not other_path.is_file():
-                continue
-            other = read_json(other_path)
-            if other.get("status") != "clear":
-                continue
-            level = deliver_episode._match_poem(author, title, other["author"], other["title"])
-            if level:
-                entry = {"source": "preprocessing", "project": folder.name, "author": other["author"],
-                         "poem_title": other["title"], "match_type": level}
-                (warnings if level == "same_cipai_warning" else matches).append(entry)
-        receipt.update(published_index=result["published_index_path"], projects_root=str(area),
+        locations = [("local", episode.parent)]
+        shared = preprocess_root(required=False)
+        if shared and shared != episode.parent.resolve():
+            require(shared.is_dir(), f"Unavailable shared duplicate-check source: {shared}")
+            locations.append(("preprocessing", shared))
+        revision_of = None
+        for entry in preprocessing_matches(author, title, locations, exclude=[episode]):
+            if entry["match_type"] == "same_cipai_warning":
+                warnings.append(entry)
+            elif args.revise and entry["source"] == "preprocessing" and entry["project"] == slug:
+                # Revising the delivered package of this very poem, which a confirmed --replace updates in place.
+                revision_of = entry
+            else:
+                matches.append(entry)
+        receipt.update(published_index=result["published_index_path"],
+                       preprocessing_sources=[str(location) for _, location in locations],
                        matches=matches, warnings=warnings)
+        if revision_of:
+            receipt["revision_of"] = revision_of
         if matches:
             receipt["status"] = "duplicate"
         elif warnings and not (args.distinction or "").strip():
@@ -133,6 +234,51 @@ def deduplicate(args, episode, qa, root, area):
     return receipt
 
 
+def require_clear_dedup(episode, config=None):
+    receipt = read_json(episode / DEDUP_RECEIPT) if (episode / DEDUP_RECEIPT).is_file() else {}
+    require(receipt.get("status") == "clear", "Run dedup with a clear result for this episode first")
+    if config is not None:
+        require((receipt.get("author"), receipt.get("title")) == (config["author"], config["title"]),
+                "Run dedup for this exact episode before planning or generating frames")
+    return receipt
+
+
+def initialize(episode):
+    receipt = require_clear_dedup(episode)
+    for folder in STANDARD_DIRS:
+        (episode / folder).mkdir(parents=True, exist_ok=True)
+    config_path = episode / "preprocess.json"
+    created = not config_path.exists()
+    if created:
+        write_json(config_path, {"author": receipt["author"], "title": receipt["title"], "size": list(MASTER_SIZE),
+                                 "recitation_arc": "", **STANDARD_INPUTS})
+    config = read_json(config_path)
+    templates = Path(__file__).resolve().parents[2] / "shared" / "assets"
+    return {"status": "initialized", "created": created, "standard_name": receipt.get("standard_name"),
+            "config": config_path.name, "nonstandard_inputs": nonstandard_inputs(config),
+            "author_next": {
+                config["keyframes_spec"]: str(templates / "keyframes-spec-template.json"),
+                "continuity_bible.json": str(templates / "continuity-bible-template.json"),
+                **{config["editions"][e]["voice_plan"]: str(templates / "voice-plan-template.json") for e in EDITIONS},
+                **{config["editions"][e]["manifest"]: str(templates / "episode-template.json") for e in EDITIONS}}}
+
+
+def nonstandard_inputs(config):
+    issues = []
+    if config.get("keyframes_spec") != STANDARD_INPUTS["keyframes_spec"]:
+        issues.append(f"keyframes_spec={config.get('keyframes_spec')}")
+    for edition, names in STANDARD_INPUTS["editions"].items():
+        for field, standard in names.items():
+            actual = config.get("editions", {}).get(edition, {}).get(field)
+            if actual != standard:
+                issues.append(f"editions.{edition}.{field}={actual}")
+    if list(config.get("size", MASTER_SIZE)) != list(MASTER_SIZE):
+        issues.append(f"size={config.get('size')}")
+    return issues
+
+
+# --- Plan -------------------------------------------------------------------------------------
+
 def beat_number(value):
     require(not isinstance(value, bool), f"Invalid beat: {value}")
     if not isinstance(value, (int, str)) or not str(value).strip().isdigit() or int(value) < 1:
@@ -140,7 +286,7 @@ def beat_number(value):
     return int(value)
 
 
-def edition_plan(edition, config, episode, shots):
+def edition_plan(edition, config, episode, shots, project):
     manifest_path = episode / config["manifest"]
     manifest = read_json(manifest_path)
     voice_path = (episode / config["voice_plan"] if config.get("voice_plan")
@@ -156,10 +302,19 @@ def edition_plan(edition, config, episode, shots):
         require("narration" in roles and "poem" not in roles[roles.index("narration"):],
                 "appreciation: expected the full poem followed by narration")
     by_beat = {}
+    narration_parts = []
     for seg in segments:
         beat = beat_number(seg["beat"])
         require(isinstance(seg.get("text"), str) and seg["text"].strip(), f"{edition}: empty script beat {beat}")
+        require(not POLYPHONE_TAG_RE.search(seg["text"]),
+                f"{edition}: polyphone markup <字|PINYIN> leaked into display text on beat {beat}; keep text clean")
         by_beat.setdefault(beat, []).append([seg["role"], seg["text"]])
+        if seg["role"] == "narration":
+            narration_parts.append(seg["text"])
+    if narration_parts:
+        findings = screen_script_text("\n".join(narration_parts))
+        blocking = [f"{item['category']}: {item['match']}" for item in findings if item["severity"] == "blocking"]
+        require(not blocking, f"{edition}: narration script failed shared channel craft check: {'; '.join(blocking)}")
     ordered_beats = [beat_number(s["beat"]) for s in segments]
     require(ordered_beats == sorted(ordered_beats) and list(by_beat) == list(range(1, len(by_beat) + 1)),
             f"{edition}: script beats must be ordered and contiguous")
@@ -167,6 +322,9 @@ def edition_plan(edition, config, episode, shots):
     require(isinstance(rows, list) and rows, f"{edition}: empty shot list")
     require(rows[-1].get("span") == "finale" and sum(r.get("span") == "finale" for r in rows) == 1,
             f"{edition}: expected one dedicated closing shot at the end")
+    card = plan_card(segments, manifest.get("full_poem_finale"), project)
+    from screen_typography import check_type_overrides
+    check_type_overrides(card, manifest.get("verse_overlays", []))
     order, beats = [], []
     for row in rows:
         key = row.get("keyframe")
@@ -178,7 +336,15 @@ def edition_plan(edition, config, episode, shots):
         if beat != "finale":
             require(beat in by_beat, f"{edition}: {key} uses unknown beat {beat}")
             beats.append(beat)
+            notes = ref.get("storyboard", {})
+            if "text_cue" in notes or "visual_evidence" in notes:
+                cue, evidence = notes.get("text_cue"), notes.get("visual_evidence")
+                require(isinstance(cue, str) and cue.strip() and any(cue in words for _, words in by_beat[beat]),
+                        f"{edition}/{key}: text_cue must quote its actual script beat")
+                require(isinstance(evidence, str) and evidence.strip(), f"{edition}/{key}: describe the visible evidence")
         planned = {"key": key, "beat": beat, "script": by_beat.get(beat, [])}
+        if beat == "finale":
+            planned["finale_card"] = card
         if row.get("cut_reason"):
             require(isinstance(row["cut_reason"], str), f"{edition}/{key}: cut_reason must be text")
             planned["cut_reason"] = row["cut_reason"].strip()
@@ -186,19 +352,15 @@ def edition_plan(edition, config, episode, shots):
     require(set(beats) == set(by_beat) and beats == sorted(beats),
             f"{edition}: uncovered or out-of-order script beats; missing {sorted(set(by_beat) - set(beats))}")
     require(len({r["key"] for r in order}) == len(order), f"{edition}: repeated shot; use a distinct key for distinct action")
-    verse = unicodedata.normalize("NFKC", "".join(s["text"] for s in segments if s["role"] == "poem"))
-    return order, "".join(char for char in verse if not char.isspace() and not unicodedata.category(char).startswith("P"))
+    return order
 
 
-def load_plan(episode, qa, check_files, *, config=None):
+def load_plan(episode, check_files, *, config=None):
     import continuity
 
     if config is None:
         config = read_json(episode / "preprocess.json")
-    receipt = read_json(qa / "dedup.json")
-    require(receipt.get("status") == "clear" and
-            (receipt.get("author"), receipt.get("title")) == (config["author"], config["title"]),
-            "Run dedup for this exact episode before planning or generating frames")
+    require_clear_dedup(episode, config)
     spec_path = episode / config["keyframes_spec"]
     spec, bible, bible_path = continuity.load_spec_and_bible(spec_path)
     require(bible and spec.get("style_anchor"), "The continuity bible and channel style reference are required")
@@ -211,9 +373,14 @@ def load_plan(episode, qa, check_files, *, config=None):
         require(isinstance(key, str) and bool(key.strip()) and key not in (".", "..") and
                 not any(c in key for c in '\\/:*?"<>|') and key not in shots, f"Invalid or duplicate shot key: {key!r}")
         shots[key] = shot
-    plans = {ed: edition_plan(ed, config["editions"][ed], episode, shots) for ed in EDITIONS}
-    require(plans["recitation"][1] == plans["appreciation"][1], "The two editions contain different recited verse")
-    orders = {ed: result[0] for ed, result in plans.items()}
+    orders = {ed: edition_plan(ed, config["editions"][ed], episode, shots, config) for ed in EDITIONS}
+    closing = [orders[ed][-1] for ed in EDITIONS]
+    cards = [row["finale_card"] for row in closing]
+    require(verse_characters("".join(cards[0]["lines"])) == verse_characters("".join(cards[1]["lines"])),
+            "The two editions contain different recited verse")
+    layouts = [{k: v for k, v in card.items() if k != "lines"} for card in cards]
+    require(layouts[0] == layouts[1],
+            "Both editions must use the same full_poem_finale lettering, theme, stanza breaks and seal")
     used = {r["key"] for order in orders.values() for r in order}
     expected = {key for key, s in shots.items() if s.get("continuity", True) and not s.get("reference_only")}
     require(used == expected, f"Shots absent from both edit lists: {sorted(expected - used)}")
@@ -230,7 +397,7 @@ def load_plan(episode, qa, check_files, *, config=None):
                 context.append({**shot, "continuity_break": "Reference outside this edit", "reset_facts": facts})
         report = continuity.lint({**spec, "shots": context}, bible, bible_path=bible_path, check_files=check_files)
         require(not report["issues"], f"{edition}: " + " | ".join(report["issues"]))
-    width, height = config.get("size", [1920, 1080])
+    width, height = config.get("size", MASTER_SIZE)
     require(all(type(n) is int and n > 0 for n in (width, height)) and width * 9 == height * 16,
             "Use a positive 16:9 delivery size")
     refs = {Path(spec[field]) for field in ("style_anchor", "char_sheet") if spec.get(field)}
@@ -250,52 +417,115 @@ def load_plan(episode, qa, check_files, *, config=None):
     return {k: shot for k, shot in shots.items() if k in used}, orders, (width, height), bible, refs
 
 
+def process_project(command, episode, root, *, read_only=False):
+    """plan, compose-finale, review and verify on a local workspace (verify may be read-only)."""
+    from storyboard import missing_storyboard_fields, render_storyboard, storyboard_path
+
+    qa = episode / QA_DIR
+    receipt = episode / LOCAL_RECEIPT
+    if not read_only and receipt.exists():
+        # Any later stage makes the earlier local preview stale until verify runs again.
+        write_json(receipt, {"status": "requires_verification"})
+    project = read_json(episode / "preprocess.json")
+    shots, orders, size, bible, refs = load_plan(episode, command not in ("plan", "compose-finale"), config=project)
+    if command == "compose-finale":
+        from finale_card import compose
+
+        frames = compose(episode, shots, orders, size, root.parent / "shared" / "assets" / "fonts")
+        return {"status": "composed", "frames": frames}
+    storyboard = storyboard_path(episode)
+    rendered = render_storyboard(episode, project, shots, orders)
+    missing_fields = missing_storyboard_fields(project, shots, orders)
+    if read_only:
+        require(storyboard.read_text(encoding="utf-8-sig") == rendered, "Run review to refresh the storyboard")
+    else:
+        write_text(storyboard, rendered)
+    if command == "plan":
+        return {"status": "planned", "unique_shots": len(shots), "required_images": 2 * len(shots),
+                "orders": {e: [{"key": r["key"], "beat": r["beat"]} for r in rows] for e, rows in orders.items()},
+                "storyboard": storyboard.name, "nonstandard_inputs": nonstandard_inputs(project),
+                "missing_storyboard_fields": missing_fields}
+    from frame_review import make_overview, review_frames
+
+    report = review_frames(command, episode, qa, root, shots, orders, size, bible, refs,
+                           storyboard_name=storyboard.name)
+    report["storyboard"] = storyboard.name
+    if command == "verify":
+        from episode_delivery import preview_files, preview_id
+
+        report["preview_id"] = preview_id(report, preview_files(episode, report))
+        report["status"] = "verified_local"
+        report["delivery_status"] = "pending"
+        report["standard_name"] = episode_slug(project["author"], project["title"])
+        report["storyboard_complete"] = not missing_fields
+        report["missing_storyboard_fields"] = missing_fields
+        if not read_only:
+            make_overview(episode / OVERVIEW_NAME, project, shots, orders, root)
+            report["overview"] = OVERVIEW_NAME
+            write_json(receipt, report)
+    return report
+
+
+# --- CLI --------------------------------------------------------------------------------------
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("dedup", "plan", "review", "verify"):
+    for name in ("dedup", "init", "plan", "compose-finale", "review", "verify", "deliver", "audit"):
         p = sub.add_parser(name)
-        p.add_argument("episode", type=Path, help=f"Episode name under {PREPROCESS_DIR} or an explicit workspace path")
+        if name != "audit":
+            p.add_argument("episode", type=Path,
+                           help="Local episode name under the work root, or a local workspace path")
         p.add_argument("--production", type=Path, help="Optional explicit path to the production skill")
+        if name == "verify":
+            p.add_argument("--delivered", action="store_true",
+                           help="Check the delivered package of this name in the preprocessing folder, read-only")
+        if name == "deliver":
+            p.add_argument("--approved-preview", required=True,
+                           help="preview_id of the local preview, supplied only after the creator confirms it")
+            p.add_argument("--replace", action="store_true",
+                           help="Replace this poem's earlier standard package after the creator confirmed the revision")
         if name == "dedup":
             p.add_argument("--author", required=True)
             p.add_argument("--title", required=True)
             p.add_argument("--distinction", help="First-line or textual evidence distinguishing a same-cipai warning")
+            p.add_argument("--revise", action="store_true",
+                           help="Revise this poem's own delivered package instead of reporting it as a duplicate")
     args = parser.parse_args()
-    qa = None
     try:
-        episode = episode_directory(args.episode)
-        qa = episode / "qa" / "preprocess"
-        if args.command in ("dedup", "review", "verify") and (qa / "handoff.json").exists():
-            write_json(qa / "handoff.json", {"status": "requires_verification"})
         root = production_root(args.production)
         sys.path.insert(0, str(root / "scripts"))
-        if args.command == "dedup":
-            area = episode.parent
-            area.mkdir(parents=True, exist_ok=True)
-            with exclusive_file_lock(area / ".poetry-preprocessing.lock"):
-                report = deduplicate(args, episode, qa, root, area)
-        else:
-            from storyboard import render_storyboard, storyboard_path
+        if args.command == "audit":
+            from episode_delivery import audit
 
-            project = read_json(episode / "preprocess.json")
-            shots, orders, size, bible, refs = load_plan(episode, qa, args.command != "plan", config=project)
-            storyboard = storyboard_path(episode)
-            write_text(storyboard, render_storyboard(episode, project, shots, orders))
-            if args.command == "plan":
-                report = {"status": "planned", "unique_shots": len(shots), "required_images": 2 * len(shots),
-                          "orders": {e: [{"key": r["key"], "beat": r["beat"]} for r in rows] for e, rows in orders.items()}}
-            else:
-                from frame_review import review_frames
-                report = review_frames(args.command, episode, qa, root, shots, orders, size, bible, refs,
-                                       storyboard_name=storyboard.name)
-            report["storyboard"] = storyboard.name
+            report = audit(preprocess_root())
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0 if report["status"] in OK_STATUSES else 1
+        episode = episode_directory(args.episode, delivered=getattr(args, "delivered", False))
+        shared = in_preprocess_root(episode)
+        if shared and args.command != "verify":
+            raise ValueError("The preprocessing folder is read-only for this command. Work in a local workspace "
+                             f"(set {PREPROCESS_WORK_DIR}); only a confirmed deliver writes there.")
+        if args.command == "dedup":
+            episode.parent.mkdir(parents=True, exist_ok=True)
+            # The lock serializes selections in the local work root and never touches the shared folder.
+            with exclusive_file_lock(episode.parent / ".poetry-preprocessing.lock"):
+                report = deduplicate(args, episode, root)
+        elif args.command == "init":
+            report = initialize(episode)
+        elif args.command == "deliver":
+            from episode_delivery import deliver
+
+            report = deliver(episode, root, approved_preview=args.approved_preview, replace=args.replace)
+        elif args.command == "verify" and shared:
+            from episode_delivery import check_package
+
+            report = check_package(episode)
+        else:
+            report = process_project(args.command, episode, root)
         print(json.dumps({"episode_dir": str(episode), **report}, ensure_ascii=False, indent=2))
-        return 0 if report["status"] in ("clear", "planned", "awaiting_visual_review", "verified") else 1
+        return 0 if report["status"] in OK_STATUSES else 1
     except (OSError, ValueError, TypeError, KeyError, ImportError) as exc:
-        if args.command == "dedup" and qa is not None and qa.exists():
-            write_json(qa / "dedup.json", {"status": "unverified", "author": args.author,
-                                          "title": args.title, "reason": str(exc)})
         print(json.dumps({"status": "error", "detail": str(exc)}, ensure_ascii=False))
         return 2
 
