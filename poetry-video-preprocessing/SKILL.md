@@ -1,11 +1,11 @@
 ---
 name: poetry-video-preprocessing
-description: Prepare still images for classical Chinese poetry videos. Check a proposed poem for duplicates, generate opening and closing frames for every recitation and appreciation shot, and review both edit orders for visual continuity before animation. Use for new episodes and existing frame packages.
+description: Prepare storyboards and still images for classical Chinese poetry videos. Check a poem for duplicates, plan the recitation as a continuous visual story, write a Chinese storyboard (分镜说明), generate opening and closing frames for every recitation and appreciation shot, and review both edit orders before animation. Use for new episodes and existing frame packages.
 ---
 
 # Poetry Video Preprocessing
 
-Deliver two independent images per shot and the playback order of both editions. The first image shows the opening instant. The last shows the designed endpoint of the action.
+Deliver two independent images per shot, both playback orders and the creator-facing `分镜说明.md`. The first image shows the opening instant. The last shows the designed endpoint of the action.
 
 Use an episode name under `POETRY_VIDEO_PREPROCESS_DIR` for each new project. Keep the original generations, character and scene references, frame pairs, edit lists and review records together in the episode directory returned by the CLI. See the [working files and commands](references/workflow.md).
 
@@ -20,6 +20,16 @@ Start storyboarding and image generation after a `clear` result. Report the titl
 - Work from the script and edit list of each edition. Cover the full poem and finale in the recitation edition. The appreciation edition also needs the transition into commentary and every explanatory beat. A change in an image's meaning, a historical recollection or a contrast between two lines may need its own shot.
 - Give each distinct framing and action a stable shot key. Reuse the same pair across editions when framing, action and both endpoints agree. Preserve each edition's cut order. The required inventory is the union of both edit lists.
 - Use the [keyframe specification](../shared/assets/keyframes-spec-template.json) and [continuity bible](../shared/assets/continuity-bible-template.json). Fix the character's age, face, headwear, clothing, footwear and carrying hand, recurring objects, set landmarks, weather, light and screen direction. Mark changes of place or time motivated by the commentary. Record continuing poses in `entry_state` and `exit_state`. Run `plan` to check coverage against the scripts before drawing.
+
+### 朗诵段按整首诗设计分镜
+
+朗诵版全篇和赏析版开头的朗诵都按同一原则设计。先用一句话写清观众从哪里进入、跟着什么变化、最后看见或领会什么。叙事诗可以跟随人物的行动与反应。写景、咏物和抒情诗可以沿视线、意象或情绪的变化展开，保留原诗的留白。
+
+按可见的动作、视线转移或情绪转折决定切点。一镜可以跨过两句诗，一句之中也可因新的发现换镜。新排朗诵时，需要同镜呈现的相邻诗句可以编入同一个 `beat`，保留原文、顺序和停连。已有逐句音轨的项目，可以用上一镜的结束动作接续下一镜。
+
+例如《游园不值》，观众跟书生沿苔径走到柴门前。手指轻叩之后，镜头在合着的门前多留一拍，让观众和他一起等。他收回手、抬眼，镜头才顺着他的目光给墙头红杏一个特写。这样，“久不开”的等待引出了看见春色的瞬间。
+
+在项目配置写下朗诵主线。为新分镜用中文说明景别、首帧、镜内动作和尾帧，并在各版剪辑清单写明从前一镜切入的理由。运行 `plan` 会在本集目录生成《分镜说明》，按两版各自的播放顺序列出原诗或旁白及对应镜头。用户只要分镜说明时，出图前即可交付这份文档。字段与示例见[工作流程](references/workflow.md#分镜说明)。
 
 ## Generate the first and last images
 
@@ -39,6 +49,8 @@ For a character revision, use the corresponding approved opening or closing fram
 
 Run `review` and open every page it lists. Check the first and last frame of each shot against the approved references, then compare the outgoing last frame with the incoming first frame for every cut in each edition. Inspect faces, fingers and soles at full resolution. After a scenic insert, compare the returning character with their last visible state. Review commentary flashbacks against the script.
 
+把两版的朗诵段分别按播放顺序连看一遍，暂时遮住字幕。检查上一镜的哪个动作、视线或意象引出了下一镜，并把看得见的衔接依据写入对应切点的审片记录。若某次切换的唯一理由是诗句换行，合并镜头或延续前一个动作，再看一遍。
+
 Before showing a character-edit preview or delivering it, compare its decoded PNG pixels against the approved frame on the same pixel grid. Include the feathered edge in the edit mask. Require zero changed pixels outside it and record the count in the pair's review reason.
 
-In `review.json`, record a decision and an observable reason for each pair and cut. Repair a failed image within the approved scope, rebuild the boards and revisit the affected cuts. Run `verify` after visual review. It checks file format, dimensions, hashes and current decisions. The handoff includes `frames/`, both edit lists, the shot specification, continuity bible and `qa/preprocess/`. For an images-only request deliver the requested frame pairs.
+In `review.json`, record a decision and an observable reason for each pair and cut. Repair a failed image within the approved scope, rebuild the boards and revisit the affected cuts. Run `verify` after visual review. It checks file format, dimensions, hashes and current decisions. The handoff includes `分镜说明.md`, `frames/`, both edit lists, the shot specification, continuity bible and `qa/preprocess/`. For an images-only request deliver the requested frame pairs and keep the storyboard in the episode workspace.

@@ -52,6 +52,17 @@ REALISTIC_STYLE_TRIGGERS = re.compile(
     r"|7\.5[- ]?head|8[- ]?head)\b",
     re.IGNORECASE,
 )
+VEHICLE_OCCUPANT_RE = re.compile(
+    r"船夫|艄公|舟子|船家|渔翁|渔夫|摇橹|划桨|撑篙|掌舵|乘客|旅人|游子|故人|友人|诗人|士人|车夫|轿夫|骑手|骑士|马夫|人影|身影|立于船头|坐于船舱"
+    r"|\b(?:boatman|boatmen|oarsman|oarsmen|helmsman|ferryman|sailor|sailors|crew|row(?:er|ing)"
+    r"|scull(?:er|ing)|paddl(?:er|ing)|poling|steer(?:er|ing)|driver|coachman|charioteer|rider"
+    r"|horseman|groom|bearer|bearers|travel(?:l)?er|scholar|poet|friend"
+    r"|passengers?(?!\s+(?:boat|ship|vessel|sailboat|craft|skiff|ferry|carriage|cart))"
+    r"|figure|figures|silhouette|aboard|on[ -]?board|seated[ -]?(?:in|under|on)[ -]?the"
+    r"|standing[ -]?(?:at|on)[ -]?the[ -]?(?:bow|stern|deck|prow))\b",
+    re.IGNORECASE,
+)
+MULTI_PERSON_NEG_RE = re.compile(r"\b(?:two\s+people|multiple\s+characters|extra\s+people|crowd)\b", re.IGNORECASE)
 
 
 def footwear_issues(where: str, positive_visual_text: str) -> list[str]:
@@ -186,7 +197,21 @@ def continuity_clause(shot: dict, bible: dict) -> str:
     for cid in shot_characters(shot, bible):
         parts.append(_char_text(bible, cid, char_state_id(shot, cid)))
     items = bible.get("items") or {}
-    locks = [items[i]["lock"].strip() for i in effective_items(shot, bible) if i in items]
+    locks = []
+    for iid in effective_items(shot, bible):
+        if iid not in items:
+            continue
+        it = items[iid]
+        lock_txt = it["lock"].strip().rstrip(". ")
+        if (
+            it.get("kind") == "vehicle"
+            and str(it.get("occupants") or "").strip()
+            and shot.get("vehicle_state") != "moored_empty"
+            and shot.get("vehicle_scale") != "pinpoint"
+            and not shot.get("unmanned_ok")
+        ):
+            lock_txt = f"{lock_txt}, visibly carrying {str(it['occupants']).strip().rstrip('. ')}"
+        locks.append(lock_txt)
     if locks:
         parts.append("objects: " + "; ".join(locks))
     return ". ".join(p.rstrip(". ") for p in parts if p)
@@ -256,8 +281,9 @@ def shot_reference_plan(
         refs.append((master_path, "the approved master frame of this scene - keep the identical set geography, "
                                   "background landmarks, objects and lighting direction"))
     for sheet in item_sheets_for(shot, bible, bible_path):
-        refs.append((sheet, "the object sheet - reproduce these exact props and vehicles (shape, material, "
-                            "color, size)"))
+        refs.append((sheet, "the object sheet - match the hull, structure, material, color and size of these "
+                            "props and vehicles while depicting any described crew, operators, or passengers "
+                            "visibly aboard"))
     for k in shot.get("ref_shots", []):
         refs.append((keyframes_dir / f"{k}.jpg", f"approved shot {k} of the same sequence - match its objects "
                                                   f"and set"))
@@ -394,6 +420,9 @@ def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, chec
             issues.append(f"item {iid}: lock missing/too vague (name shape, material, color, size, distinctive mark, "
                           f"and which hand/side it is on)")
         issues += _lock_problems(f"item {iid}", lock)
+        occ = str(it.get("occupants") or "").strip()
+        if occ:
+            issues += _lock_problems(f"item {iid}.occupants", occ)
         if it.get("persistent") and it.get("owner") not in chars:
             issues.append(f"item {iid}: persistent items need an owner that is a bible character")
     for sid, sc in scenes.items():
@@ -488,6 +517,36 @@ def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, chec
                         issues.append(f"{k}: text mentions '{al}' but item {iid} is not in this shot's items "
                                       f"(undeclared objects are free-drawn and drift)")
                         break
+        spec_neg = str(s.get("negative_prompt", spec.get("negative_prompt", "")) or "")
+        for iid in eff:
+            it = items.get(iid) or {}
+            if it.get("kind") != "vehicle":
+                continue
+            unmanned_justified = (
+                bool(it.get("unmanned_allowed"))
+                or bool(s.get("unmanned_ok"))
+                or s.get("vehicle_state") == "moored_empty"
+                or s.get("vehicle_scale") == "pinpoint"
+            )
+            if unmanned_justified:
+                continue
+            has_occ = bool(str(it.get("occupants") or "").strip()) or bool(
+                VEHICLE_OCCUPANT_RE.search(f"{it.get('lock', '')} {text}")
+            )
+            if not has_occ:
+                issues.append(
+                    f"{k}: vehicle '{iid}' has no visible operator or passenger (ghost-vehicle risk); "
+                    f"add 'occupants' to '{iid}' in continuity_bible.json (e.g. boatman/driver + passenger), "
+                    f"describe who is aboard in action/prompt, or set 'vehicle_state': 'moored_empty' / "
+                    f"'vehicle_scale': 'pinpoint' / 'unmanned_ok': true only if the poem intentionally shows "
+                    f"an empty craft"
+                )
+            elif MULTI_PERSON_NEG_RE.search(spec_neg):
+                warnings.append(
+                    f"{k}: populated vehicle '{iid}' shares a negative_prompt that suppresses multiple people "
+                    f"('{MULTI_PERSON_NEG_RE.search(spec_neg).group()}'); override negative_prompt or remove "
+                    f"multi-person suppression so crew/passengers are not erased"
+                )
         for rk in s.get("ref_shots", []):
             if rk not in shot_by_key:
                 issues.append(f"{k}: ref_shots '{rk}' is not a shot key")

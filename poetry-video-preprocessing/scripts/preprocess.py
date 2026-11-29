@@ -21,13 +21,12 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
-def write_json(path, value):
+def write_text(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as stream:
         temp = Path(stream.name)
         try:
-            json.dump(value, stream, ensure_ascii=False, indent=2)
-            stream.write("\n")
+            stream.write(content)
         except BaseException:
             stream.close()
             temp.unlink(missing_ok=True)
@@ -36,6 +35,10 @@ def write_json(path, value):
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def write_json(path, value):
+    write_text(path, json.dumps(value, ensure_ascii=False, indent=2) + "\n")
 
 
 def require(condition, message):
@@ -175,7 +178,11 @@ def edition_plan(edition, config, episode, shots):
         if beat != "finale":
             require(beat in by_beat, f"{edition}: {key} uses unknown beat {beat}")
             beats.append(beat)
-        order.append({"key": key, "beat": beat, "script": by_beat.get(beat, [])})
+        planned = {"key": key, "beat": beat, "script": by_beat.get(beat, [])}
+        if row.get("cut_reason"):
+            require(isinstance(row["cut_reason"], str), f"{edition}/{key}: cut_reason must be text")
+            planned["cut_reason"] = row["cut_reason"].strip()
+        order.append(planned)
     require(set(beats) == set(by_beat) and beats == sorted(beats),
             f"{edition}: uncovered or out-of-order script beats; missing {sorted(set(by_beat) - set(beats))}")
     require(len({r["key"] for r in order}) == len(order), f"{edition}: repeated shot; use a distinct key for distinct action")
@@ -183,10 +190,11 @@ def edition_plan(edition, config, episode, shots):
     return order, "".join(char for char in verse if not char.isspace() and not unicodedata.category(char).startswith("P"))
 
 
-def load_plan(episode, qa, check_files):
+def load_plan(episode, qa, check_files, *, config=None):
     import continuity
 
-    config = read_json(episode / "preprocess.json")
+    if config is None:
+        config = read_json(episode / "preprocess.json")
     receipt = read_json(qa / "dedup.json")
     require(receipt.get("status") == "clear" and
             (receipt.get("author"), receipt.get("title")) == (config["author"], config["title"]),
@@ -268,13 +276,20 @@ def main():
             with exclusive_file_lock(area / ".poetry-preprocessing.lock"):
                 report = deduplicate(args, episode, qa, root, area)
         else:
-            shots, orders, size, bible, refs = load_plan(episode, qa, args.command != "plan")
+            from storyboard import render_storyboard, storyboard_path
+
+            project = read_json(episode / "preprocess.json")
+            shots, orders, size, bible, refs = load_plan(episode, qa, args.command != "plan", config=project)
+            storyboard = storyboard_path(episode)
+            write_text(storyboard, render_storyboard(episode, project, shots, orders))
             if args.command == "plan":
                 report = {"status": "planned", "unique_shots": len(shots), "required_images": 2 * len(shots),
                           "orders": {e: [{"key": r["key"], "beat": r["beat"]} for r in rows] for e, rows in orders.items()}}
             else:
                 from frame_review import review_frames
-                report = review_frames(args.command, episode, qa, root, shots, orders, size, bible, refs)
+                report = review_frames(args.command, episode, qa, root, shots, orders, size, bible, refs,
+                                       storyboard_name=storyboard.name)
+            report["storyboard"] = storyboard.name
         print(json.dumps({"episode_dir": str(episode), **report}, ensure_ascii=False, indent=2))
         return 0 if report["status"] in ("clear", "planned", "awaiting_visual_review", "verified") else 1
     except (OSError, ValueError, TypeError, KeyError, ImportError) as exc:

@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from PIL import Image, ImageDraw, ImageFont
 
 from preprocess import read_json, require, write_json
+from storyboard import STORYBOARD_NAME
 
 
 def file_hash(path):
@@ -66,7 +67,7 @@ def make_boards(group, rows, qa, root):
     return pages
 
 
-def review_frames(command, episode, qa, root, shots, orders, size, bible, refs):
+def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, *, storyboard_name=STORYBOARD_NAME):
     reference_signature = fingerprint(bible, sorted(file_hash(path) for path in refs))
     usage = defaultdict(list)
     for edition, order in orders.items():
@@ -98,11 +99,15 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs):
             a, b = outgoing["key"], incoming["key"]
             left, right = frame_files[a]["last"], frame_files[b]["first"]
             hashes = [frame_hashes[p.relative_to(episode).as_posix()] for p in (left, right)]
+            signature_inputs = [shot_signatures[a], shot_signatures[b], hashes]
+            reason = incoming.get("cut_reason")
+            if reason:
+                signature_inputs.append(reason)
             rows.append({
-                "id": f"{edition}/{a}/{b}", "sig": fingerprint(shot_signatures[a], shot_signatures[b], hashes),
+                "id": f"{edition}/{a}/{b}", "sig": fingerprint(*signature_inputs),
                 "left": (f"{a}  LAST", left), "right": (f"{b}  FIRST", right),
                 "context": {"from_scene": shots[a]["scene"], "to_scene": shots[b]["scene"],
-                            "transition": shots[b].get("continuity_break"), "from_script": outgoing["script"],
+                            "transition": shots[b].get("continuity_break"), "cut_reason": reason, "from_script": outgoing["script"],
                             "to_script": incoming["script"]},
             })
         groups[f"cuts-{edition}"] = rows
@@ -138,7 +143,7 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs):
     project = read_json(episode / "preprocess.json")
     receipt = {"status": "verified", "verified_at": datetime.now(timezone.utc).isoformat(),
                "author": project["author"], "title": project["title"], "keyframes_spec": project["keyframes_spec"],
-               "edit_lists": {e: project["editions"][e]["manifest"] for e in orders},
+               "edit_lists": {e: project["editions"][e]["manifest"] for e in orders}, "storyboard": storyboard_name,
                "visual_record": "qa/preprocess/review.json",
                "technical": {"unique_shots": len(shots), "image_count": len(frame_hashes), "size": list(size)},
                "visual": {"pair_reviews": len(shots), "cut_reviews": {e: len(o) - 1 for e, o in orders.items()}},

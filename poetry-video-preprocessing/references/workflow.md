@@ -40,6 +40,29 @@ python <K>/scripts/preprocess.py plan <episode>
 python <P>/scripts/check_consistency.py footwear <positive-visual-prompt.txt>
 ```
 
+## 分镜说明
+
+`plan` validates the scripts and edit lists, then writes `E/分镜说明.md` before images are generated. It lists the recitation edition and appreciation edition separately in playback order. Shots sharing a beat appear under the same verse or narration. Each shot has its own opening image, action and ending image. On `review` and `verify` the document is rebuilt from the inputs, with links to the available frame PNGs. The CLI and the verified handoff report its path in `storyboard`.
+
+For a new plan, write the creator-facing notes in Chinese in these three source files. Edit the sources to revise the generated document.
+
+- In `preprocess.json`, set `recitation_arc` to one sentence covering the change across the poem, for example “书生踏苔访园，叩门久候，抬眼见到墙头红杏，才想见墙内春色。”
+- In the keyframe spec, give each playable shot a `storyboard` object. The same notes serve both editions whenever they share the shot.
+
+```json
+{
+  "title": "久候抬眸",
+  "framing": "侧面近景，门板和书生的脸同框。",
+  "first": "书生的指节还贴着门板，目光停在门上。",
+  "action": "他等了一会儿，慢慢收手，朝墙头望去。",
+  "last": "手已放下，脸微仰，视线落在画面右上方。"
+}
+```
+
+- In each edition's edit manifest, add `cut_reason` to the incoming shot when it follows another one. For the branch close-up after the waiting shot, use `{"keyframe":"s05","beat":3,"cut_reason":"顺着书生抬起的目光切到墙头，揭晓他刚看见的红杏。"}`. A shared finale can have different reasons in the two edits.
+
+Earlier projects can run the same commands. Their existing framing, actions, continuity states and documented transitions populate the storyboard. Missing endpoint descriptions or cut reasons are marked “待补” so the creator can add them before handoff. If the episode already contains a handwritten `分镜说明.md`, the CLI keeps it and reports a separate generated file.
+
 ## Images and review
 
 Store original generations in `E/originals/`, references in `E/refs/` and delivery PNGs in `E/frames/<key>/first.png` and `last.png`. Preserve the original when conforming to the episode size. Copy hosted-engine temporary results to the shared episode directory before handoff.

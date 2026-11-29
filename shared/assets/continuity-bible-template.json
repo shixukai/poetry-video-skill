@@ -45,6 +45,7 @@
     "<vehicle e.g. boat>": {
       "kind": "vehicle",
       "lock": "<e.g. small weathered dark-wood sampan, single curved woven-bamboo canopy at mid-deck, one long oar at the stern, bow pointing screen-left>",
+      "occupants": "<required for active/moving vehicles unless unmanned_allowed=true: e.g. a period boatman in dark hemp tunic and bamboo hat working the long wooden stern oar, and a scholar passenger in muted travel robes seated by the bamboo canopy>",
       "aliases": ["<boat, sampan, skiff, 舟, 船>"],
       "forbid": ["<sailboat, raft, dragon boat>"]
     }

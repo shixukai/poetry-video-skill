@@ -1,4 +1,4 @@
 interface:
   display_name: "Poetry Video Preprocessing"
-  short_description: "Plan and review shot endpoints for both poetry video editions"
-  default_prompt: "Use $poetry-video-preprocessing to check a poem for duplicates, prepare both editions' first and last frames, and review the cuts."
+  short_description: "Storyboard both poetry editions and review their shot endpoints"
+  default_prompt: "Use $poetry-video-preprocessing to check a poem for duplicates, write its Chinese storyboard, prepare both editions' first and last frames, and review how the cuts carry the story."
