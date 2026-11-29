@@ -30,9 +30,9 @@ class StoryboardTests(unittest.TestCase):
         self.addCleanup(delivery.cleanup)
         self.delivery = Path(delivery.name)
         self.work = e / "work" / "poetry-previews"
-        self.env = {**os.environ, "POETRY_VIDEO_PREPROCESS_DIR": str(self.delivery),
+        base_env = {k: v for k, v in os.environ.items() if not k.startswith("POETRY_VIDEO_")}
+        self.env = {**base_env, "POETRY_VIDEO_PREPROCESS_DIR": str(self.delivery),
                     "POETRY_VIDEO_PREPROCESS_WORK_DIR": str(self.work)}
-        self.env.pop("POETRY_VIDEO_DELIVERY_ROOT", None)
         self.qa = e / "qa" / "preprocess"
         self.editions = {name: {"manifest": f"{name}.json", "voice_plan": f"{name}-text.json"}
                          for name in ("recitation", "appreciation")}
@@ -199,6 +199,9 @@ class StoryboardTests(unittest.TestCase):
                     plate.parent.mkdir(parents=True, exist_ok=True)
                     img.save(plate)
         self.cli("compose-finale")
+        self.approve_fixture_review()
+
+    def approve_fixture_review(self):
         self.cli("review")
         decisions = self.qa / "review.json"
         record = json.loads(decisions.read_text(encoding="utf-8"))
@@ -211,6 +214,356 @@ class StoryboardTests(unittest.TestCase):
             elif "text_image_observation" in row:
                 row["text_image_observation"] = "Fixture evidence for the assigned words."
         put(decisions, record)
+
+    def add_cast(self):
+        e = self.episode
+        bible = json.loads((e / "bible.json").read_text("utf-8"))
+        bible["characters"] = {cid: {"sheet": f"{cid}.png", "lock": "眉弓柔和，宽鼻尖与颊面简洁，发髻用宽束概括，穿宽袖布袍和软底布鞋。"}
+                               for cid in ("poet", "friend")}
+        put(e / "bible.json", bible)
+        Image.new("RGB", (1024, 576), "pink").save(e / "benchmark.png")
+        for name, color in (("poet", "gold"), ("friend", "blue")):
+            Image.new("RGB", (80, 110), color).save(e / f"{name}.png")
+        spec = json.loads((e / "spec.json").read_text("utf-8"))
+        spec.update(char_style_anchor="benchmark.png", char_style_source="频道已采用的人物定稿 A",
+                    character_style_sample="look up", character_style_face_box=[14, 18, 65, 82],
+                    out_dir=str(e / "generated"))
+        for shot in spec["shots"][1:3]:
+            shot.update(use_char=True, characters=["poet", "friend"])
+        put(e / "spec.json", spec)
+        return spec
+
+    def test_character_pilot_blocks_batch_before_submission(self):
+        spec = self.add_cast()
+        sample = self.episode / "frames/look up/first.png"
+        sample.parent.mkdir(parents=True)
+        Image.new("RGB", (128, 96), "green").save(sample)
+        good_source = spec.pop("char_style_source")
+        put(self.episode / "spec.json", spec)
+        self.assertIn("char_style_source", self.cli("character-style", expected=2)["detail"])
+        spec["char_style_source"] = good_source
+        spec["char_style_anchor"] = "anchor.png"
+        put(self.episode / "spec.json", spec)
+        self.assertIn("无人场景", self.cli("character-style", expected=2)["detail"])
+        spec["char_style_anchor"] = "benchmark.png"
+        spec["shots"][1]["use_char"] = False
+        put(self.episode / "spec.json", spec)
+        self.assertIn("use_char=false", self.cli("character-style", expected=2)["detail"])
+        del spec["shots"][1]["use_char"]  # The named cast also declares that this shot is occupied.
+        put(self.episode / "spec.json", spec)
+        gen = CHECK.parent / "gen_qwen21_keyframes.py"
+        args = [sys.executable, "-B", "-X", "utf8", str(gen), "--spec", str(self.episode / "spec.json")]
+        planned = subprocess.run([*args, "--only", "look up", "--dry-run"], cwd=self.episode, env=self.env,
+                                 capture_output=True, encoding="utf-8")
+        self.assertEqual(planned.returncode, 0, planned.stderr)
+        self.assertIn("benchmark.png", planned.stdout)
+        self.assertIn("friend.png", planned.stdout)
+        attempt = subprocess.run([*args, "--only", "detail", "--skip-lint"], cwd=self.episode, env=self.env,
+                                 capture_output=True, encoding="utf-8")
+        self.assertNotEqual(attempt.returncode, 0)
+        self.assertIn("Run character-style", attempt.stderr)
+        self.assertFalse((self.episode / "generated").exists())
+
+    def test_character_review_binds_the_pilot_supporting_cast_and_both_endpoints(self):
+        self.review_fixture(master=True)
+        old = self.cli("verify")
+        self.add_cast()
+        denied = self.cli("deliver", expected=2, extra=("--approved-preview", old["preview_id"]))
+        self.assertIn("character-style", denied["detail"])
+        self.assertFalse(list(self.delivery.iterdir()))
+
+        result = self.cli("character-style")
+        with Image.open(result["face_crop"]) as crop, Image.open(self.episode / "frames/look up/first.png") as first:
+            self.assertEqual(crop.size, (51, 64))
+            self.assertIsNone(ImageChops.difference(crop, first.crop((14, 18, 65, 82))).getbbox())
+        record = Path(result["record"])
+        proof = json.loads(record.read_text("utf-8"))
+        reading = {"result": "pass", "shape": "眉外侧一弯接入轮廓。", "surface": "侧光在颊部形成一块柔和亮面。"}
+        sheet_reading = {**reading, "closer_to": "channel_animation_anchor",
+                         "head_height_px": 120, "body_height_px": 720}
+        sample_reading = {**reading, "closer_to": "channel_animation_anchor"}
+        for key, row in proof["rows"].items():
+            if key != "sheet/friend/default":
+                row.update(sheet_reading if key.startswith("sheet/") else sample_reading)
+        put(record, proof)
+        self.assertIn("sheet/friend", self.cli("character-style", expected=2, extra=("--check",))["detail"])
+        proof["rows"]["sheet/friend/default"].update(sheet_reading)
+        proof["rows"]["sheet/friend/default"]["shape"] = "通过"
+        put(record, proof)
+        self.assertIn("shape", self.cli("character-style", expected=2, extra=("--check",))["detail"])
+        # Over-realistic 7.5-head body ratio is blocked mathematically even with pass prose.
+        proof["rows"]["sheet/friend/default"].update(sheet_reading, body_height_px=900)
+        put(record, proof)
+        self.assertIn("头身比", self.cli("character-style", expected=2, extra=("--check",))["detail"])
+        proof["rows"]["sheet/friend/default"].update(sheet_reading)
+        put(record, proof)
+        # Before creator confirmation, --check pauses with awaiting_creator_confirmation (exit code 1).
+        waiting = self.cli("character-style", expected=1, extra=("--check",))
+        self.assertEqual(waiting["status"], "awaiting_creator_confirmation")
+        confirmed = self.cli("character-style", extra=("--confirm-pilot", "--note", "确认3D国风动画试帧"))
+        self.assertEqual((confirmed["status"], confirmed["creator_confirmed"]), ("passed", True))
+        self.assertEqual(self.cli("character-style", extra=("--check",))["status"], "passed")
+
+        self.approve_fixture_review()  # All legacy scenery, text and cut observations already pass.
+        self.assertIn("character_style", self.cli("verify", expected=2)["detail"])
+        path = self.qa / "review.json"
+        review = json.loads(path.read_text("utf-8"))
+        for row in review["rows"]:
+            for cast in row.get("character_style", {}).values():
+                for observation in cast.values():
+                    observation.update(reading)
+        pair = next(row for row in review["rows"] if row["id"] == "shot/look up")
+        friend = pair["character_style"]["last"]["friend"]
+        friend.update(result="fail", surface="鬓发逐丝发亮，面颊像蜡。")
+        put(path, review)
+        self.assertIn("last/friend", self.cli("verify", expected=2)["detail"])
+        friend.update(reading)
+        put(path, review)
+        passed = self.cli("verify")
+        self.assertEqual(passed["visual"]["character_style"]["status"], "passed")
+        self.assertNotEqual(passed["preview_id"], old["preview_id"])
+        self.cli("deliver", extra=("--approved-preview", passed["preview_id"]))
+        delivered = self.cli("verify", episode=self.SLUG, extra=("--delivered",))
+        self.assertEqual(delivered["preview_id"], passed["preview_id"])
+
+        Image.new("RGB", (80, 110), "purple").save(self.episode / "friend.png")
+        self.assertIn("sheet/friend", self.cli("character-style", expected=2, extra=("--check",))["detail"])
+        self.cli("character-style")
+        rows = json.loads(record.read_text("utf-8"))["rows"]
+        self.assertEqual(rows["sheet/poet/default"]["result"], "pass")
+        self.assertEqual(rows["sheet/friend/default"]["result"], "pending")
+        self.assertEqual(rows["sample/look up"]["result"], "pending")
+
+    def test_anchor_seeding_hygiene_female_anchor_and_image_job_gates(self):
+        import hashlib
+
+        self.channel()
+        anchors_dir = self.episode / "_channel_anchors"
+        anchors_dir.mkdir(parents=True)
+        Image.new("RGB", (1280, 720), "teal").save(anchors_dir / "style_anchor.jpg")
+        Image.new("RGB", (1280, 720), "navy").save(anchors_dir / "char_style_anchor.jpg")
+        Image.new("RGB", (1280, 720), "plum").save(anchors_dir / "char_style_anchor_female.jpg")
+        Image.new("RGB", (1280, 400), "maroon").save(anchors_dir / "reject_cg_examples.jpg")
+        poisoned = self.episode / "poisoned_legacy.jpg"
+        Image.new("RGB", (1280, 720), "gray").save(poisoned)
+        poisoned_hash = hashlib.sha256(poisoned.read_bytes()).hexdigest()
+        put(anchors_dir / "anchors.json", {
+            "schema_version": "channel-anchors/1",
+            "char_style_anchor": {"file": "char_style_anchor.jpg", "source": "EP04 辛弃疾标准母版"},
+            "char_style_anchor_female": {"file": "char_style_anchor_female.jpg", "source": "EP04 女性标准母版"},
+            "style_anchor": {"file": "style_anchor.jpg", "source": "江南雾山无人场景母图"},
+            "review_reject_board": {"file": "reject_cg_examples.jpg"},
+            "rejected_legacy_anchors": [{"name": "old_cg_anchor", "sha256": poisoned_hash, "reason": "半写实CG旧母图"}],
+        })
+        self.env["POETRY_VIDEO_ANCHOR_DIR"] = str(anchors_dir)
+
+        # init automatically seeds all three canonical anchors from POETRY_VIDEO_ANCHOR_DIR
+        self.cli("dedup", episode="ep-anchors", extra=("--author", "辛弃疾", "--title", "青玉案·元夕"))
+        init = self.cli("init", episode="ep-anchors")
+        ws = self.work / "ep-anchors"
+        for key in ("style_anchor", "char_style_anchor", "char_style_anchor_female"):
+            self.assertEqual(init["seeded_anchors"][key], f"refs/{key}.jpg")
+            self.assertTrue((ws / f"refs/{key}.jpg").is_file())
+
+        # Now exercise image-job, female anchor selection, hygiene guards, 3-column boards, and batch lock
+        spec = self.add_cast()
+        bible = json.loads((self.episode / "bible.json").read_text("utf-8"))
+        bible["characters"]["friend"]["gender"] = "female"
+        put(self.episode / "bible.json", bible)
+        spec["char_style_anchor_female"] = str(anchors_dir / "char_style_anchor_female.jpg")
+        put(self.episode / "spec.json", spec)
+
+        # Reject low-res (<1024px) anchor
+        tiny = self.episode / "tiny_anchor.jpg"
+        Image.new("RGB", (472, 265), "beige").save(tiny)
+        spec["char_style_anchor"] = "tiny_anchor.jpg"
+        put(self.episode / "spec.json", spec)
+        self.assertIn("分辨率过低", self.cli("image-job", expected=2, extra=(
+            "--kind", "sheet", "--character", "poet", "--prompt", "中年唐代诗人三视图，平底布鞋。",
+        ))["detail"])
+
+        # Reject blacklisted legacy anchor hash
+        spec["char_style_anchor"] = str(poisoned)
+        put(self.episode / "spec.json", spec)
+        self.assertIn("已淘汰的旧母图", self.cli("image-job", expected=2, extra=(
+            "--kind", "sheet", "--character", "poet", "--prompt", "中年唐代诗人三视图，平底布鞋。",
+        ))["detail"])
+
+        # Restore valid benchmark: sheet jobs put the gender-appropriate anchor FIRST
+        spec["char_style_anchor"] = "benchmark.png"
+        put(self.episode / "spec.json", spec)
+        male_job = self.cli("image-job", extra=(
+            "--kind", "sheet", "--character", "poet", "--prompt", "中年宋代诗人三视图，宽袖布袍，平底布鞋。",
+        ))
+        self.assertTrue(male_job["refs"][0].endswith("benchmark.png"))
+        self.assertTrue(male_job["char_style_anchor_included"])
+        female_job = self.cli("image-job", extra=(
+            "--kind", "sheet", "--character", "friend", "--prompt", "南宋女子三视图，素色交领长裙，平底布鞋。",
+        ))
+        self.assertTrue(female_job["refs"][0].endswith("char_style_anchor_female.jpg"))
+
+        # Occupied batch frame is blocked before pilot confirmation
+        self.assertIn("character-style", self.cli("image-job", expected=2, extra=(
+            "--kind", "frame", "--shot", "detail", "--side", "first", "--prompt", "两人在柴门外对话。",
+        ))["detail"])
+
+        # Pilot job is allowed before batch confirmation and generates tiled cast+style board when max-refs=2
+        pilot_job = self.cli("image-job", extra=(
+            "--kind", "pilot", "--shot", "look up", "--side", "first", "--max-refs", "2",
+            "--prompt", "书生和女子在清晨光线下抬头望向杏花。",
+        ))
+        self.assertTrue(pilot_job["char_style_anchor_included"])
+        self.assertTrue(any("_cast_boards" in r for r in pilot_job["refs"]))
+
+        # Create pilot image, verify 3-column board with reject_cg_examples, confirm pilot, then batch frame passes
+        sample = self.episode / "frames/look up/first.png"
+        sample.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (128, 96), "green").save(sample)
+        cs = self.cli("character-style")
+        self.assertIsNotNone(cs["reject_board"])
+        with Image.open(self.qa / cs["boards"][0]) as board:
+            self.assertEqual(board.width, 640 * 3)
+        record = Path(cs["record"])
+        proof = json.loads(record.read_text("utf-8"))
+        for key, row in proof["rows"].items():
+            row.update(result="pass", shape="眉眼放大且眼睑立体。", surface="颊面温润哑光，发束整块分组。",
+                       closer_to="channel_animation_anchor")
+            if key.startswith("sheet/"):
+                row.update(head_height_px=120, body_height_px=720)
+        put(record, proof)
+        self.cli("character-style", extra=("--confirm-pilot",))
+        batch_job = self.cli("image-job", extra=(
+            "--kind", "frame", "--shot", "detail", "--side", "first",
+            "--prompt", "两人在墙边停留，柔和天光照亮面颊。",
+        ))
+        self.assertEqual(batch_job["status"], "ready")
+        self.assertTrue(batch_job["char_style_anchor_included"])
+        # Pure scenic frame omits character style anchors completely
+        scenic_job = self.cli("image-job", extra=(
+            "--kind", "frame", "--shot", "path", "--side", "first",
+            "--prompt", "清晨无人青苔小径与柴门远景。",
+        ))
+        self.assertFalse(scenic_job["char_style_anchor_included"])
+        self.assertFalse(any("benchmark" in r for r in scenic_job["refs"]))
+
+    def test_named_master_rejects_another_typography_tier_in_both_workflows(self):
+        sys.path.insert(0, str(CLI.parents[2] / "shared/scripts"))
+        from finale_template import check_handoff_finale
+
+        title = "无门关·平常是道"
+        lines = ["春有百花秋有月", "夏有凉风冬有雪", "若无闲事挂心头", "便是人间好时节"]
+        reference = {"file": "channel.mp4", "sha256": "1" * 64, "at_s": 1,
+                     "card": {"title": "定风波", "author": "宋·苏轼", "columns": ["词"] * 11}}
+        self.project.update(title=title, author="无门慧开", finale_reference=reference)
+        put(self.episode / "preprocess.json", self.project)
+        put(self.qa / "dedup.json", {"status": "clear", "title": title, "author": self.project["author"]})
+        for edition, config in self.editions.items():
+            poem = [{"text": line, "role": "poem", "beat": 1} for line in lines]
+            if edition == "appreciation":
+                first = "南宋的无门慧开说到平常心，先把四时风物摆在眼前。"
+                reading = "花和月谁都看得见，难得的是眼前有花，心里也有空处看它。"
+                poem.extend({"role": "narration", "text": s, "beat": 2} for s in (first, reading))
+                path = self.episode / config["manifest"]
+                manifest = json.loads(path.read_text("utf-8"))
+                manifest["appreciation_review"] = {
+                    "opening": {"who": "无门慧开", "when": "南宋", "why": "说到平常心"},
+                    "passages": [{"verse": "".join(lines), "beat": 2, "reading": reading}],
+                }
+                put(path, manifest)
+            put(self.episode / config["voice_plan"], {"jobs": [{"segments": poem}]})
+        detail = self.cli("plan", expected=2)["detail"]
+        for delta in ("title_px 53 vs 86", "verse_px 54 vs 36", "column_gap_px 40 vs 20", "character_gap_px 12 vs 7"):
+            self.assertIn(delta, detail)
+        with self.assertRaisesRegex(ValueError, "verse_px 54 vs 36"):
+            check_handoff_finale({"finale_reference": reference}, self.episode, {"title": title, "columns": lines},
+                                CLI.parents[2] / "shared/assets/fonts")
+
+    def test_named_master_requires_decoded_evidence_and_survives_delivery(self):
+        import shutil
+        sys.path.insert(0, str(CLI.parents[2] / "shared/scripts"))
+        from finale_raster import lettering
+        from finale_reference import decode_hold, hash_file, inspect_ink, inspect_reference
+        from finale_template import check_handoff_finale
+
+        self.review_fixture(master=True)
+        base = self.cli("verify")
+        self.assertEqual(base["visual"]["finale_typography"]["status"], "template_only")
+        title = self.project["title"]
+        flag = ("--match-finale", title)
+        denial = self.cli("deliver", expected=2, extra=("--approved-preview", base["preview_id"], *flag))
+        self.assertIn("missing from finale_reference", denial["detail"])
+        self.assertFalse(list(self.delivery.iterdir()))
+        self.assertIn("missing from finale_reference", self.cli("verify", expected=2, extra=flag)["detail"])
+        self.assertIn("missing from finale_reference", self.cli("verify", expected=2, extra=("--match-finale",))["detail"])
+        self.assertEqual(json.loads((self.qa / "handoff.json").read_text("utf-8"))["status"], "requires_verification")
+        master = self.episode / "reference.mp4"
+        Image.new("RGB", (1920, 1080), "black").save(self.episode / "ref0.png")
+        shutil.copyfile(self.episode / "frames/end/last.png", self.episode / "ref1.png")
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-framerate", "2", "-i", str(self.episode / "ref%d.png"),
+                        "-vf", "fps=30", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "1", str(master)], check=True)
+        card = base["visual"]["finale_cards"]["end"]
+        reference = {"file": master.name, "sha256": hash_file(master), "at_s": 0.5, "card": card}
+        self.project["finale_reference"] = reference
+        put(self.episode / "preprocess.json", self.project)
+        self.assertEqual(self.cli("plan")["finale_typography"]["status"], "reference_pending")
+        self.approve_fixture_review()
+        matched = self.cli("verify", extra=flag)
+        proof = matched["visual"]["finale_typography"]
+        self.assertEqual(proof["status"], "reference_verified")
+        self.assertEqual(set(proof["endpoints"]), {"frames/end/first.png", "frames/end/last.png"})
+        self.assertNotEqual(matched["preview_id"], base["preview_id"])
+        fonts = CLI.parents[2] / "shared/assets/fonts"
+        mask = lettering((1920, 1080), card, fonts, ink_mask=True)
+        actual = decode_hold(reference, self.episode)
+        for role, channel in (("title", "R"), ("verse", "G")):
+            missing_role = actual.copy()
+            missing_role.paste("white", mask.getchannel(channel).getbbox())
+            with self.assertRaisesRegex(ValueError, f"{role} lettering"):
+                inspect_ink(missing_role, mask, card)
+        with self.assertRaisesRegex(ValueError, "Decoded frame differs"):
+            inspect_reference({**reference, "at_s": 0}, self.episode, fonts)
+        for ref in ({**reference, "sha256": "0" * 64}, {**reference, "at_s": 50}):
+            with self.assertRaises(ValueError):
+                decode_hold(ref, self.episode)
+        self.assertIn("error", self.cli("deliver", expected=2, extra=("--approved-preview", base["preview_id"]))["status"])
+        package = self.cli("deliver", extra=("--approved-preview", matched["preview_id"], *flag))
+        folder = Path(package["episode_dir"])
+        self.cli("verify", episode=folder.name, extra=("--delivered", *flag))
+        self.cli("verify", episode=folder.name, expected=2, extra=("--delivered", "--match-finale", "另一首"))
+        manifest = {"shots": [{"keyframe": key} for key in matched["orders"]["recitation"]]}
+        self.assertEqual(check_handoff_finale(manifest, folder, card, fonts), proof)
+        with self.assertRaisesRegex(ValueError, "changed the named master"):
+            check_handoff_finale({**manifest, "finale_reference": {**reference, "at_s": 0}}, folder, card, fonts)
+        # Manual staging must validate both actual master hashes before writing into the review queue.
+        stage = CLI.parents[2] / "poetry-video-production/scripts/deliver_episode.py"
+        staged = self.episode / "review-queue"
+        other = self.episode / "second.mp4"
+        shutil.copyfile(master, other)
+        build_proof = {**proof, "encoded_master_sha256": hash_file(master),
+                       "encoded_hold": {**proof["evidence"], "at_s": reference["at_s"]}}
+        put(self.qa / "reference_cuts.json", {"finale_typography": build_proof})
+        cmd = [sys.executable, "-B", "-X", "utf8", str(stage), "stage", "--slug", folder.name, "--master", str(master),
+               "--extra-masters", str(other), "--qa-dir", str(self.qa), *flag]
+        def run_stage():
+            return subprocess.run(cmd, capture_output=True, encoding="utf-8",
+                                  env={**self.env, "POETRY_VIDEO_REVIEW_DIR": str(staged)}).returncode
+        self.assertEqual(run_stage(), 2)
+        self.assertFalse(staged.exists())
+        put(self.qa / "second_cuts.json", {"finale_typography": {**build_proof, "encoded_master_sha256": "0" * 64}})
+        self.assertEqual(run_stage(), 2)
+        self.assertFalse(staged.exists())
+        put(self.qa / "second_cuts.json", {"finale_typography": build_proof})
+        self.assertEqual(run_stage(), 0)
+        staged_receipt = json.loads((staged / folder.name / "delivery_receipt.json").read_text("utf-8"))
+        self.assertEqual(staged_receipt["finale_reference"]["sha256"], reference["sha256"])
+        receipt_path = folder / "qa/preprocess/handoff.json"
+        receipt = json.loads(receipt_path.read_text("utf-8"))
+        del receipt["visual"]["finale_typography"]
+        put(receipt_path, receipt)
+        self.assertIn("confirmed preview", self.cli("verify", episode=folder.name, expected=2,
+                                                    extra=("--delivered", *flag))["detail"])
+        with self.assertRaisesRegex(ValueError, "confirmed preview"):
+            check_handoff_finale(manifest, folder, card, fonts)
 
     def test_card_columns_must_match_the_complete_script_in_order(self):
         path = self.episode / "recitation.json"

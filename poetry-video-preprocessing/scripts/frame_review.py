@@ -2,29 +2,18 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from collections import defaultdict
 from datetime import datetime, timezone
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+import continuity
+from character_style import pending_reading, require_endpoints
+from episode_standards import fingerprint, hash_file as file_hash
 
 from finale_card import cached_layer, plate_path
 from finale_template import template_digest
 from preprocess import read_json, require, write_json
 from storyboard import STORYBOARD_NAME
-
-
-def file_hash(path):
-    sha = hashlib.sha256()
-    with path.open("rb") as stream:
-        for buf in iter(lambda: stream.read(1 << 20), b""):
-            sha.update(buf)
-    return sha.hexdigest()
-
-
-def fingerprint(*values):
-    data = json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
 def check_image(path, size):
@@ -48,24 +37,29 @@ def board_font(root):
         return ImageFont.load_default()
 
 
-def make_boards(group, rows, qa, root, anchor=None):
-    width, height, heading, rows_per_page = 448, 252, 32, 4
+def make_boards(group, rows, qa, root, anchor=None, *, width=448, anchor_label="Channel style reference"):
+    height, heading, rows_per_page = width * 9 // 16, 32, 4
     pages = []
     font = board_font(root)
+    has_third = any("third" in row for row in rows)
+    columns = 3 if (anchor or has_third) else 2
     for start in range(0, len(rows), rows_per_page):
         batch = rows[start:start + rows_per_page]
-        page = Image.new("RGB", ((3 if anchor else 2) * width, (height + heading) * len(batch)), "#20252a")
+        page = Image.new("RGB", (columns * width, (height + heading) * len(batch)), "#20252a")
         draw = ImageDraw.Draw(page)
         for pos, row in enumerate(batch):
             top = pos * (height + heading)
             images = [row["left"], row["right"]]
             if anchor:
-                images.insert(0, ("Channel style reference", anchor))
+                images.insert(0, (anchor_label, anchor))
+            elif "third" in row:
+                images.append(row["third"])
             for side, (label, path) in enumerate(images):
                 left = side * width
                 draw.text((left + 8, top + 4), label, font=font, fill="#f6f3ea")
                 with Image.open(path) as im:
-                    page.paste(im.convert("RGB").resize((width, height), Image.Resampling.LANCZOS), (left, top + heading))
+                    tile = ImageOps.contain(im.convert("RGB"), (width, height), Image.Resampling.LANCZOS)
+                    page.paste(tile, (left + (width - tile.width) // 2, top + heading + (height - tile.height) // 2))
         name = f"{group}-{start // rows_per_page + 1:02d}.jpg"
         page.save(qa / name, quality=90)
         pages.append(name)
@@ -109,11 +103,13 @@ def make_overview(target, project, shots, orders, root):
     return target.name
 
 
-def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, *, storyboard_name=STORYBOARD_NAME):
+def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, *, storyboard_name=STORYBOARD_NAME,
+                  character_lock):
     reference_signature = fingerprint(bible, sorted(file_hash(path) for path in refs))
     project = read_json(episode / "preprocess.json")
     spec_path = episode / project["keyframes_spec"]
-    anchor = spec_path.parent / read_json(spec_path)["style_anchor"]
+    spec = read_json(spec_path)
+    anchor = spec_path.parent / spec["style_anchor"]
     recipes = {}
     lettering_pixels = set()
     usage = defaultdict(list)
@@ -135,6 +131,9 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
                 f"{key}: identical endpoint pixels; provide the intended motion or document a deliberate hold")
         frame_files[key] = files
         shot_signatures[key] = fingerprint(shot, usage[key], reference_signature)
+        cast = continuity.shot_characters(shot, bible)
+        if cast:
+            shot_signatures[key] = fingerprint(shot_signatures[key], character_lock["signature"])
         card_context = {}
         if key in cards:
             recipe = template_digest(cards[key], size, root.parent / "shared/assets/fonts")
@@ -163,6 +162,9 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
             shot_signatures[key] = fingerprint(shot_signatures[key], cards[key], plate_hashes, recipe)
             card_context = {"finale_card": cards[key], "matches_clean_plate": blank,
                             "off_template": off_style if layer is not None else list(files)}
+            if project.get("finale_reference") is not None:
+                card_context["finale_reference"] = project["finale_reference"]
+                shot_signatures[key] = fingerprint(shot_signatures[key], project["finale_reference"])
         elif shot.get("storyboard", {}).get("text_cue"):
             notes = shot["storyboard"]
             card_context = {"text_cue": notes["text_cue"], "visual_evidence": notes["visual_evidence"]}
@@ -170,7 +172,8 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
             "id": f"shot/{key}", "sig": fingerprint(shot_signatures[key], pixels),
             "left": (f"{key}  FIRST", files["first"]), "right": (f"{key}  LAST", files["last"]),
             "context": {"scene": shot["scene"], "action": shot.get("action"), "entry": shot.get("entry_state", {}),
-                        "exit": shot.get("exit_state", {}), "script": usage[key], **card_context},
+                        "exit": shot.get("exit_state", {}), "script": usage[key],
+                        **({"characters": cast} if cast else {}), **card_context},
         })
     if command == "verify":
         require(len(lettering_pixels) == 1, "Both editions must share the same rendered finale lettering")
@@ -202,6 +205,10 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
     expected_ids = {row["id"] for row in expected}
     if command == "review":
         decisions, pages = [], {}
+        occupied = [row for row in groups["pairs"] if row["context"].get("characters")]
+        if occupied:
+            pages["character-frames"] = make_boards("character-frames", occupied, qa, root,
+                        spec_path.parent / spec["char_style_anchor"], width=640, anchor_label="频道人物母图")
         for group, rows in groups.items():
             pages[group] = make_boards(group, rows, qa, root, anchor if group == "pairs" else None)
             for row in rows:
@@ -212,6 +219,9 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
                                   "result": prior.get("result", "pending"), "observation": prior.get("observation", "")})
                 if group == "pairs":
                     decisions[-1]["style_observation"] = prior.get("style_observation", "")
+                if cast := row["context"].get("characters"):
+                    decisions[-1]["character_style"] = prior.get("character_style") or {
+                        side: {cid: pending_reading() for cid in cast} for side in ("first", "last")}
                 if "finale_card" in row["context"]:
                     decisions[-1]["full_text_readable"] = prior.get("full_text_readable", {"first": "pending", "last": "pending"})
                 elif group == "pairs":
@@ -224,6 +234,8 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
     for row in expected:
         decision = old[row["id"]]
         observation = decision.get("observation")
+        if cast := row["context"].get("characters"):
+            require_endpoints(decision.get("character_style"), cast, row["id"])
         if row["id"].startswith("shot/"):
             style = decision.get("style_observation")
             require(isinstance(style, str) and style.strip(),
@@ -249,4 +261,6 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
                           "finale_text": {key: {side: frame_hashes[f"frames/{key}/{side}.png"] for side in ("first", "last")}
                                           for key in cards}},
                "orders": {e: [r["key"] for r in order] for e, order in orders.items()}, "sha256": frame_hashes}
+    if character_lock["status"] == "passed":
+        receipt["visual"]["character_style"] = character_lock
     return receipt

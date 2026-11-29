@@ -1,4 +1,4 @@
-"""Standard preprocessing pipeline: dedup, init, plan, compose-finale, review, verify, deliver and audit.
+"""Standard preprocessing pipeline: dedup, init, plan, character-style, compose-finale, review, verify, deliver and audit.
 
 Every command except ``deliver`` writes only to the local episode workspace. The configured
 preprocessing folder is read-only until a creator-confirmed ``deliver`` promotes one complete,
@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -17,7 +18,8 @@ from tempfile import NamedTemporaryFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
 from appreciation import beat_number, check_appreciation, edition_segments, script_by_beat
-from channel_storage import PREPROCESS_DIR, PREPROCESS_WORK_DIR, exclusive_file_lock, resolve_storage, user_environment_value
+from channel_storage import (PREPROCESS_DIR, PREPROCESS_WORK_DIR, exclusive_file_lock, resolve_channel_anchors,
+                             resolve_storage, user_environment_value)
 from episode_standards import EDIT_FILES, EDITIONS, MASTER_SIZE, OVERVIEW_NAME, TRANSFER_PREFIX, plan_card, verse_characters
 from poem_index import episode_slug, match_poem, parse_slug_author_title
 
@@ -34,8 +36,8 @@ STANDARD_INPUTS = {
                  for edition in EDITIONS},
 }
 STANDARD_DIRS = ("script", "cuts", "refs/plates", "prompts", "originals", "frames", "qa/preprocess")
-OK_STATUSES = ("clear", "initialized", "planned", "composed", "awaiting_visual_review", "verified",
-               "verified_local", "delivered", "already_delivered", "clean")
+OK_STATUSES = ("clear", "initialized", "planned", "ready", "not_required", "passed", "composed",
+               "awaiting_visual_review", "verified", "verified_local", "delivered", "already_delivered", "clean")
 
 
 def read_json(path):
@@ -253,9 +255,29 @@ def initialize(episode):
         write_json(config_path, {"author": receipt["author"], "title": receipt["title"], "size": list(MASTER_SIZE),
                                  "recitation_arc": "", **STANDARD_INPUTS})
     config = read_json(config_path)
+    anchors = resolve_channel_anchors()
+    seeded_anchors = {}
+    for key, rel_dest in (
+        ("style_anchor", "refs/style_anchor.jpg"),
+        ("char_style_anchor", "refs/char_style_anchor.jpg"),
+        ("char_style_anchor_female", "refs/char_style_anchor_female.jpg"),
+    ):
+        src = anchors.get(key)
+        dst = episode / rel_dest
+        if src and src.is_file():
+            if not dst.exists():
+                shutil.copy2(src, dst)
+            seeded_anchors[key] = rel_dest
+    if anchors.get("char_style_source"):
+        seeded_anchors["char_style_source"] = anchors["char_style_source"]
+    if anchors.get("char_style_source_female"):
+        seeded_anchors["char_style_source_female"] = anchors["char_style_source_female"]
+    if anchors.get("review_reject_board"):
+        seeded_anchors["review_reject_board"] = str(anchors["review_reject_board"])
     templates = Path(__file__).resolve().parents[2] / "shared" / "assets"
     return {"status": "initialized", "created": created, "standard_name": receipt.get("standard_name"),
             "config": config_path.name, "nonstandard_inputs": nonstandard_inputs(config),
+            "seeded_anchors": seeded_anchors,
             "author_next": {
                 config["keyframes_spec"]: str(templates / "keyframes-spec-template.json"),
                 "continuity_bible.json": str(templates / "continuity-bible-template.json"),
@@ -282,6 +304,9 @@ def nonstandard_inputs(config):
 def edition_plan(edition, config, episode, shots, project):
     manifest_path = episode / config["manifest"]
     manifest = read_json(manifest_path)
+    if "finale_reference" in manifest:
+        require(manifest["finale_reference"] == project.get("finale_reference"),
+                f"{edition}: declare the same named finale_reference in the episode's preprocess.json")
     voice_path = (episode / config["voice_plan"] if config.get("voice_plan")
                   else manifest_path.parent / manifest["voice_plan_json"])
     segments = edition_segments(read_json(voice_path))
@@ -335,7 +360,7 @@ def load_plan(episode, check_files, *, config=None):
     spec_path = episode / config["keyframes_spec"]
     spec, bible, bible_path = continuity.load_spec_and_bible(spec_path)
     require(bible and spec.get("style_anchor"), "The continuity bible and channel style reference are required")
-    for field in ("style_anchor", "char_sheet"):
+    for field in ("style_anchor", "char_style_anchor", "char_style_anchor_female", "char_sheet"):
         if spec.get(field):
             spec[field] = str((spec_path.parent / spec[field]).resolve())
     shots = {}
@@ -372,6 +397,12 @@ def load_plan(episode, check_files, *, config=None):
     require(all(type(n) is int and n > 0 for n in (width, height)) and width * 9 == height * 16,
             "Use a positive 16:9 delivery size")
     refs = {Path(spec[field]) for field in ("style_anchor", "char_sheet") if spec.get(field)}
+    for key in used:
+        shot = shots[key]
+        for cid in continuity.shot_characters(shot, bible):
+            sheet = continuity.character_sheet_for(cid, bible, bible_path, None, continuity.char_state_id(shot, cid))
+            if sheet:
+                refs.add(sheet)
     for entity in [*bible.get("characters", {}).values(), *bible.get("items", {}).values()]:
         if entity.get("sheet"):
             refs.add(bible_path.parent / entity["sheet"])
@@ -388,9 +419,10 @@ def load_plan(episode, check_files, *, config=None):
     return {k: shot for k, shot in shots.items() if k in used}, orders, (width, height), bible, refs
 
 
-def process_project(command, episode, root, *, read_only=False):
+def process_project(command, episode, root, *, read_only=False, requested_master=None):
     """plan, compose-finale, review and verify on a local workspace (verify may be read-only)."""
     from storyboard import missing_storyboard_fields, render_storyboard, storyboard_path
+    from finale_reference import assess_typography, inspect_candidate_frames, inspect_reference, require_master
 
     qa = episode / QA_DIR
     receipt = episode / LOCAL_RECEIPT
@@ -399,11 +431,22 @@ def process_project(command, episode, root, *, read_only=False):
         write_json(receipt, {"status": "requires_verification"})
     project = read_json(episode / "preprocess.json")
     shots, orders, size, bible, refs = load_plan(episode, command not in ("plan", "compose-finale"), config=project)
+    reference = project.get("finale_reference")
+    card = next(iter(orders.values()))[-1]["finale_card"]
+    try:
+        assessment = assess_typography(card, reference)
+        require_master(assessment, requested_master)
+    except ValueError as exc:
+        if not read_only and command == "verify":
+            write_json(receipt, {"status": "requires_verification",
+                                 "finale_typography": {"status": "blocked", "reason": str(exc)}})
+        raise
+    fonts = root.parent / "shared" / "assets" / "fonts"
     if command == "compose-finale":
         from finale_card import compose
 
-        frames = compose(episode, shots, orders, size, root.parent / "shared" / "assets" / "fonts")
-        return {"status": "composed", "frames": frames}
+        frames = compose(episode, shots, orders, size, fonts)
+        return {"status": "composed", "frames": frames, "finale_typography": assessment}
     storyboard = storyboard_path(episode)
     rendered = render_storyboard(episode, project, shots, orders)
     missing_fields = missing_storyboard_fields(project, shots, orders)
@@ -415,16 +458,34 @@ def process_project(command, episode, root, *, read_only=False):
         return {"status": "planned", "unique_shots": len(shots), "required_images": 2 * len(shots),
                 "orders": {e: [{"key": r["key"], "beat": r["beat"]} for r in rows] for e, rows in orders.items()},
                 "storyboard": storyboard.name, "nonstandard_inputs": nonstandard_inputs(project),
+                "finale_typography": assessment,
                 "missing_storyboard_fields": missing_fields}
     from frame_review import make_overview, review_frames
 
+    from character_style import character_style
+    character_lock = character_style(episode, episode / project["keyframes_spec"], root)
+    require(character_lock["status"] in ("passed", "not_required"),
+            character_lock.get("detail") or "Character style pilot requires creator confirmation before review or verify.")
     report = review_frames(command, episode, qa, root, shots, orders, size, bible, refs,
-                           storyboard_name=storyboard.name)
+                           storyboard_name=storyboard.name, character_lock=character_lock)
     report["storyboard"] = storyboard.name
+    if command == "review":
+        report["finale_typography"] = assessment
     if command == "verify":
         from episode_delivery import preview_files, preview_id
 
-        report["preview_id"] = preview_id(report, preview_files(episode, report))
+        if reference is not None:
+            require(tuple(size) == MASTER_SIZE, "Named-master typography requires native 1920 x 1080 endpoints")
+            evidence = inspect_reference(reference, episode, fonts)
+            paths = {f"frames/{key}/{side}.png": episode / "frames" / key / f"{side}.png"
+                     for key, pair in report["visual"]["finale_text"].items() for side in pair}
+            endpoints = inspect_candidate_frames(card, paths, fonts)
+            assessment = {**assessment, "status": "reference_verified", "evidence": evidence, "endpoints": endpoints}
+        report["visual"]["finale_typography"] = assessment
+        files = preview_files(episode, report)
+        report["preview_id"] = preview_id(report, files)
+        if reference is not None:
+            report["files_sha256"] = files
         report["status"] = "verified_local"
         report["delivery_status"] = "pending"
         report["standard_name"] = episode_slug(project["author"], project["title"])
@@ -442,12 +503,42 @@ def process_project(command, episode, root, *, read_only=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("dedup", "init", "plan", "compose-finale", "review", "verify", "deliver", "audit"):
+    for name in ("dedup", "init", "plan", "image-job", "character-style", "compose-finale", "review", "verify", "deliver", "audit"):
         p = sub.add_parser(name)
         if name != "audit":
             p.add_argument("episode", type=Path,
                            help="Local episode name under the work root, or a local workspace path")
         p.add_argument("--production", type=Path, help="Optional explicit path to the production skill")
+        if name == "image-job":
+            p.add_argument("--kind", required=True, choices=("sheet", "scene-master", "pilot", "frame"),
+                           help="Generation job type: sheet, scene-master, pilot or frame")
+            prompt_group = p.add_mutually_exclusive_group(required=True)
+            prompt_group.add_argument("--prompt", help="Positive visual prompt text")
+            prompt_group.add_argument("--prompt-file", type=Path, help="UTF-8 text file containing the positive visual prompt")
+            p.add_argument("--shot", help="Shot key (required for scene-master, pilot and frame)")
+            p.add_argument("--side", default="first", choices=("first", "last"), help="Frame endpoint (default: first)")
+            p.add_argument("--character", help="Character ID in continuity_bible.json (required for sheet)")
+            p.add_argument("--char-state", default="default", help="Character costume/age state (default: default)")
+            p.add_argument("--prev", help="Optional preceding approved frame '<shot_key>/<first|last>'")
+            p.add_argument("--extra-ref", action="append", default=[], help="Optional extra approved reference image path")
+            p.add_argument("--name", help="Optional custom prompt log name")
+            p.add_argument("--target", help="Optional destination image path relative to the episode workspace")
+            p.add_argument("--max-refs", type=int, default=4,
+                           help="Maximum reference slots (default: 4); tiles char_style_anchor + cast sheets when exceeded")
+            p.add_argument("--include-scenic-light", action="store_true",
+                           help="On sheet jobs, optionally append style_anchor as a secondary ambient light reference")
+            p.add_argument("--no-auto-prefix", action="store_true",
+                           help="Do not auto-prepend CHAR_STYLE_PREFIX on character jobs")
+        if name == "character-style":
+            mode = p.add_mutually_exclusive_group()
+            mode.add_argument("--check", action="store_true",
+                              help="Require visual pass, head-to-body ratio <= 6.6 and creator pilot confirmation")
+            mode.add_argument("--confirm-pilot", action="store_true",
+                              help="Record the creator's explicit confirmation of the current character sheets and scene-lit pilot")
+            p.add_argument("--note", default="", help="Optional creator confirmation note for --confirm-pilot")
+        if name in ("verify", "deliver"):
+            p.add_argument("--match-finale", nargs="?", const="", metavar="TITLE",
+                           help="Require the named master's fully revealed title and verse typography")
         if name == "verify":
             p.add_argument("--delivered", action="store_true",
                            help="Check the delivered package of this name in the preprocessing folder, read-only")
@@ -484,16 +575,56 @@ def main():
                 report = deduplicate(args, episode, root)
         elif args.command == "init":
             report = initialize(episode)
+        elif args.command == "image-job":
+            from image_job import prepare_image_job
+
+            project = read_json(episode / "preprocess.json")
+            require_clear_dedup(episode, project)
+            prompt_text = (args.prompt_file.read_text(encoding="utf-8-sig")
+                           if args.prompt_file else args.prompt)
+            report = prepare_image_job(
+                episode,
+                root,
+                kind=args.kind,
+                prompt_text=prompt_text,
+                shot_key=args.shot,
+                side=args.side,
+                character=args.character,
+                char_state=args.char_state,
+                prev_token=args.prev,
+                extra_refs=args.extra_ref,
+                name=args.name,
+                target=args.target,
+                max_refs=args.max_refs,
+                include_scenic_light=args.include_scenic_light,
+                auto_prefix=not args.no_auto_prefix,
+            )
+        elif args.command == "character-style":
+            from character_style import character_style
+
+            project = read_json(episode / "preprocess.json")
+            require_clear_dedup(episode, project)
+            report = character_style(
+                episode,
+                episode / project["keyframes_spec"],
+                root,
+                prepare=not (args.check or args.confirm_pilot),
+                confirm_pilot=args.confirm_pilot,
+                confirm_note=args.note,
+            )
         elif args.command == "deliver":
             from episode_delivery import deliver
 
-            report = deliver(episode, root, approved_preview=args.approved_preview, replace=args.replace)
+            report = deliver(episode, root, approved_preview=args.approved_preview, replace=args.replace,
+                             requested_master=args.match_finale)
         elif args.command == "verify" and shared:
             from episode_delivery import check_package
+            from finale_reference import require_master
 
             report = check_package(episode)
+            require_master(report["visual"].get("finale_typography", {}), args.match_finale)
         else:
-            report = process_project(args.command, episode, root)
+            report = process_project(args.command, episode, root, requested_master=getattr(args, "match_finale", None))
         print(json.dumps({"episode_dir": str(episode), **report}, ensure_ascii=False, indent=2))
         return 0 if report["status"] in OK_STATUSES else 1
     except (OSError, ValueError, TypeError, KeyError, ImportError) as exc:

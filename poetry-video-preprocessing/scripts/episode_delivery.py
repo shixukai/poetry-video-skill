@@ -14,9 +14,10 @@ from pathlib import Path
 from tempfile import mkdtemp
 
 from episode_standards import (EDIT_FILES, EDITIONS, FRAME_SIDES, HANDOFF_FORMAT, HANDOFF_RECEIPT, MASTER_SIZE,
-                               STORYBOARD_NAME, TRANSFER_PREFIX, frame_file, is_os_metadata, package_files)
-from frame_review import check_image, file_hash, fingerprint
+                               STORYBOARD_NAME, TRANSFER_PREFIX, frame_file, is_os_metadata, package_files, preview_id)
+from frame_review import check_image, file_hash
 from finale_template import template_digest
+from finale_reference import checked_record
 from poem_index import episode_slug
 from preprocess import (DELIVERY_RECORD, LOCAL_RECEIPT, check_folder_name, in_preprocess_root, preprocess_root,
                         preprocessing_matches, process_project, read_json, require, write_json)
@@ -78,10 +79,6 @@ def preview_files(episode, report):
     return {name: file_hash(episode_file(episode, original)) for name, original in package_sources(report).items()}
 
 
-def preview_id(report, files):
-    return fingerprint(report["author"], report["title"], report["orders"], files)
-
-
 def check_package(folder, *, strict=False):
     """Read-only verification of one standard package. Returns its receipt; raises on any deviation."""
     receipt_path = folder / HANDOFF_RECEIPT
@@ -124,6 +121,11 @@ def check_package(folder, *, strict=False):
     for key, card in visual["finale_cards"].items():
         require(template_digest(card, MASTER_SIZE, FONTS) == visual["finale_template_sha256"][key],
                 f"The shared finale template or fonts changed after {key} was approved. Re-export from the workspace.")
+        assessment = checked_record(card, visual.get("finale_typography"))
+    if assessment["status"] == "reference_verified":
+        require(set(assessment["endpoints"]) == {frame_file(key, side) for key in finales for side in FRAME_SIDES},
+                "Named-master typography evidence must cover every approved finale endpoint")
+    visual.setdefault("finale_typography", assessment)
     for edition, name in EDIT_FILES.items():
         shots = read_json(actual[name])["shots"]
         require([row["keyframe"] for row in shots] == orders[edition] and shots[-1].get("span") == "finale",
@@ -149,7 +151,7 @@ def transfer_folder(root, report):
             report["cleanup_pending"] = str(temporary)
 
 
-def deliver(source, production, *, approved_preview, replace=False):
+def deliver(source, production, *, approved_preview, replace=False, requested_master=None):
     """Copy the confirmed local preview, as a standard package, to ``<preprocessing>/<作者>_<诗题>/``."""
     require(source.is_dir(), f"Local workspace not found: {source}")
     require(not in_preprocess_root(source), "Deliver from a local workspace outside the preprocessing folder")
@@ -160,7 +162,7 @@ def deliver(source, production, *, approved_preview, replace=False):
     require(receipt["preview_id"] == approved_preview,
             "This is not the preview the creator confirmed. Show the current local preview and obtain confirmation.")
     # Re-run every check without writing, so nothing changed since the creator looked at it.
-    verified = process_project("verify", source, production, read_only=True)
+    verified = process_project("verify", source, production, read_only=True, requested_master=requested_master)
     files = preview_files(source, verified)
     require(verified["preview_id"] == approved_preview == preview_id(verified, files),
             "The local preview changed after confirmation. Verify, show the new version and confirm again.")

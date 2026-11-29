@@ -36,6 +36,7 @@ import io
 import json
 import mimetypes
 import os
+import subprocess
 import sys
 import time
 import urllib.error
@@ -46,7 +47,10 @@ from pathlib import Path
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
+import channel_storage  # noqa: E402
 import continuity as cont  # noqa: E402
+from episode_standards import hash_file as sha256_file  # noqa: E402
 
 
 PROFILES = {
@@ -228,6 +232,17 @@ def run_prompt(base_url: str, token: str | None, graph: dict, timeout: int = 420
     raise TimeoutError(f"Timed out waiting for {pid}")
 
 
+def preprocessing_episode(spec_path: Path) -> Path | None:
+    path = spec_path.resolve()
+    for parent in path.parents:
+        project = parent / "preprocess.json"
+        if project.is_file():
+            registered = cont.load_json(project).get("keyframes_spec")
+            if registered and (parent / registered).resolve() == path:
+                return parent
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--spec", required=True, type=Path, help="JSON spec with style_anchor, char_sheet, out_dir, shots[]")
@@ -258,10 +273,12 @@ def main() -> int:
     spec, bible, bible_path = cont.load_spec_and_bible(args.spec)
     if args.coverage_only and bible is None:
         ap.error("--coverage-only needs a continuity_bible to identify the scene masters")
-    out_dir = Path(spec["out_dir"])
-    style_anchor = Path(spec["style_anchor"])
+    episode = preprocessing_episode(args.spec)
+    base = args.spec.parent if episode else Path.cwd()
+    out_dir = base / spec["out_dir"]
+    style_anchor = base / spec["style_anchor"]
     char_style_anchor = cont.resolve_path(args.spec.parent, spec.get("char_style_anchor"))
-    char_sheet = Path(spec["char_sheet"]) if spec.get("char_sheet") else None
+    char_sheet = cont.resolve_path(base, spec.get("char_sheet"))
     negative = spec.get(
         "negative_prompt",
         "text, watermark, signature, logo, 2d flat cartoon, heavy dark shadows, neon teal orange, "
@@ -295,33 +312,62 @@ def main() -> int:
         coverage = [s for s in rest if s["key"] not in masters]
         shots = coverage if args.coverage_only else boot + [s for s in rest if s["key"] in masters] + coverage
 
+    character_shots = [s for s in shots if s.get("use_char") or s.get("use_char_style_anchor")]
+    if character_shots and (not char_style_anchor or (not args.dry_run and not char_style_anchor.is_file())):
+        ap.error("Character images require char_style_anchor from an approved Guofeng animation character reference.")
+    rejected_anchors = channel_storage.resolve_channel_anchors()["rejected_legacy_hashes"]
+    for label, candidate in (("style_anchor", style_anchor), ("char_style_anchor", char_style_anchor)):
+        if candidate and candidate.is_file():
+            hit = rejected_anchors.get(sha256_file(candidate))
+            if hit:
+                ap.error(f"{label} uses blacklisted legacy anchor '{hit['name']}': {hit['reason']}")
+    # Only the selected scene-lit pilot and bootstrap sheets may be made before this preprocessing gate.
+    batch = any(s.get("continuity", True) and s["key"] != spec.get("character_style_sample") for s in character_shots)
+    if episode and batch and not args.dry_run:
+        checker = Path(__file__).resolve().parents[2] / "poetry-video-preprocessing/scripts/preprocess.py"
+        checked = subprocess.run([sys.executable, "-B", "-X", "utf8", str(checker),
+                                  "character-style", str(episode), "--check"], capture_output=True, encoding="utf-8")
+        if checked.returncode:
+            ap.error(checked.stdout.strip() or checked.stderr.strip())
+        if json.loads(checked.stdout)["status"] != "passed":
+            ap.error("An occupied batch requires a reviewed character pilot.")
+
     def plan(shot: dict) -> tuple[str, list[tuple[Path, str]]]:
         if cont.uses_continuity(shot, bible):
             refs = cont.shot_reference_plan(shot, bible, bible_path, style_anchor=style_anchor,
-                                            spec_char_sheet=char_sheet, keyframes_dir=out_dir)
+                                            spec_char_sheet=char_sheet, keyframes_dir=out_dir,
+                                            char_style_anchor=char_style_anchor)
             refs = fit_refs(refs, max(2, args.max_refs), tmp_dir, shot["key"])
             return cont.compose_keyframe_prompt(shot, bible, [r for _, r in refs]), refs
-        # Legacy / bootstrap path: style anchor (+ optional char_style_anchor or char_sheet).
-        refs = [(style_anchor, "the film's rendering style, lighting and lens reference")]
+        # On character sheet bootstraps (use_char_style_anchor without an existing sheet), put
+        # char_style_anchor FIRST as image_1 so stylized 3D animated sculpting dominates over scenery.
         prompt_text = shot["prompt"]
-        if shot.get("use_char_style_anchor"):
-            if char_style_anchor is None:
-                raise SystemExit(
-                    f"{shot['key']}: use_char_style_anchor=true but spec has no char_style_anchor."
-                )
-            refs.append((
-                char_style_anchor,
-                "the channel's stylized 3D animated character sculpting benchmark - match ONLY its "
-                "6.0-6.5 head animated proportions, simplified smooth facial planes, softly enlarged "
-                "expressive eyes, sculpted hair tufts, and matte porcelain-clay shading while creating "
-                "a brand-new identity, face, age, and dynasty costume",
-            ))
-            if "image_2" not in prompt_text.lower():
-                prompt_text = f"{prompt_text.rstrip('. ')}. {cont.roles_sentence([r for _, r in refs])}"
+        if shot.get("use_char_style_anchor") and not shot["use_char"]:
+            refs = [
+                (
+                    char_style_anchor,
+                    "the channel's stylized 3D animated character sculpting benchmark - match ONLY its "
+                    "5.8-6.3 head animated proportions, simplified smooth 3D facial planes, noticeably enlarged "
+                    "expressive eyes with sculpted eyelids, grouped solid hair/beard locks and matte porcelain-clay "
+                    "shading. Use the assigned identity, age and costume",
+                ),
+                (style_anchor, "the film's soft ambient lighting and color-harmony reference only (never override character sculpting)"),
+            ]
+            prompt_text = f"{cont.animated_character_prompt(prompt_text).rstrip('. ')}. {cont.roles_sentence([r for _, r in refs])}"
+            return prompt_text, refs
+        refs = [(style_anchor, "the film's rendering style, lighting and lens reference")]
         if shot["use_char"]:
             if char_sheet is None:
                 raise SystemExit(f"{shot['key']}: use_char=true but spec has no char_sheet (text-only character shots are banned).")
-            refs.append((char_sheet, "character sheet"))
+            refs.append((char_sheet, "the depicted person's identity, age and costume"))
+            refs.append((
+                char_style_anchor,
+                "the channel's stylized 3D animated character sculpting benchmark - match ONLY its "
+                "5.8-6.3 head animated proportions, simplified smooth 3D facial planes, noticeably enlarged "
+                "expressive eyes with sculpted eyelids, grouped solid hair/beard locks and matte porcelain-clay "
+                "shading. Use the assigned identity and costume",
+            ))
+            prompt_text = f"{cont.animated_character_prompt(prompt_text).rstrip('. ')}. {cont.roles_sentence([r for _, r in refs])}"
         return prompt_text, refs
 
     tmp_dir = out_dir.parent / "_qwen21_refs"
@@ -357,7 +403,8 @@ def main() -> int:
         t0 = time.time()
         seed = int(s.get("seed", 108200 + orig_index[s["key"]])) + args.seed_offset
         prompt, refs = plan(s)
-        issues = cont.footwear_issues(s["key"], prompt) + cont.character_style_issues(s["key"], prompt)
+        issues = cont.footwear_issues(s["key"], prompt) + cont.character_style_issues(
+            s["key"], prompt, character=bool(s.get("use_char") or s.get("use_char_style_anchor")))
         if issues:
             ap.error(issues[0])
         if args.dry_run:

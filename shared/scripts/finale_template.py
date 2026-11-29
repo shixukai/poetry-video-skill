@@ -5,7 +5,7 @@ import hashlib
 import json
 from html import escape
 
-from episode_standards import MASTER_SIZE, find_preprocess_handoff
+from episode_standards import MASTER_SIZE, find_preprocess_handoff, preview_id
 from screen_typography import FONT_FACES, column_title_px, font_css, glyph, seal_layout, title_parts, type_css
 
 
@@ -17,9 +17,13 @@ def column_metrics(count):
     return 20, 7
 
 
+def finale_ink(dark_theme):
+    return "#f4efe2" if dark_theme else "#182024"
+
+
 def finale_css(full_poem):
     fp_dark = bool(full_poem.get("dark_theme", False))
-    fp_ink = "#f4efe2" if fp_dark else "#182024"
+    fp_ink = finale_ink(fp_dark)
     fp_sub = "#d4d9dc" if fp_dark else "#3b4644"
     fp_shadow = "0 2px 18px rgba(8, 12, 18, 0.85)" if fp_dark else "0 0 22px rgba(252, 246, 232, 0.92), 0 1px 4px rgba(255, 250, 238, 0.72)"
     fp_veil_bg = (
@@ -139,17 +143,33 @@ def template_digest(card, size, fonts):
 
 def check_handoff_finale(manifest, manifest_dir, card, fonts):
     """When importing a storyboard, compare the actual production recipe to its approved one."""
+    from finale_reference import assess_typography, checked_record
+
+    assessment = assess_typography(card, manifest.get("finale_reference"))
     receipt = find_preprocess_handoff(manifest, manifest_dir)
     if receipt is None:
-        return
+        return assessment
     record = json.loads(receipt.read_text(encoding="utf-8-sig"))
     if record.get("status") not in ("verified", "verified_local"):
         raise ValueError(f"The preprocessing handoff requires verification: {receipt}")
     if tuple(record.get("technical", {}).get("size", [])) != MASTER_SIZE:
         raise ValueError(f"The preprocessing handoff uses a different master canvas: {receipt}")
+    if "files_sha256" in record and preview_id(record, record["files_sha256"]) != record.get("preview_id"):
+        raise ValueError(f"The preprocessing handoff differs from its confirmed preview: {receipt}")
     keys = [shot.get("keyframe") for shot in manifest["shots"]]
     if not keys or keys not in record.get("orders", {}).values():
         raise ValueError(f"Production shot order differs from the approved preprocessing edit lists: {receipt}")
     expected = record.get("visual", {}).get("finale_template_sha256", {}).get(keys[-1])
     if expected != template_digest(card, MASTER_SIZE, fonts):
         raise ValueError(f"The production finale differs from the approved storyboard template, fonts or text: {receipt}")
+    stored = checked_record(card, record.get("visual", {}).get("finale_typography"))
+    if stored["status"] == "reference_verified":
+        if "files_sha256" not in record:
+            raise ValueError(f"The named-master evidence is missing its preview fingerprint: {receipt}")
+        if "finale_reference" in manifest and manifest["finale_reference"] != stored["reference"]:
+            raise ValueError(f"Production changed the named master from the approved typography comparison: {receipt}")
+        for side in ("first", "last"):
+            if f"frames/{keys[-1]}/{side}.png" not in stored["endpoints"]:
+                raise ValueError(f"The approved typography comparison is missing the {side} endpoint: {receipt}")
+        return stored
+    return assessment

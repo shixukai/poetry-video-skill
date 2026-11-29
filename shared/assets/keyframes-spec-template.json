@@ -1,8 +1,9 @@
 {
   "_notes": [
     "Input for poetry-video-production/scripts/gen_qwen21_keyframes.py --spec. List shots in PLAY ORDER (continuity states are checked in this order).",
-    "style_anchor is the channel's character-free 3D Guofeng frame (image_1 for every shot); keep it in the channel workspace, not in the skill.",
-    "char_style_anchor (optional, channel workspace) is an approved stylized 3D animated character sheet used ONLY when bootstrapping a new poet's turnaround sheet (continuity=false, use_char=false, use_char_style_anchor=true) to lock 6.0-6.5 head Pixar-grade / Light Chaser sculpting proportions without copying identity or costume.",
+    "style_anchor is the channel's character-free 3D Guofeng frame seeded from _channel_anchors/style_anchor.jpg (keep it in the channel anchor folder or local refs/, never in the skill).",
+    "For occupied images, char_style_anchor is the creator-approved channel character master seeded from _channel_anchors/char_style_anchor.jpg (EP04 Xin Qiji, >=1024px wide); for female cast members also seed char_style_anchor_female.jpg (EP04 female elements) and set gender='female' in continuity_bible.json. Pure scenery omits these references.",
+    "For preprocessing episodes with characters, identify the accepted image in char_style_source. Set character_style_sample to a face-readable shot key. Prepare sheets/pilot/frames via preprocess.py image-job. After the pilot first.png exists, set character_style_face_box to [left, top, right, bottom], run character-style, measure full-body head/body heights, show the 3-column board to the creator, and run character-style --confirm-pilot before batch generation.",
     "continuity_bible (relative to this file or absolute) locks sets, costumes, props and vehicles: shared/assets/continuity-bible-template.json, shared/references/continuity-bible.md.",
     "Continuity shots: scene (bible scene id), use_char, optional characters/char_state/scene_state, items (bible item ids visible in frame), framing, action (what happens - never re-describe locked objects), seed. The script composes the prompt and attaches style anchor + character sheet + approved scene master + object sheet.",
     "derive=true (coverage of the same set): the approved scene master becomes image_1 and is re-framed - strongest background/set lock. ref_shots: extra approved keyframes to match (e.g. reverse angle).",
@@ -13,7 +14,11 @@
     "use_char=true shots also attach the character sheet; scenic shots must set use_char=false.",
     "Keys starting with _ are ignored by the script."
   ],
-  "style_anchor": "<channel_dir>/style_anchor.jpg",
+  "style_anchor": "refs/style_anchor.jpg",
+  "char_style_anchor": "refs/char_style_anchor.jpg",
+  "char_style_anchor_female": "refs/char_style_anchor_female.jpg",
+  "char_style_source": "已发布 EP04_辛弃疾_青玉案元夕 原始角色三视图（char_sheet_xinqiji.jpg）",
+  "character_style_sample": "kf02_<scene>_medium",
   "char_sheet": "<episode_dir>/char_sheet_<poet>.jpg",
   "continuity_bible": "continuity_bible.json",
   "out_dir": "<episode_dir>/keyframes",

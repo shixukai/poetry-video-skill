@@ -3,71 +3,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import shutil
-import subprocess
 import sys
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import NamedTemporaryFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
 from episode_standards import MASTER_SIZE, plan_card, verse_characters
 from finale_template import still_document, template_digest
+from finale_raster import chromium, lettering
 
 
 def plate_path(episode, shot, side):
     name = shot.get("background_plates", {}).get(side, f"refs/plates/{shot['key']}/{side}.png")
     return episode / name
-
-
-def chromium():
-    override = os.environ.get("POETRY_VIDEO_CHROMIUM")
-    if override:
-        executable = shutil.which(override)
-        if executable:
-            return executable
-        raise ValueError(f"Cannot open POETRY_VIDEO_CHROMIUM: {override}")
-    for name in ("chrome-headless-shell", "chromium", "chromium-browser", "google-chrome", "chrome", "msedge"):
-        if executable := shutil.which(name):
-            return executable
-    roots = [os.environ.get(var) for var in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
-    locations = [Path(root) / name for root in roots if root for name in
-                 ("Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe")]
-    locations += [Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
-                  Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")]
-    for path in locations:
-        if path.is_file():
-            return str(path)
-    raise ValueError("The channel HTML renderer needs Chrome, Edge or Chromium to compose a new card. "
-                     "Set POETRY_VIDEO_CHROMIUM to an installed executable.")
-
-
-def lettering(size, card, fonts):
-    """Capture the film's fully revealed transparent overlay on its native 1920 × 1080 grid."""
-    from PIL import Image
-
-    browser = chromium()
-    with TemporaryDirectory(prefix="poetry-finale-", ignore_cleanup_errors=True) as tmp:
-        scratch = Path(tmp).resolve()
-        page, png = scratch / "card.html", scratch / "text.png"
-        page.write_text(still_document(card, fonts.resolve().as_uri()), encoding="utf-8")
-        args = [browser, "--headless", "--disable-gpu", "--no-first-run", "--disable-extensions",
-                "--disable-background-networking", "--disable-default-apps", "--no-default-browser-check",
-                "--hide-scrollbars", "--force-device-scale-factor=1", "--default-background-color=00000000",
-                "--allow-file-access-from-files", "--virtual-time-budget=6000", f"--window-size={MASTER_SIZE[0]},{MASTER_SIZE[1]}",
-                f"--user-data-dir={scratch / 'profile'}", f"--screenshot={png}", page.as_uri()]
-        try:
-            proc = subprocess.run(args, capture_output=True, timeout=60)
-        except subprocess.TimeoutExpired as exc:
-            raise ValueError("The local browser timed out rendering the channel finale") from exc
-        if proc.returncode or not png.is_file():
-            raise ValueError("The local browser could not render the channel finale: "
-                             + proc.stderr.decode(errors="replace")[-500:])
-        with Image.open(png) as screenshot:
-            layer = screenshot.convert("RGBA")
-        if layer.size != MASTER_SIZE or layer.getchannel("A").getextrema()[1] != 255:
-            raise ValueError("The finale was not rendered at 1920 × 1080 with loaded fonts and visible lettering")
-        return layer if layer.size == tuple(size) else layer.resize(size, Image.Resampling.LANCZOS)
 
 
 def cached_layer(episode, key, size, recipe):

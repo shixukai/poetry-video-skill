@@ -27,10 +27,10 @@ SCENE_ENV_FIELDS = ("time_of_day", "weather", "light")
 SCENE_STATE_FIELDS = SCENE_ENV_FIELDS + ("palette",)
 STYLE_PREFIX = "Light Chaser theatrical stylized 3D Guofeng animated feature film still"
 CHAR_STYLE_PREFIX = (
-    "Light Chaser theatrical stylized 3D Guofeng animated feature film still, "
-    "Pixar-grade stylized 3D character sculpting with 6.2-head animated proportions, "
-    "simplified smooth facial planes, softly enlarged expressive animated eyes, "
-    "and matte porcelain-clay subsurface skin"
+    "Pixar / Light Chaser theatrical stylized 3D Guofeng animated feature film still, "
+    "6.2-head animated proportions, simplified smooth sculpted 3D facial planes, "
+    "noticeably enlarged expressive animated eyes with thick sculpted eyelids, "
+    "hair grouped into broad sculpted masses, warm matte porcelain-clay skin with continuous soft 3D volume wrapping around rounded cheeks"
 )
 # Locks are injected verbatim into LTX I2V prompts, so they must obey the I2V prompt discipline
 # (motion-and-layout.md): no overlay/hardware words and no negated nouns (they bleed in at CFG 1.0).
@@ -44,12 +44,22 @@ WOODEN_FOOTWEAR = re.compile(
     re.IGNORECASE,
 )
 REALISTIC_STYLE_TRIGGERS = re.compile(
-    r"真人写实|实拍照片|写实游戏|次时代写实|毛孔细节|写实皮肤|写实人脸|写实古装"
-    r"|\b(?:photorealistic|photo[- ]?realistic|hyper[- ]?realistic|ultra[- ]?realistic"
+    r"真人写实|实拍照片|写实游戏|次[世时]代(?:写实)?|毛孔细节|写实皮肤|写实人脸|写实古装|写实肌理"
+    r"|游戏\s*CG|网游捏脸|古装\s*CG|仙侠\s*CG|国风\s*CG|唯美\s*CG|蜡像皮肤|细碎胡茬"
+    r"|根根分明的(?:发丝|胡须)|扫描(?:人脸|皮肤)|照片微距|实拍微距"
+    r"|\b(?:PBR[- ]?skin|scanned[- ]?(?:face|skin)|strand[- ]by[- ]strand[- ](?:hair|beard)|individual[- ]+(?:hair|beard)[- ]+strands?)\b"
+    r"|\b(?:photorealistic|photo[- ]?realistic|photoreal|hyper[- ]?realistic|ultra[- ]?realistic"
     r"|semi[- ]?realistic|live[- ]?action|dslr|photograph(?:y|ic)?|real[- ]?human"
-    r"|human[- ]?actor|unreal[- ]?engine|ue[45]|metahuman|game[- ]?cg|wuxia[- ]?game"
-    r"|skin[- ]?pores|realistic[- ]?(?:skin|face|jaw|eyes|beard|hair|proportions)"
-    r"|7\.5[- ]?head|8[- ]?head)\b",
+    r"|human[- ]?actor|unreal[- ]?engine|ue[45]|metahuman|game[- ]?cg|wuxia[- ]?game|3d[- ]?game|cinematic[- ]?cg"
+    r"|octane[- ]?render|arnold[- ]?render|v-?ray|real[- ]?cloth[- ]?folds|realistic[- ]?anatomy"
+    r"|skin[- ]?(?:pores|roughness)|weathered[- ]?skin|realistic[- ]?(?:skin|face|jaw|eyes|beard|hair|proportions)"
+    r"|7(?:\.0|\.5)?[- ]?head|8[- ]?head)\b",
+    re.IGNORECASE,
+)
+FLAT_CHARACTER_RENDERING = re.compile(
+    r"(?:颜料|平涂色块|硬边色块)(?:塑出|画出|拼出|拼成)(?:一[张个颗])?(?:脸|人脸|头|五官)"
+    r"|(?:脸部|人脸|五官|面部)(?:用|以|采用)(?:硬边色块|平涂色块|矢量平涂)"
+    r"|\bflat[- ](?:vector|gouache|cel[- ]shaded)[- ](?:face|portrait|character)\b",
     re.IGNORECASE,
 )
 VEHICLE_OCCUPANT_RE = re.compile(
@@ -72,7 +82,7 @@ def footwear_issues(where: str, positive_visual_text: str) -> list[str]:
     return []
 
 
-def character_style_issues(where: str, positive_visual_text: str) -> list[str]:
+def character_style_issues(where: str, positive_visual_text: str, *, character: bool = False) -> list[str]:
     match = REALISTIC_STYLE_TRIGGERS.search(positive_visual_text)
     if match:
         return [
@@ -80,7 +90,21 @@ def character_style_issues(where: str, positive_visual_text: str) -> list[str]:
             "describe positive stylized 3D animated film sculpting instead (6.0-6.5 head proportions, "
             "simplified smooth facial planes, softly enlarged animated eyes, matte porcelain-clay skin)"
         ]
+    if character:
+        flat = FLAT_CHARACTER_RENDERING.search(positive_visual_text)
+        if flat:
+            return [f"{where}: '{flat.group()}' directs the character toward flat illustration. "
+                    "Describe facial volume and light wrapping around the lids, nose or cheek."]
+        shape = r"(?:simplified|sculpted|expressive|grouped|exaggerated|graphic).{0,35}(?:face|facial|plane|brow|eye|hair|silhouette|shape)|概括|块面|眉眼|成组|剪影"
+        surface = r"\bmatte\b|broad (?:light|shadow|shapes of light)|哑光|大色块|明暗块|大块明暗"
+        if not (re.search(shape, positive_visual_text, re.I) and re.search(surface, positive_visual_text, re.I)):
+            return [f"{where}: character prompts need visible animated shape and surface cues "
+                    "(for example simplified facial planes, grouped hair and warm matte skin)"]
     return []
+
+
+def animated_character_prompt(body: str) -> str:
+    return body if CHAR_STYLE_PREFIX in body else f"{CHAR_STYLE_PREFIX}. {body}"
 
 
 # ---------------------------------------------------------------- loading
@@ -101,7 +125,10 @@ def load_spec_and_bible(spec_path: str | Path, bible_override: str | Path | None
     spec_path = Path(spec_path)
     spec = load_json(spec_path)
     for shot in spec.get("shots", []):
-        shot.setdefault("use_char", bool(spec.get("char_sheet")))
+        named_cast = shot.get("characters") or shot.get("character")
+        if named_cast and shot.get("use_char") is False:
+            raise ValueError(f"{shot.get('key')}: listed characters conflict with use_char=false")
+        shot.setdefault("use_char", bool(named_cast or spec.get("char_sheet")))
     ref = bible_override or spec.get("continuity_bible")
     if not ref:
         return spec, None, None
@@ -232,9 +259,12 @@ def item_sheets_for(shot: dict, bible: dict, bible_path: Path | None) -> list[Pa
     return sheets
 
 
-def character_sheet_for(cid: str, bible: dict, bible_path: Path | None, spec_char_sheet: Path | None) -> Path | None:
+def character_sheet_for(cid: str, bible: dict, bible_path: Path | None, spec_char_sheet: Path | None,
+                        state_id: str = "default") -> Path | None:
     ch = (bible.get("characters") or {}).get(cid) or {}
-    return bible_file(bible, bible_path, ch.get("sheet")) if ch.get("sheet") else spec_char_sheet
+    state = (ch.get("states") or {}).get(state_id)
+    variant = state.get("sheet") if isinstance(state, dict) else None
+    return bible_file(bible, bible_path, variant or ch.get("sheet")) or spec_char_sheet
 
 
 def scene_master_key(shot: dict, bible: dict) -> str | None:
@@ -249,6 +279,7 @@ def shot_reference_plan(
     style_anchor: Path,
     spec_char_sheet: Path | None,
     keyframes_dir: Path,
+    char_style_anchor: Path | None = None,
 ) -> list[tuple[Path, str]]:
     """Ordered (path, role) references for one continuity shot.
 
@@ -271,12 +302,15 @@ def shot_reference_plan(
     if shot.get("use_char") and not characters:
         raise ValueError(f"{shot['key']}: a character shot must identify a character in the bible")
     for cid in characters:
-        sheet = character_sheet_for(cid, bible, bible_path, spec_char_sheet)
+        sheet = character_sheet_for(cid, bible, bible_path, spec_char_sheet, char_state_id(shot, cid))
         if sheet is None:
             raise ValueError(f"{shot['key']}: character {cid} needs an approved sheet")
         label = (bible["characters"].get(cid) or {}).get("label", cid)
         refs.append((sheet, f"the character sheet of {label} - same face, hair, beard, headwear, costume "
                             f"cut and colors"))
+    if characters and char_style_anchor and all(p.resolve() != char_style_anchor.resolve() for p, _ in refs):
+        refs.append((char_style_anchor, "the approved Guofeng animation character style: match its simplified "
+                                        "facial planes, grouped hair and matte shading; keep each cast member's identity"))
     if master_path is not None and not is_master and not derive:
         refs.append((master_path, "the approved master frame of this scene - keep the identical set geography, "
                                   "background landmarks, objects and lighting direction"))
@@ -297,10 +331,13 @@ def roles_sentence(roles: list[str]) -> str:
 def compose_keyframe_prompt(shot: dict, bible: dict, roles: list[str]) -> str:
     body = shot.get("prompt")
     entry = state_description(shot, "entry_state")
+    characters = shot_characters(shot, bible)
     if not body:
-        prefix = CHAR_STYLE_PREFIX if shot_characters(shot, bible) else STYLE_PREFIX
+        prefix = CHAR_STYLE_PREFIX if characters else STYLE_PREFIX
         lead = ", ".join(x for x in (prefix, shot.get("framing", "").strip()) if x)
         body = lead if entry else f"{lead}, {shot['action'].strip()}"
+    elif characters:
+        body = animated_character_prompt(body)
     if entry:
         body = f"{body.rstrip('. ')}. At the opening instant, {entry}"
     return (f"{body.rstrip('. ')}. Continuity lock - {continuity_clause(shot, bible)}. "
@@ -490,9 +527,9 @@ def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, chec
             if cid not in chars:
                 issues.append(f"{k}: unknown character '{cid}'")
                 continue
-            if not (chars[cid].get("sheet") or spec.get("char_sheet")):
-                issues.append(f"{k}: no approved character sheet specified for {cid}")
             cst = char_state_id(s, cid)
+            if not (spec.get("char_sheet") or character_sheet_for(cid, bible, bible_path, None, cst)):
+                issues.append(f"{k}: no approved character sheet specified for {cid}")
             if cst != "default" and cst not in (chars[cid].get("states") or {}):
                 issues.append(f"{k}: unknown char_state '{cst}' for {cid}")
             if cid in prev_char_state and prev_char_state[cid] != cst and not brk:
@@ -591,11 +628,14 @@ def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, chec
         for cid, ch in chars.items():
             if ch.get("sheet"):
                 files[f"char_sheet:{cid}"] = bool(bible_file(bible, bible_path, ch["sheet"]).is_file())
+            for sid, state in (ch.get("states") or {}).items():
+                if isinstance(state, dict) and state.get("sheet"):
+                    files[f"char_sheet:{cid}:{sid}"] = bible_file(bible, bible_path, state["sheet"]).is_file()
         for iid, it in items.items():
             if it.get("sheet"):
                 files[f"item_sheet:{iid}"] = bool(bible_file(bible, bible_path, it["sheet"]).is_file())
         base_dir = bible_path.parent if bible_path else Path(".")
-        for name in ("style_anchor", "char_style_anchor", "char_sheet"):
+        for name in ("style_anchor", "char_style_anchor", "char_style_anchor_female", "char_sheet"):
             if spec.get(name):
                 resolved = resolve_path(base_dir, str(spec[name]))
                 files[name] = bool(resolved and resolved.is_file())

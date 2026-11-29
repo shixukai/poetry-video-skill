@@ -1,15 +1,18 @@
 """Resolve the channel's storage areas for all three skills."""
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 from typing import Any
 
 
 ROOT = "POETRY_VIDEO_DELIVERY_ROOT"
+ANCHOR_DIR = "POETRY_VIDEO_ANCHOR_DIR"
 PREPROCESS_DIR = "POETRY_VIDEO_PREPROCESS_DIR"
 # Local preprocessing workspaces. Never inside the shared preprocessing folder.
 PREPROCESS_WORK_DIR = "POETRY_VIDEO_PREPROCESS_WORK_DIR"
 AREAS = {
+    "anchor_dir": (ANCHOR_DIR, "_channel_anchors"),
     "preprocess_dir": (PREPROCESS_DIR, "预处理"),
     "review_dir": ("POETRY_VIDEO_REVIEW_DIR", "待评审"),
     "publish_dir": ("POETRY_VIDEO_PUBLISH_DIR", "待发布"),
@@ -17,6 +20,22 @@ AREAS = {
     "export_dir": ("POETRY_VIDEO_EXPORT_DIR", "exports"),
 }
 DELIVERY_DIRS = (ROOT, *(AREAS[key][0] for key in ("review_dir", "publish_dir", "archive_dir")))
+# Known poisoned legacy anchors (low-res EP05 semi-realistic CG thumbnail, EP05 1080p CG sheet,
+# and near-photorealistic macro rainy bamboo) that caused repeated CG style drift.
+BUILTIN_REJECTED_LEGACY_ANCHORS = {
+    "b69c297cdbc2366e5ce98613b0694bb6007bdfe931e3be9bf19b71232a9d6e90": {
+        "name": "legacy_ep05_libai_472px_thumbnail",
+        "reason": "淘汰的 472x265 EP05 半写实 7.5 头身 CG 缩略图，禁止用作人物画风母图。",
+    },
+    "b8d6da895cc9abc3896aa4b0a92740c6dcd4a0f3d26a306905232bff3214cb0a": {
+        "name": "legacy_ep05_libai_1080p_sheet",
+        "reason": "淘汰的 EP05 偏写实 7.5 头身仙侠 CG 三视图，禁止用作频道人物画风母图。",
+    },
+    "a5f5eedb0390188cfb8fb46956e83fd1214348034e2c3058e95e99b97d0d181b": {
+        "name": "legacy_macro_bamboo_style_anchor",
+        "reason": "淘汰的近似照片微距雨竹图，易将人物材质反拉向 UE5 写实 PBR；请改用频道权威无人场景母图。",
+    },
+}
 
 
 def _saved_windows_paths(names):
@@ -74,6 +93,71 @@ def resolve_storage(publish_hint: Path | None = None) -> dict[str, Any]:
 def status_paths(storage):
     names = {"delivery_root": ROOT, **{key: name for key, (name, _) in AREAS.items()}}
     return {name: str(storage[key]) if storage[key] is not None else None for key, name in names.items()}
+
+
+def resolve_channel_anchors(storage: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Locate the shared channel anchor pack (_channel_anchors/anchors.json) if accessible."""
+    rejected = dict(BUILTIN_REJECTED_LEGACY_ANCHORS)
+    anchor_dir = (storage or resolve_storage()).get("anchor_dir")
+    result: dict[str, Any] = {
+        "anchor_dir": anchor_dir,
+        "manifest_path": None,
+        "manifest": None,
+        "char_style_anchor": None,
+        "char_style_source": None,
+        "char_style_anchor_female": None,
+        "char_style_source_female": None,
+        "style_anchor": None,
+        "review_reject_board": None,
+        "rejected_legacy_hashes": rejected,
+    }
+    if not anchor_dir or not anchor_dir.is_dir():
+        return result
+    manifest_path = anchor_dir / "anchors.json"
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            manifest = None
+        if isinstance(manifest, dict):
+            result["manifest_path"] = manifest_path
+            result["manifest"] = manifest
+            for item in manifest.get("rejected_legacy_anchors") or []:
+                digest = item.get("sha256") if isinstance(item, dict) else None
+                if isinstance(digest, str) and digest.strip():
+                    rejected[digest.strip().lower()] = {
+                        "name": str(item.get("name") or "legacy_anchor"),
+                        "reason": str(item.get("reason") or "淘汰旧母图"),
+                    }
+            for key, default_name in (
+                ("char_style_anchor", "char_style_anchor.jpg"),
+                ("char_style_anchor_female", "char_style_anchor_female.jpg"),
+                ("style_anchor", "style_anchor.jpg"),
+                ("review_reject_board", "reject_cg_examples.jpg"),
+            ):
+                entry = manifest.get(key)
+                filename = entry.get("file") if isinstance(entry, dict) else default_name
+                if isinstance(filename, str) and filename.strip():
+                    candidate = anchor_dir / filename
+                    if candidate.is_file():
+                        result[key] = candidate
+            char_entry = manifest.get("char_style_anchor")
+            if isinstance(char_entry, dict) and isinstance(char_entry.get("source"), str):
+                result["char_style_source"] = char_entry["source"].strip()
+            female_entry = manifest.get("char_style_anchor_female")
+            if isinstance(female_entry, dict) and isinstance(female_entry.get("source"), str):
+                result["char_style_source_female"] = female_entry["source"].strip()
+    for key, default_name in (
+        ("char_style_anchor", "char_style_anchor.jpg"),
+        ("char_style_anchor_female", "char_style_anchor_female.jpg"),
+        ("style_anchor", "style_anchor.jpg"),
+        ("review_reject_board", "reject_cg_examples.jpg"),
+    ):
+        if result[key] is None:
+            candidate = anchor_dir / default_name
+            if candidate.is_file():
+                result[key] = candidate
+    return result
 
 
 def episode_transfer_paths(source: Path, destination: Path, slug: str) -> tuple[Path, Path]:

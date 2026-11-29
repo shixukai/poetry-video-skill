@@ -43,12 +43,28 @@ def frame_file(key, side):
     return f"frames/{key}/{side}.png"
 
 
+def fingerprint(*values):
+    data = json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
 def hash_file(path):
     with path.open("rb") as source:
         digest = hashlib.sha256()
         for block in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def preview_id(report, files):
+    inputs = (report["author"], report["title"], report["orders"], files)
+    visual = report.get("visual", {})
+    assessment = visual.get("finale_typography", {})
+    if assessment.get("reference") is not None:
+        inputs += (assessment,)
+    if "character_style" in visual:
+        inputs += (visual["character_style"],)
+    return fingerprint(*inputs)
 
 
 def package_files(keys):
@@ -103,6 +119,8 @@ def plan_card(segments, layout, project):
         layout = {"columns": columns}
     if not isinstance(layout, dict):
         raise ValueError("full_poem_finale must be an object")
+    if "finale_reference" in layout:
+        raise ValueError("Declare finale_reference at the top level of preprocess.json or the production manifest")
     columns = layout.get("columns")
     if not isinstance(columns, list) or not columns or not all(isinstance(c, str) and verse_characters(c) for c in columns):
         raise ValueError("full_poem_finale.columns must contain every verse line in reading order")

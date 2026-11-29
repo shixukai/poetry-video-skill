@@ -13,12 +13,14 @@
   "characters": {
     "poet": {
       "label": "the poet",
+      "gender": "male",
       "sheet": "char_sheet_<poet>.jpg",
-      "lock": "<age> scholar, <face shape, eyebrows, eyes>, <beard cut and color>, <hair and headwear>, <outer robe cut, color and material>, <inner collar color>, <belt / sash and pendant>, <period footwear, e.g. dark cloth shoes with a thin continuous stitched fabric sole>",
+      "lock": "<depicted age, build, face shape, eyebrows, eyes, hair and beard shared across this character's appearances>",
       "states": {
-        "default": "",
+        "default": "<period clothing for the depicted role and activity, with headwear, collar, shoulders, waist and footwear>",
         "<state_id e.g. cape_off>": {
-          "text": "<what is visibly different, e.g. straw rain cape taken off and folded over the left forearm>",
+          "text": "<the complete outfit for this state, including visible layers and footwear>",
+          "sheet": "<approved sheet for this outfit, relative to this bible>",
           "removes": ["<item id e.g. straw_cape>"],
           "adds": []
         }

@@ -820,7 +820,7 @@ def cmd_style_prompt(args: argparse.Namespace) -> int:
     for filename in args.inputs:
         path = Path(filename)
         try:
-            issues.extend(check(str(path), path.read_text(encoding="utf-8-sig")))
+            issues.extend(check(str(path), path.read_text(encoding="utf-8-sig"), character=args.character))
         except (OSError, UnicodeError) as exc:
             issues.append(f"{path}: {exc}")
     print(json.dumps({"status": "failed" if issues else "passed", "issues": issues}, ensure_ascii=False, indent=2))
@@ -864,6 +864,7 @@ def cmd_continuity_sheet(args: argparse.Namespace) -> int:
 
     groups: list[tuple[str, list[tuple[Any, str, bool]]]] = []
     missing = [k for k, p in kf.items() if not p.is_file()]
+    fallback_sheet = Path(spec["char_sheet"]) if spec.get("char_sheet") else None
     for sid, sc in (bible.get("scenes") or {}).items():
         ss = [s for s in shots if s["scene"] == sid]
         if not ss:
@@ -879,19 +880,24 @@ def cmd_continuity_sheet(args: argparse.Namespace) -> int:
         if len(ss) < 2:
             continue
         sheet = c.bible_file(bible, bible_path, it.get("sheet") or (bible.get("item_sheet") if it.get("kind") in c.SHEET_KINDS else None))
-        ref_label = "REF object sheet"
+        ref_cells = [(sheet, "REF object sheet", True)] if sheet else []
         if sheet is None and it.get("owner"):  # costume pieces are locked by the owner's character sheet
-            sheet = c.character_sheet_for(it["owner"], bible, bible_path, Path(spec["char_sheet"]) if spec.get("char_sheet") else None)
-            ref_label = "REF character sheet"
-        cells = ([(sheet, ref_label, True)] if sheet else []) + [(kf[s["key"]], label(s), False) for s in ss]
+            owner = it["owner"]
+            for state in dict.fromkeys(c.char_state_id(s, owner) for s in ss):
+                ref = c.character_sheet_for(owner, bible, bible_path, fallback_sheet, state)
+                if ref and all(ref != cell[0] for cell in ref_cells):
+                    ref_cells.append((ref, f"REF {owner} {state}", True))
+        cells = ref_cells + [(kf[s["key"]], label(s), False) for s in ss]
         groups.append((f"{it.get('kind', 'item').upper()} {iid} · {it.get('lock', '')}"[:140], cells))
     for cid, ch in (bible.get("characters") or {}).items():
         ss = [s for s in shots if cid in c.shot_characters(s, bible)]
         if not ss:
             continue
-        sheet = c.character_sheet_for(cid, bible, bible_path, Path(spec["char_sheet"]) if spec.get("char_sheet") else None)
-        cells = ([(sheet, "REF character sheet", True)] if sheet else []) + [(kf[s["key"]], label(s), False) for s in ss]
-        groups.append((f"CHARACTER {cid} · costume & carried props", cells))
+        for state in dict.fromkeys(c.char_state_id(s, cid) for s in ss):
+            sheet = c.character_sheet_for(cid, bible, bible_path, fallback_sheet, state)
+            cells = [(sheet, "REF character sheet", True)] if sheet else []
+            cells.extend((kf[s["key"]], label(s), False) for s in ss if c.char_state_id(s, cid) == state)
+            groups.append((f"CHARACTER {cid} · {state} · costume & carried props", cells))
     if not groups:
         print(json.dumps({"status": "error", "message": "no continuity shots found"}, ensure_ascii=False))
         return 2
@@ -1162,6 +1168,7 @@ def main() -> int:
 
     p_sp = sub.add_parser("style-prompt", help="Check positive visual prompts for realism / game-CG drift triggers")
     p_sp.add_argument("inputs", nargs="+", help="UTF-8 prompt files used for character sheet or keyframe generation")
+    p_sp.add_argument("--character", action="store_true", help="Also require character shape and matte shading cues")
     p_sp.set_defaults(func=cmd_style_prompt)
 
     p_cl = sub.add_parser("continuity-lint", help="Lint keyframe spec + continuity bible before keyframe generation")

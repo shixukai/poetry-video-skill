@@ -18,6 +18,35 @@ import gen_ltx2_i2v as ltx  # noqa: E402
 
 
 class StyleAndMotionGuardTests(unittest.TestCase):
+    def test_selected_costumes_use_their_own_sheet_in_group_shots(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            bible_path = root / "bible.json"
+            bible = {
+                "characters": {
+                    "officer": {"sheet": "home.jpg", "lock": "Square jaw and short grey beard",
+                                "states": {"muster": {"sheet": "muster.jpg", "text": "Dark laced armor"}}},
+                    "messenger": {"sheet": "courier.jpg", "lock": "Slender face and straight brows",
+                                  "states": {"wet": "Wet travelling coat"}},
+                },
+                "scenes": {"field": {"master": "wide"}},
+            }
+            shot = {"key": "wide", "scene": "field", "use_char": True, "characters": ["officer", "messenger"],
+                    "char_state": {"officer": "muster", "messenger": "wet"}}
+            for name in ("style.jpg", "home.jpg", "courier.jpg"):
+                (root / name).touch()
+            refs = cont.shot_reference_plan(shot, bible, bible_path, style_anchor=root / "style.jpg",
+                                            spec_char_sheet=None, keyframes_dir=root)
+            self.assertEqual([p.name for p, _ in refs], ["style.jpg", "muster.jpg", "courier.jpg"])
+            self.assertIn("Dark laced armor", cont.continuity_clause(shot, bible))
+            spec = {"style_anchor": "style.jpg", "shots": [shot]}
+            report = cont.lint(spec, bible, bible_path=bible_path, check_files=True)
+            self.assertFalse(report["files"]["char_sheet:officer:muster"])
+            (root / "muster.jpg").touch()
+            self.assertTrue(cont.lint(spec, bible, bible_path=bible_path, check_files=True)
+                            ["files"]["char_sheet:officer:muster"])
+            self.assertEqual(cont.character_sheet_for("officer", bible, bible_path, None), root / "home.jpg")
+
     def test_character_style_issues_accepts_stylized_and_blocks_realism(self):
         clean = (
             "Pixar-grade stylized 3D animated feature film character turnaround sheet of a 35-year-old "
@@ -33,10 +62,23 @@ class StyleAndMotionGuardTests(unittest.TestCase):
             "detailed skin pores and realistic beard strands",
             "8-head proportions in semi-realistic wuxia game CG",
             "写实古装游戏CG人物特写",
+            "扫描人脸，根根分明的发丝",
+            "PBR skin with strand-by-strand beard",
+            "国风CG人物，细碎胡茬和写实肌理",
+            "hemp robe with real cloth folds and 7.0-head proportions",
+            "individual beard strands rendered in Octane Render",
         ]
         for sample in bad_samples:
             issues = cont.character_style_issues("bad", sample)
             self.assertTrue(issues, f"Expected realism trigger to fail: {sample!r}")
+
+    def test_character_prompt_rejects_painting_the_face_flat(self):
+        for direction in ("用三四块漂亮的矿物颜料塑出一个头", "五官用硬边色块拼出", "flat vector portrait"):
+            with self.subTest(direction=direction):
+                prompt = cont.animated_character_prompt(direction)
+                self.assertTrue(cont.character_style_issues("cast", prompt, character=True))
+        palette = cont.animated_character_prompt("屏风用矿物颜料画出花纹，光线顺着颊面转过去")
+        self.assertEqual(cont.character_style_issues("cast", palette, character=True), [])
 
     def test_compose_keyframe_prompt_separates_character_and_scenic_prefix(self):
         bible = {
@@ -63,8 +105,12 @@ class StyleAndMotionGuardTests(unittest.TestCase):
         char_prompt = cont.compose_keyframe_prompt(char_shot, bible, ["style anchor", "char sheet"])
 
         self.assertNotIn("character sculpting", scenic_prompt)
-        self.assertIn("Pixar-grade stylized 3D character sculpting", char_prompt)
+        self.assertIn("hair grouped into broad sculpted masses", char_prompt)
         self.assertIn("6.2-head animated proportions", char_prompt)
+        custom = cont.compose_keyframe_prompt({**char_shot, "prompt": "The poet raises a cup."}, bible, [])
+        self.assertIn("The poet raises a cup", custom)
+        self.assertIn(cont.CHAR_STYLE_PREFIX, custom)
+        self.assertEqual(cont.character_style_issues("custom", custom, character=True), [])
 
     def test_continuity_lint_catches_realism_triggers_and_checks_char_style_anchor(self):
         with TemporaryDirectory() as td:
@@ -130,6 +176,13 @@ class StyleAndMotionGuardTests(unittest.TestCase):
             self.assertEqual(r_bad.returncode, 1)
             self.assertEqual(json.loads(r_bad.stdout)["status"], "failed")
 
+            for prompt, expected in [("国风、唐装、电影感，烛光打在铜杯上", 1),
+                                     ("眉眼舒展，发须成组，脸颊用两块柔和的哑光明暗表现。", 0)]:
+                good_p.write_text(prompt, encoding="utf-8")
+                proc = subprocess.run([sys.executable, "-B", "-X", "utf8", str(CHECK_CLI), "style-prompt",
+                                       "--character", str(good_p)], capture_output=True, encoding="utf-8")
+                self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
+
     def test_gen_qwen21_char_style_anchor_dry_run_and_realism_block(self):
         with TemporaryDirectory() as td:
             root = Path(td)
@@ -160,8 +213,9 @@ class StyleAndMotionGuardTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             payload = json.loads(r.stdout)
             self.assertEqual(len(payload["refs"]), 2)
-            self.assertIn("char_style_anchor.jpg", payload["refs"][1])
-            self.assertIn("image_2 is the channel's stylized 3D animated character sculpting benchmark", payload["prompt"])
+            self.assertIn("char_style_anchor.jpg", payload["refs"][0])
+            self.assertIn("style_anchor.jpg", payload["refs"][1])
+            self.assertIn("image_1 is the channel's stylized 3D animated character sculpting benchmark", payload["prompt"])
 
             spec_bad = json.loads(json.dumps(spec_ok))
             spec_bad["shots"][0]["prompt"] = "Photorealistic live-action human actor turnaround sheet"

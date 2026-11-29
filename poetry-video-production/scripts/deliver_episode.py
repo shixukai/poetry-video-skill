@@ -19,15 +19,17 @@ Subcommands:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
 from channel_storage import episode_transfer_paths, resolve_storage, status_paths
+from episode_standards import hash_file as sha256_file
+from finale_reference import reference_card, require_master, type_profile, valid_evidence
 from poem_index import (
     PUBLISHED_INDEX_FILENAME, STRIP_WRAPPERS as _STRIP_WRAP_RE,
     match_poem as _match_poem, norm_author as _norm_author, parse_slug_author_title as _parse_slug_author_title,
@@ -42,14 +44,6 @@ def resolve_dirs() -> tuple[Path | None, Path | None]:
 
 def resolve_archive_dir(pub: Path | None = None) -> Path | None:
     return resolve_storage(pub)["archive_dir"]
-
-
-def sha256_file(p: Path) -> str:
-    h = hashlib.sha256()
-    with p.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def copy_tree_clean(src: Path, dst: Path, exts: set[str] | None = None) -> int:
@@ -70,6 +64,38 @@ def copy_tree_clean(src: Path, dst: Path, exts: set[str] | None = None) -> int:
     return count
 
 
+def stage_typography(masters, review_dirs, requested):
+    records = {}
+    for master in masters:
+        for directory in review_dirs:
+            index = directory / f"{master.stem}_cuts.json"
+            if index.is_file():
+                record = json.loads(index.read_text(encoding="utf-8-sig")).get("finale_typography", {})
+                if not isinstance(record, dict):
+                    raise ValueError(f"Invalid finale typography record: {index}")
+                records[master] = record
+                break
+    if requested is None and not any(item.get("reference") is not None for item in records.values()):
+        return None, {}
+    if len({master.name.casefold() for master in masters}) != len(masters):
+        raise ValueError("Each reference-checked edition needs a distinct master filename")
+    common = None
+    for master in masters:
+        record = records.get(master, {})
+        require_master(record, requested)
+        reference = record.get("reference")
+        if (not reference or record.get("status") != "reference_verified"
+                or record.get("typography") != type_profile(reference_card(reference))
+                or not valid_evidence(record.get("evidence"))
+                or not valid_evidence(record.get("encoded_hold"))
+                or record.get("encoded_master_sha256") != sha256_file(master)):
+            raise ValueError(f"Missing or stale named-master typography verification for {master.name}")
+        if common is not None and common != reference:
+            raise ValueError("Both editions must match the same named master and hold")
+        common = reference
+    return common, {master: record["encoded_master_sha256"] for master, record in records.items()}
+
+
 def cmd_stage(args: argparse.Namespace) -> int:
     rev_dir, _ = resolve_dirs()
     if rev_dir is None:
@@ -84,12 +110,31 @@ def cmd_stage(args: argparse.Namespace) -> int:
         print(json.dumps({"status": "error", "message": f"Master MP4 not found: {master}"}, ensure_ascii=False))
         return 2
 
+    review_dirs = ([Path(args.qa_dir)] if args.qa_dir else []) + [Path(d) for d in args.cut_review_dir]
+    masters = [master, *(Path(p) for p in (args.extra_masters or []))]
+    try:
+        reference, expected_hashes = stage_typography(masters, review_dirs, getattr(args, "match_finale", None))
+    except (ValueError, OSError, TypeError, KeyError) as exc:
+        print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
+        return 2
     dest_sub = rev_dir / args.slug
     dest_sub.mkdir(parents=True, exist_ok=True)
 
     # 1. Master video(s) at top of episode subfolder (Appreciation + Recitation editions)
     dst_master = dest_sub / master.name
-    shutil.copy2(master, dst_master)
+    if expected_hashes:
+        # Rendering or replacing a source during the copy must not promote uninspected bytes.
+        with TemporaryDirectory(prefix=".finale-masters-", dir=dest_sub) as tmp:
+            for source in masters:
+                copy = Path(tmp) / source.name
+                shutil.copy2(source, copy)
+                if sha256_file(copy) != expected_hashes[source]:
+                    print(json.dumps({"status": "error", "message": f"Master changed during staging: {source}"}))
+                    return 2
+            for source in masters:
+                (Path(tmp) / source.name).replace(dest_sub / source.name)
+    else:
+        shutil.copy2(master, dst_master)
 
     extra_records: list[dict[str, object]] = []
     for extra_raw in (args.extra_masters or []):
@@ -98,7 +143,8 @@ def cmd_stage(args: argparse.Namespace) -> int:
             print(json.dumps({"status": "error", "message": f"Extra master MP4 not found: {em}"}, ensure_ascii=False))
             return 2
         dst_em = dest_sub / em.name
-        shutil.copy2(em, dst_em)
+        if not expected_hashes:
+            shutil.copy2(em, dst_em)
         extra_records.append({
             "file": dst_em.name,
             "bytes": dst_em.stat().st_size,
@@ -125,7 +171,6 @@ def cmd_stage(args: argparse.Namespace) -> int:
             n_qa += 1
         copied["counts"]["qa_images"] = n_qa
 
-    review_dirs = ([Path(args.qa_dir)] if args.qa_dir else []) + [Path(d) for d in args.cut_review_dir]
     if review_dirs:
         qa_dst = dest_sub / "qa"
         qa_dst.mkdir(parents=True, exist_ok=True)
@@ -181,6 +226,9 @@ def cmd_stage(args: argparse.Namespace) -> int:
         "destination_dir": str(dest_sub),
         "counts": copied["counts"],
     }
+    if reference is not None:
+        receipt["finale_reference"] = {"title": reference["card"]["title"], "sha256": reference["sha256"],
+                                      "at_s": reference["at_s"]}
     (dest_sub / "delivery_receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"status": "staged", **receipt}, ensure_ascii=False, indent=2))
     return 0
@@ -387,6 +435,7 @@ def main() -> int:
     p_st.add_argument("--master", required=True, help="Primary master MP4 (e.g. <slug>_赏析版_master.mp4)")
     p_st.add_argument("--extra-masters", nargs="*", default=[], help="Additional edition masters (e.g. <slug>_朗诵版_master.mp4)")
     p_st.add_argument("--qa-dir", default=None)
+    p_st.add_argument("--match-finale", nargs="?", const="", metavar="TITLE", help="Require a decoded typography check for every staged master")
     p_st.add_argument("--cut-review-dir", action="append", default=[],
                       help="Additional QA directory for an edition's named cut reel and frame index; repeat as needed")
     p_st.add_argument("--script-dir", default=None)

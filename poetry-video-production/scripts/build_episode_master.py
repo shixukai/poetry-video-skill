@@ -34,7 +34,8 @@ from pathlib import Path
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_ROOT.parent / "shared" / "scripts"))
 from appreciation import check_production_appreciation, edition_segments
-from episode_standards import MASTER_SIZE, plan_card
+from episode_standards import MASTER_SIZE, hash_file, plan_card
+from finale_reference import inspect_reference, require_master
 from finale_template import check_handoff_finale, finale_css, finale_markup
 from screen_typography import (  # noqa: E402
     WRAPPER_QUOTE_PAIRS,
@@ -302,7 +303,7 @@ def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], tota
     return cut_centers
 
 
-def write_cut_review(master: Path, qa_dir: Path, shots: list[dict], centers: list[float]) -> Path | None:
+def write_cut_review(master: Path, qa_dir: Path, shots: list[dict], centers: list[float], *, finale_typography=None) -> Path | None:
     """Make one silent, normal-speed reel per edition from the encoded master, including its dissolves."""
     if len(centers) != len(shots) - 1:
         raise ValueError("Cut centers must correspond to the adjacent shots in this edition")
@@ -351,6 +352,8 @@ def write_cut_review(master: Path, qa_dir: Path, shots: list[dict], centers: lis
             reel.unlink(missing_ok=True)
         report = {"master": master.name, "reel": reel.name if windows else None, "fps": fps,
                   "frame_ranges": "zero-based, end exclusive", "cuts": windows}
+        if finale_typography is not None:
+            report["finale_typography"] = finale_typography
         payload = scratch / "index.json"
         payload.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         payload.replace(index)
@@ -843,6 +846,7 @@ def write_hyperframes_project(
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--manifest", required=True, type=Path)
+    ap.add_argument("--match-finale", nargs="?", const="", metavar="TITLE", help="Require a master typography comparison")
     ap.add_argument("--plan-clips", action="store_true",
                     help="Print per-shot required seconds and LTX --length at 30 fps (run after voice, before animation), then exit")
     args = ap.parse_args()
@@ -859,7 +863,13 @@ def main() -> int:
         if [(s["role"], s["text"].strip()) for s in voice_segs] != [(s["role"], s["text"].strip()) for s in plan_segs]:
             raise ValueError("The synthesized voice summary differs from the appreciation voice plan. Regenerate the audio.")
     finale = plan_card(plan_segs, manifest.get("full_poem_finale"), manifest)
-    check_handoff_finale(manifest, manifest_dir, finale, FONTS_SRC)
+    assessment = check_handoff_finale(manifest, manifest_dir, finale, FONTS_SRC)
+    require_master(assessment, args.match_finale)
+    if assessment.get("reference") is not None:
+        # An imported reference may be proven, but this edition's encoded hold does not exist yet.
+        assessment = {**assessment, "status": "reference_pending"}
+    if assessment.get("reference") is not None and "evidence" not in assessment and not args.plan_clips:
+        assessment["evidence"] = inspect_reference(assessment["reference"], manifest_dir, FONTS_SRC)
     manifest["full_poem_finale"] = finale
     assert len(voice_segs) == len(plan_segs), "voice_summary segment count mismatch with voice_plan"
     for vs, ps in zip(voice_segs, plan_segs):
@@ -962,6 +972,7 @@ def main() -> int:
             })
         print(json.dumps({
             "fps": 30,
+            "finale_typography": assessment,
             "max_frames": max_frames,
             "total_dur_s": total_dur,
             "note": "gen_ltx2_i2v.py --fps 30 --length <ltx_length>; too_long=true -> split the beat (camera-scale cut or last-frame continuation)",
@@ -1045,15 +1056,21 @@ def main() -> int:
     # 7. Extract decoded QA grid (every unique shot midpoint + Full-Poem Finale Showcase frame!)
     qa_dir = Path(manifest["qa_dir"])
     qa_dir.mkdir(parents=True, exist_ok=True)
-    cut_review = write_cut_review(out_master, qa_dir, shots, cut_centers)
     sample_ts = [round((st + en) * 0.5, 2) for st, en in shot_spans]
     sample_ts[-1] = round(min(total_dur - 2.2, finale_start + 3.2), 2)  # Guarantee Finale Showcase is captured!
     # Also save dedicated full-resolution finale card screenshot for crisp inspection
     finale_png = qa_dir / "finale_full_poem_card.png"
-    subprocess.run(
-        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{sample_ts[-1]:.2f}", "-i", str(out_master), "-frames:v", "1", str(finale_png)],
-        check=True,
-    )
+    if assessment.get("reference") is not None:
+        encoded = {"file": str(out_master.resolve()), "sha256": hash_file(out_master), "at_s": sample_ts[-1], "card": finale}
+        hold = inspect_reference(encoded, manifest_dir, FONTS_SRC, save_frame=finale_png)
+        assessment = {**assessment, "status": "reference_verified", "encoded_hold": {**hold, "at_s": encoded["at_s"]},
+                      "encoded_master_sha256": encoded["sha256"]}
+    else:
+        subprocess.run(
+            ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{sample_ts[-1]:.2f}", "-i", str(out_master), "-frames:v", "1", str(finale_png)],
+            check=True,
+        )
+    cut_review = write_cut_review(out_master, qa_dir, shots, cut_centers, finale_typography=assessment)
     tiles = []
     for idx, ts in enumerate(sample_ts, 1):
         p = qa_dir / f"tile_{idx:02d}.png"
@@ -1097,6 +1114,8 @@ def main() -> int:
         ]
         if manifest.get("script_dir"):
             d_cmd += ["--script-dir", str(manifest["script_dir"])]
+        if assessment.get("reference") is not None:
+            d_cmd += ["--match-finale", assessment["reference"]["card"]["title"]]
         if manifest.get("audio_dir"):
             d_cmd += ["--audio-dir", str(manifest["audio_dir"])]
         if manifest.get("keyframes_dir"):
@@ -1115,6 +1134,7 @@ def main() -> int:
         "qa_grid": str(grid_out),
         "cut_review": str(cut_review) if cut_review else None,
         "finale_card": str(finale_png),
+        "finale_typography": assessment,
         "delivery": delivery_info,
     }, ensure_ascii=False))
     return 0

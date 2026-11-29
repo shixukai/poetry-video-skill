@@ -8,6 +8,7 @@
     "verse_overlays: opening recitation beats show calligraphy panels; appreciation beats use pin_only=true for the pinned-verse rail.",
     "For the appreciation edition, add appreciation_review from shared/references/appreciation-script.md after reading the complete voice plan aloud. Copy the approved appreciation edit list when importing storyboard frames.",
     "full_poem_finale.columns: every original line, right-to-left; dark_theme=true for night poems.",
+    "For a requested match to a specific film, set top-level finale_reference with its file, sha256, at_s and card, or inherit it from the approved handoff. Use --match-finale with its on-screen title. See the named-master comparison in shared/references/episode-standards.md.",
     "Clips must be 30 fps and at least as long as their span: run build_episode_master.py --manifest <m> --plan-clips after voice synthesis and generate each shot with gen_ltx2_i2v.py --length <ltx_length>.",
     "Per-shot optional keys: stabilize = off (default) | tripod | smooth (smoothing/zoom apply only to smooth/tripod); trim_end. Keep stabilize only if check_consistency.py motion shows lower shake.",
     "Per-shot continuity keys: scene = the keyframe spec's scene id, keyframe = source keyframe key. check_consistency.py continuity-clips --manifest <m> uses them to pair every same-scene cut (outgoing last frame | incoming first frame).",
