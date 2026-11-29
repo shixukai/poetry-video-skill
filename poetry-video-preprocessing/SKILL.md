@@ -26,7 +26,7 @@ Run every step through [`scripts/preprocess.py`](scripts/preprocess.py) with the
 | --- | --- | --- | --- |
 | 1. Duplicate check | `dedup <episode> --author … --title …` | `qa/preprocess/dedup.json` | `status: clear` |
 | 2. Workspace | `init <episode>` | `preprocess.json` with standard input names; standard folders | `nonstandard_inputs` is empty |
-| 3. Scripts and shots | Author from the [shared templates](../shared/assets) | `script/recitation.json`, `script/appreciation.json`, `cuts/recitation.json`, `cuts/appreciation.json`, `keyframes_spec.json`, `continuity_bible.json`, `recitation_arc` | `plan` passes (shared narration craft, continuity and visual prompt checks) |
+| 3. Scripts and shots | Finish the [production-standard appreciation narration](../shared/references/appreciation-script.md), then author shots from the [shared templates](../shared/assets) | `script/recitation.json`, `script/appreciation.json`, `cuts/recitation.json`, `cuts/appreciation.json`, `keyframes_spec.json`, `continuity_bible.json`, `recitation_arc` | Editorial read-through complete and `plan` passes the shared script, continuity and visual prompt checks |
 | 4. Storyboard | `plan <episode>` | `分镜说明.md` | Every beat covered in both editions; zero `missing_storyboard_fields` before confirmation (a storyboard-only request stops here and gets the local file) |
 | 5. References and frames | Image generation (below) | `refs/`, `prompts/`, `originals/`, `frames/<key>/first.png` and `last.png`, `refs/plates/<finale>/first.png` and `last.png` | Prompt checks pass; frames inspected |
 | 6. Closing card | `compose-finale <episode>` | `refs/lettering/<finale>/`, lettered `frames/<finale>/first.png` and `last.png` | Both endpoints show the full poem |
@@ -73,6 +73,10 @@ Use the [shared production typography](../shared/references/episode-standards.md
 Start storyboarding and image generation after a `clear` result. Report the title and source of an existing match so the creator can resume that episode. For a shared ci tune with different subtitles, compare first lines or the original poems and repeat with `--distinction`. Restore access and repeat the check if any required source is unavailable.
 
 ## Storyboard the appreciation as well as the recitation
+
+Write and read through the complete recordable narration using the [shared appreciation standard](../shared/references/appreciation-script.md) before choosing shots. Use its passage-by-passage review to catch a missing interpretation while it is still a script edit. The creator approves those spoken words with the frames, and production carries them into the voice plan.
+
+For a script-only request, run `python ../poetry-video-production/scripts/check_consistency.py appreciation <voice-plan.json> --manifest <appreciation-edit.json>` as soon as the narration and its review excerpts are ready. Shots, images and audio can come later.
 
 - Work from the script and edit list of each edition. Cover the full poem and finale in the recitation edition. The appreciation edition also needs the transition into commentary and every explanatory beat. A change in an image's meaning, a historical recollection or a contrast between two lines may need its own shot.
 - Read each passage before locking its setting. Mark who speaks to whom, the time and place, and the image or action that carries the line. When a dream, recollection, change of speaker or change of scale moves the poem elsewhere, give that passage a suitable setting and explain the cut. In each playable shot's `storyboard`, pair a short verbatim `text_cue` from its script with `visual_evidence` describing what the viewer can see. A metaphor can be staged through action, distance, light or gesture.

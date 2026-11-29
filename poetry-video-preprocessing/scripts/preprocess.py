@@ -16,9 +16,9 @@ from tempfile import NamedTemporaryFile
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
+from appreciation import beat_number, check_appreciation, edition_segments, script_by_beat
 from channel_storage import PREPROCESS_DIR, PREPROCESS_WORK_DIR, exclusive_file_lock, resolve_storage, user_environment_value
-from episode_standards import (EDIT_FILES, EDITIONS, MASTER_SIZE, OVERVIEW_NAME, POLYPHONE_TAG_RE, TRANSFER_PREFIX,
-                               plan_card, screen_script_text, verse_characters)
+from episode_standards import EDIT_FILES, EDITIONS, MASTER_SIZE, OVERVIEW_NAME, TRANSFER_PREFIX, plan_card, verse_characters
 from poem_index import episode_slug, match_poem, parse_slug_author_title
 
 
@@ -279,45 +279,14 @@ def nonstandard_inputs(config):
 
 # --- Plan -------------------------------------------------------------------------------------
 
-def beat_number(value):
-    require(not isinstance(value, bool), f"Invalid beat: {value}")
-    if not isinstance(value, (int, str)) or not str(value).strip().isdigit() or int(value) < 1:
-        raise ValueError(f"Invalid beat: {value}")
-    return int(value)
-
-
 def edition_plan(edition, config, episode, shots, project):
     manifest_path = episode / config["manifest"]
     manifest = read_json(manifest_path)
     voice_path = (episode / config["voice_plan"] if config.get("voice_plan")
                   else manifest_path.parent / manifest["voice_plan_json"])
-    jobs = read_json(voice_path)["jobs"]
-    require(len(jobs) == 1, f"{edition}: expected one edition-specific text/voice plan")
-    segments = jobs[0]["segments"]
-    roles = [s["role"] for s in segments]
-    require(roles and set(roles) <= {"poem", "narration"} and "poem" in roles, f"{edition}: missing verse or invalid roles")
-    if edition == "recitation":
-        require("narration" not in roles, "recitation: expected poem beats")
-    else:
-        require("narration" in roles and "poem" not in roles[roles.index("narration"):],
-                "appreciation: expected the full poem followed by narration")
-    by_beat = {}
-    narration_parts = []
-    for seg in segments:
-        beat = beat_number(seg["beat"])
-        require(isinstance(seg.get("text"), str) and seg["text"].strip(), f"{edition}: empty script beat {beat}")
-        require(not POLYPHONE_TAG_RE.search(seg["text"]),
-                f"{edition}: polyphone markup <字|PINYIN> leaked into display text on beat {beat}; keep text clean")
-        by_beat.setdefault(beat, []).append([seg["role"], seg["text"]])
-        if seg["role"] == "narration":
-            narration_parts.append(seg["text"])
-    if narration_parts:
-        findings = screen_script_text("\n".join(narration_parts))
-        blocking = [f"{item['category']}: {item['match']}" for item in findings if item["severity"] == "blocking"]
-        require(not blocking, f"{edition}: narration script failed shared channel craft check: {'; '.join(blocking)}")
-    ordered_beats = [beat_number(s["beat"]) for s in segments]
-    require(ordered_beats == sorted(ordered_beats) and list(by_beat) == list(range(1, len(by_beat) + 1)),
-            f"{edition}: script beats must be ordered and contiguous")
+    segments = edition_segments(read_json(voice_path))
+    by_beat = script_by_beat(segments, edition)
+    discussed = check_appreciation(by_beat, manifest.get("appreciation_review")) if edition == "appreciation" else {}
     rows = manifest["shots"]
     require(isinstance(rows, list) and rows, f"{edition}: empty shot list")
     require(rows[-1].get("span") == "finale" and sum(r.get("span") == "finale" for r in rows) == 1,
@@ -343,6 +312,8 @@ def edition_plan(edition, config, episode, shots, project):
                         f"{edition}/{key}: text_cue must quote its actual script beat")
                 require(isinstance(evidence, str) and evidence.strip(), f"{edition}/{key}: describe the visible evidence")
         planned = {"key": key, "beat": beat, "script": by_beat.get(beat, [])}
+        if beat in discussed:
+            planned["discussed_verse"] = discussed[beat]
         if beat == "finale":
             planned["finale_card"] = card
         if row.get("cut_reason"):

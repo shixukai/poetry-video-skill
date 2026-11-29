@@ -63,6 +63,7 @@ python scripts/deliver_episode.py check-duplicate --author "<作者>" --poem-tit
 
 # Validate narration script (blocks textbook & exam-style jargon), polyphones, and SIL OFL fonts
 python scripts/check_consistency.py script <script.txt>
+python scripts/check_consistency.py appreciation <appreciation-voice-plan.json> --manifest <appreciation-edit.json>
 python scripts/check_consistency.py polyphone <script.txt>
 python scripts/check_consistency.py fonts <hyperframes_project_dir>
 

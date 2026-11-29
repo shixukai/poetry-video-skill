@@ -3,6 +3,7 @@
 
 Subcommands:
   script         Screen narration text for textbook clichés, exam-style jargon, AI tone, and banned phrases.
+  appreciation   Check the finished voice plan against its close-reading notes and any approved storyboard.
   polyphone      Audit & apply IndexTTS-2.5 <字|PINYIN> polyphone annotations from config/polyphone-glossary.json.
   fonts          Audit HyperFrames project for commercial-safe SIL OFL fonts only and verify local font files exist.
   captions       Audit HyperFrames captions.html for one unified subtitle style, zero .cap-verse fork, clean punctuation, and single-line cap.
@@ -34,6 +35,7 @@ SHARED_ROOT = SKILL_ROOT.parent / "shared"
 TOKENS_PATH = SHARED_ROOT / "config" / "brand-tokens.json"
 
 sys.path.insert(0, str(SHARED_ROOT / "scripts"))
+from appreciation import check_production_appreciation, edition_segments
 from episode_standards import BANNED_SCRIPT_GROUPS as BANNED_GROUPS, screen_script_text  # noqa: E402
 
 
@@ -61,6 +63,19 @@ def cmd_script(args: argparse.Namespace) -> int:
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if not blocking else 1
+
+
+def cmd_appreciation(args: argparse.Namespace) -> int:
+    try:
+        manifest = json.loads(args.manifest.read_text(encoding="utf-8-sig"))
+        plan = json.loads(args.voice_plan.read_text(encoding="utf-8-sig"))
+        discussed = check_production_appreciation(edition_segments(plan), manifest, args.manifest.resolve().parent)
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        print(json.dumps({"status": "failed", "detail": str(exc)}, ensure_ascii=False))
+        return 1
+    print(json.dumps({"status": "passed", "matched_passages": sum(map(len, discussed.values()))},
+                     ensure_ascii=False))
+    return 0
 
 
 def _run_json(cmd: list[str]) -> dict[str, Any]:
@@ -1091,6 +1106,11 @@ def main() -> int:
     p_script = sub.add_parser("script", help="Screen narration script")
     p_script.add_argument("script")
     p_script.set_defaults(func=cmd_script)
+
+    p_app = sub.add_parser("appreciation", help="Check the full appreciation script before drawing or recording")
+    p_app.add_argument("voice_plan", type=Path)
+    p_app.add_argument("--manifest", type=Path, required=True, help="Appreciation edit manifest")
+    p_app.set_defaults(func=cmd_appreciation)
 
     p_poly = sub.add_parser("polyphone", help="Audit & apply IndexTTS-2.5 <字|PINYIN> polyphone annotations")
     p_poly.add_argument("script")

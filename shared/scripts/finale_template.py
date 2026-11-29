@@ -5,7 +5,7 @@ import hashlib
 import json
 from html import escape
 
-from episode_standards import HANDOFF_RECEIPT, MASTER_SIZE
+from episode_standards import MASTER_SIZE, find_preprocess_handoff
 from screen_typography import FONT_FACES, column_title_px, font_css, glyph, seal_layout, title_parts, type_css
 
 
@@ -139,16 +139,9 @@ def template_digest(card, size, fonts):
 
 def check_handoff_finale(manifest, manifest_dir, card, fonts):
     """When importing a storyboard, compare the actual production recipe to its approved one."""
-    explicit = manifest.get("preprocess_handoff")
-    if explicit:
-        receipt = manifest_dir / explicit
-    else:
-        candidates = [manifest_dir, manifest_dir.parent]
-        if manifest.get("keyframes_dir"):
-            candidates.append((manifest_dir / manifest["keyframes_dir"]).parent)
-        receipt = next((base / HANDOFF_RECEIPT for base in candidates if (base / HANDOFF_RECEIPT).is_file()), None)
-        if receipt is None:
-            return
+    receipt = find_preprocess_handoff(manifest, manifest_dir)
+    if receipt is None:
+        return
     record = json.loads(receipt.read_text(encoding="utf-8-sig"))
     if record.get("status") not in ("verified", "verified_local"):
         raise ValueError(f"The preprocessing handoff requires verification: {receipt}")

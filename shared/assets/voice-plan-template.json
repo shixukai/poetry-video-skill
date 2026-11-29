@@ -2,7 +2,7 @@
   "_notes": [
     "Every episode requires TWO voice plans run through poetry-video-production/scripts/synthesize_cctv_dual_register.py --plan:",
     "  1) Recitation Edition (朗诵版): role=poem ONLY, clause-breathed slow cadence (1.45-1.95 chars/s), generous 1.2-1.9s inter-beat gaps.",
-    "  2) Appreciation Edition (赏析版): Act I full-poem role=poem beats + 1.3-1.6s gap_after + Act II role=narration beats starting with WHO/WHEN/WHY.",
+    "  2) Appreciation Edition (赏析版): Act I full-poem role=poem beats + 1.3-1.6s gap_after + Act II complete recordable narration. Follow shared/references/appreciation-script.md and put its review excerpts in the appreciation edit manifest.",
     "One job per plan file so build_episode_master.py reads jobs[0] and summary_out[0] cleanly. Beats must be contiguous 1..N.",
     "tts_text (optional) overrides the spoken text while text stays the clean caption; patch_wav (optional) injects a pre-rendered IndexTTS polyphone fix.",
     "Keys starting with _ are ignored by the scripts."
@@ -21,9 +21,9 @@
       "segments": [
         { "beat": 1, "role": "poem", "text": "<首句，次句。>", "gap_after": 1.10 },
         { "beat": 2, "role": "poem", "text": "<第三句，第四句。>", "gap_after": 1.50 },
-        { "beat": 3, "role": "narration", "text": "<WHO/WHEN/WHY 桥接句>", "gap_after": 0.60 },
-        { "beat": 3, "role": "narration", "text": "<娓娓赏析>", "tts_text": "<可选：为 TTS 调整读音的文本>", "gap_after": 0.80 },
-        { "beat": 4, "role": "narration", "text": "<经 IndexTTS 修补读音的句子>", "patch_wav": "<episode_dir>/audio/patches/beat4_fix.wav", "gap_after": 0.80 }
+        { "beat": 3, "role": "narration", "text": "<点明作者、可考年代与作诗处境的口播首句。>", "gap_after": 0.60 },
+        { "beat": 3, "role": "narration", "text": "<从原句里的字词和动作说出人物的处境。>", "tts_text": "<可选：为 TTS 调整读音的文本>", "gap_after": 0.80 },
+        { "beat": 4, "role": "narration", "text": "<说清后文的意象怎样回应前文，把听众带回结句。>", "patch_wav": "<episode_dir>/audio/patches/beat4_fix.wav", "gap_after": 0.80 }
       ]
     }
   ]

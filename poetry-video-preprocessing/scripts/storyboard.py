@@ -89,6 +89,8 @@ def render_storyboard(episode, project, shots, orders):
         for beat, group in groupby(orders[edition], key=itemgetter("beat")):
             rows = list(group)
             lines.extend(["### " + ("片尾" if beat == "finale" else f"第 {beat} 段"), ""])
+            if rows[0].get("discussed_verse"):
+                lines.extend(["**赏析所据原句**　" + "　".join(rows[0]["discussed_verse"]), ""])
             for role, segments in groupby(rows[0]["script"], key=itemgetter(0)):
                 lines.extend([f"**{ROLE_NAMES[role]}**", ""])
                 for _, words in segments:

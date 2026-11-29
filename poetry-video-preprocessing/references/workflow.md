@@ -49,7 +49,8 @@ After a clear check, `init` writes `E/preprocess.json` with the checked author a
 - Edit manifests use the [production shot-list format](../../shared/assets/episode-template.json). A shared opening could be `{"keyframe":"verse_wide","beat":1}`. The appreciation edit might add `{"keyframe":"visitor_waiting","beat":2}` and `{"keyframe":"detail_revealed","beat":2}`. Finish each edition with a dedicated `{"keyframe":"closing","span":"finale"}`. Compare the complete recited text against the original poem and the commentary visuals against the actual explanations.
 - Each playable shot in the [keyframe specification](../../shared/assets/keyframes-spec-template.json) has a `key`, `scene` and `action`. Use `entry_state` and `exit_state` for visible action facts. A master used only for reference can set `reference_only: true`; character and object sheets use `continuity: false`. Use `hold_reason` for deliberately identical endpoint pixels.
 - Paths in `preprocess.json` are relative to `E`. A manifest's own `voice_plan_json` is relative to that manifest. Character sheets, item sheets and optional `master_image` paths are relative to the continuity bible. A played scene master uses its first frame. A reference-only master defaults to `<out_dir>/<master>.jpg`; set `master_image` for another approved file.
-- `plan` checks every scripted beat, every playable shot in both edit orders, the shared narration-craft gate (`brand-tokens.json → narration_craft` — blocking textbook clichés, exam jargon, cheap presenter transitions and leaked `<字|PINYIN>` display tags) and the shared continuity/footwear/style checks on shot and storyboard visual descriptions. Each edition's final storyboard entry prints the title, author and complete on-screen poem from the poem-role segments. This display has no additional voice beat. When the manifest supplies `full_poem_finale.columns`, their characters and order must match those segments. Both editions share the same card specification, including when their closing shots differ.
+- Write the full narration in the appreciation voice plan, then complete `appreciation_review` in the appreciation edit manifest using the [shared writing and read-through standard](../../shared/references/appreciation-script.md). Run `plan` before drawing. It matches those excerpts to the actual narration and original verse and checks script order, shot coverage, wording, continuity, footwear and visual style.
+- Each edition's final storyboard entry prints the title, author and complete on-screen poem from the poem-role segments. This display has no additional voice beat. When the manifest supplies `full_poem_finale.columns`, their characters and order must match those segments. Both editions share the same card specification, including when their closing shots differ.
 
 ## 4. 分镜说明
 
@@ -139,6 +140,8 @@ python <K>/scripts/preprocess.py audit
 To revise an older folder that is not a standard package, copy it to a local workspace, make the changes there, show the preview and deliver after confirmation once the creator has cleared or renamed the old folder.
 
 ## Production import
+
+Use the [confirmed narration](../../shared/references/appreciation-script.md#using-a-confirmed-storyboard) in the production voice plan. The delivered appreciation edit list contains the review excerpts, and its companion `分镜说明.md` contains every spoken sentence under its beat.
 
 For animation, the production `gen_ltx2_i2v.py` accepts `--image <package>/frames/<key>/first.png --continuity-spec <spec> --shot <key>`. Describe the approved ending state in the motion prompt and compare the last usable decoded frame with `last.png`. Engines with two endpoint inputs can take both approved images directly.
 

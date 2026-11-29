@@ -33,6 +33,7 @@ from pathlib import Path
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_ROOT.parent / "shared" / "scripts"))
+from appreciation import check_production_appreciation, edition_segments
 from episode_standards import MASTER_SIZE, plan_card
 from finale_template import check_handoff_finale, finale_css, finale_markup
 from screen_typography import (  # noqa: E402
@@ -851,9 +852,14 @@ def main() -> int:
     voice_rec = summary_list[0]
     voice_segs = voice_rec["segments"]
     voice_plan = json.loads(Path(manifest["voice_plan_json"]).read_text(encoding="utf-8"))
-    plan_segs = voice_plan["jobs"][0]["segments"]
+    plan_segs = edition_segments(voice_plan)
+    manifest_dir = args.manifest.resolve().parent
+    if "appreciation_review" in manifest or any(seg["role"] == "narration" for seg in plan_segs):
+        check_production_appreciation(plan_segs, manifest, manifest_dir)
+        if [(s["role"], s["text"].strip()) for s in voice_segs] != [(s["role"], s["text"].strip()) for s in plan_segs]:
+            raise ValueError("The synthesized voice summary differs from the appreciation voice plan. Regenerate the audio.")
     finale = plan_card(plan_segs, manifest.get("full_poem_finale"), manifest)
-    check_handoff_finale(manifest, args.manifest.resolve().parent, finale, FONTS_SRC)
+    check_handoff_finale(manifest, manifest_dir, finale, FONTS_SRC)
     manifest["full_poem_finale"] = finale
     assert len(voice_segs) == len(plan_segs), "voice_summary segment count mismatch with voice_plan"
     for vs, ps in zip(voice_segs, plan_segs):

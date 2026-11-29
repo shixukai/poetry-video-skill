@@ -12,6 +12,8 @@ Write skill instructions, UI descriptions and workflow notes in English. Preserv
 
 ## Shared resources
 
+The [appreciation script standard](shared/references/appreciation-script.md) guides the finished narration, passage-by-passage reading and reuse of the creator-approved script in both stages.
+
 - [Art and continuity guides](shared/references/art-bible.md), [continuity specification](shared/references/continuity-bible.md) and [quality checks](shared/references/quality-and-consistency-gate.md) guide frame preparation and production. The [release-kit specification](shared/references/publish-kit.md) defines the production-to-publishing handoff.
 - [Brand tokens](shared/config/brand-tokens.json) define the channel's palette, typography, audio and video settings. [Reusable templates and licensed fonts](shared/assets) support the shot list, voice plan, covers, review boards and finished masters.
 - [Poem identity and index parsing](shared/scripts/poem_index.py) give all stages the same title matching and published-index rules. Publishing owns index updates. Production owns staging and approval.

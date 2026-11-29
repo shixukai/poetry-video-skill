@@ -11,6 +11,9 @@ from PIL import Image, ImageChops
 
 
 CLI = Path(__file__).resolve().parents[1] / "poetry-video-preprocessing" / "scripts" / "preprocess.py"
+CHECK = CLI.parents[2] / "poetry-video-production/scripts/check_consistency.py"
+OPENING = "南宋的叶绍翁把访园未遇写进了诗里。"
+READING = "这是门外人的猜想。一个“应”字留下了余地，他连园主的面都没见着。"
 
 
 def put(path, value):
@@ -50,12 +53,17 @@ class StoryboardTests(unittest.TestCase):
         for name, inputs in self.editions.items():
             voice = poem.copy()
             rows = [{"keyframe": "path", "beat": 1}, {"keyframe": "look up", "beat": 1, "cut_reason": "循视线看花。"}]
+            manifest = {"shots": rows}
             if name == "appreciation":
-                voice.append({"role": "narration", "text": "这是门外人的猜想。", "beat": 2})
+                voice.extend({"role": "narration", "text": text, "beat": 2} for text in (OPENING, READING))
+                manifest["appreciation_review"] = {
+                    "opening": {"who": "叶绍翁", "when": "南宋", "why": "访园未遇"},
+                    "passages": [{"verse": "".join(s["text"] for s in poem), "beat": 2, "reading": READING}],
+                }
                 rows.append({"keyframe": "detail", "beat": 2})
             rows.append({"keyframe": "end", "span": "finale", "cut_reason": f"{name} 收束"})
             put(e / inputs["voice_plan"], {"jobs": [{"segments": voice}]})
-            put(e / inputs["manifest"], {"shots": rows})
+            put(e / inputs["manifest"], manifest)
 
     def cli(self, command, expected=0, *, episode=None, extra=()):
         target = [] if command == "audit" else [str(episode or self.episode)]
@@ -63,6 +71,79 @@ class StoryboardTests(unittest.TestCase):
                               capture_output=True, encoding="utf-8", env=self.env, cwd=self.episode)
         self.assertEqual(proc.returncode, expected, proc.stderr + proc.stdout)
         return json.loads(proc.stdout)
+
+    def production_script_check(self, manifest, expected=0):
+        args = [sys.executable, "-B", "-X", "utf8", str(CHECK), "appreciation",
+                str(self.episode / "appreciation-text.json"), "--manifest", str(manifest)]
+        proc = subprocess.run(args, capture_output=True, encoding="utf-8", cwd=self.episode, env=self.env)
+        self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
+        return json.loads(proc.stdout)
+
+    def test_both_script_gates_check_the_spoken_reading_before_images(self):
+        voice_path = self.episode / "appreciation-text.json"
+        manifest_path = self.episode / "appreciation.json"
+        voice = json.loads(voice_path.read_text("utf-8"))
+        manifest = json.loads(manifest_path.read_text("utf-8"))
+        segments = voice["jobs"][0]["segments"]
+        review = manifest["appreciation_review"]
+
+        def rejected(reason):
+            put(voice_path, voice)
+            put(manifest_path, manifest)
+            pre = self.cli("plan", expected=2)["detail"]
+            prod = self.production_script_check(manifest_path, expected=1)["detail"]
+            self.assertEqual(pre, prod)
+            self.assertIn(reason, pre)
+
+        # A compact reading is enough, including when the bridge and reading share one recording segment.
+        segments[-2:] = [{"beat": 2, "role": "narration", "text": OPENING + READING}]
+        put(voice_path, voice)
+        self.cli("plan")
+        self.assertEqual(self.production_script_check(manifest_path)["matched_passages"], 1)
+        self.assertIn("**赏析所据原句**　应怜屐齿印苍苔，小扣柴扉久不开。", (self.episode / "分镜说明.md").read_text("utf-8"))
+
+        segments[-1]["text"] = "这是门外人的猜想。"
+        rejected("只有开场一句")
+        segments[-1]["text"] = OPENING + "叩门无人应，门外有青苔。"
+        rejected("请摘出旁白")
+        segments[-1]["text"] = OPENING + READING
+        review["opening"]["when"] = "某年三月"
+        rejected("opening.when")
+        review["opening"]["when"] = "南宋"
+        review["passages"][0]["verse"] = "应怜屐齿印苍苔"
+        rejected("小扣柴扉久不开")
+        review["passages"][0]["beat"] = 1
+        rejected("第 1 段")
+
+    def test_legacy_spoken_blocks_support_local_review_without_changing_the_package(self):
+        voice_path = self.episode / "appreciation-text.json"
+        manifest_path = self.episode / "appreciation.json"
+        plan = json.loads(voice_path.read_text("utf-8"))
+        plan["jobs"][0]["segments"][-1]["beat"] = 3
+        put(voice_path, plan)
+        manifest = json.loads(manifest_path.read_text("utf-8"))
+        manifest["appreciation_review"]["passages"][0]["beat"] = 3
+        put(manifest_path, manifest)
+        # During a new local revision the writer can check the script before regenerating the storyboard.
+        put(self.qa / "handoff.json", {"status": "requires_verification"})
+        self.production_script_check(manifest_path)
+        # Older deliveries already have the full narration under the beat headings but no review excerpts.
+        package = self.episode / "prior-package"
+        put(package / "cuts/appreciation.json", {"shots": manifest["shots"]})
+        receipt = package / "qa/preprocess/handoff.json"
+        put(receipt, {"status": "verified", "delivery_status": "delivered"})
+        board = package / "分镜说明.md"
+        old_text = (f"## 赏析版\n\n### 第 2 段\n\n**赏析旁白**\n\n> {OPENING}\n\n"
+                    f"### 第 3 段\n\n**赏析旁白**\n\n> {READING}\n\n"
+                    "### 片尾\n\n**片尾画面全文**\n\n> 小扣柴扉久不开。\n")
+        board.write_text(old_text, encoding="utf-8")
+        manifest["preprocess_handoff"] = str(receipt)
+        put(manifest_path, manifest)
+        self.production_script_check(manifest_path)
+        self.assertEqual(board.read_text("utf-8"), old_text)
+        plan["jobs"][0]["segments"][-1]["beat"] = 2
+        put(voice_path, plan)
+        self.assertIn("第 2 段与已确认", self.production_script_check(manifest_path, expected=1)["detail"])
 
     def test_plan_writes_both_editions_before_images_and_supports_old_specs(self):
         plan = self.cli("plan")
@@ -290,6 +371,40 @@ class StoryboardTests(unittest.TestCase):
         self.assertEqual(self.cli("verify", episode=self.SLUG, extra=("--delivered",))["delivery_status"], "delivered")
         self.assertEqual(receipt.read_bytes(), saved)
 
+        # A separate production project can use just the package's reviewed words and edit evidence.
+        voice_path = self.episode / "appreciation-text.json"
+        plan = json.loads(voice_path.read_text("utf-8"))
+        segments = plan["jobs"][0]["segments"]
+        segments[-2:] = [{"role": "narration", "beat": 2, "text": OPENING + READING}]
+        put(voice_path, plan)
+        summary = [{"duration_s": 12, "segments": [
+            {**seg, "start": i * 3.0, "end": i * 3.0 + 2.5} for i, seg in enumerate(segments)]}]
+        summary_path = self.episode / "speech.json"
+        put(summary_path, summary)
+        manifest = json.loads((target / "cuts/appreciation.json").read_text("utf-8"))
+        del manifest["appreciation_review"]
+        manifest.update(preprocess_handoff=str(receipt), voice_plan_json=str(voice_path),
+                        voice_summary_json=str(summary_path), full_poem_finale=local["visual"]["finale_cards"]["end"])
+        for shot in manifest["shots"]:
+            shot["file"] = shot["keyframe"] + ".mp4"
+        production_manifest = self.episode / "production.json"
+        put(production_manifest, manifest)
+        self.assertEqual(self.production_script_check(production_manifest)["status"], "passed")
+        builder = CHECK.with_name("build_episode_master.py")
+        cmd = [sys.executable, "-B", "-X", "utf8", str(builder), "--manifest", str(production_manifest), "--plan-clips"]
+        def plan_clips():
+            return subprocess.run(cmd, capture_output=True, encoding="utf-8", cwd=self.episode, env=self.env)
+        built = plan_clips()
+        self.assertEqual(built.returncode, 0, built.stderr)
+        self.assertEqual(len(json.loads(built.stdout)["shots"]), len(manifest["shots"]))
+        summary[0]["segments"][-1]["text"] = "仍然引用的是上一稿配音。"
+        put(summary_path, summary)
+        self.assertIn("synthesized voice summary", plan_clips().stderr)
+        segments[-1]["text"] += "此处又添了一句。"
+        put(voice_path, plan)
+        self.assertIn("第 2 段与已确认", self.production_script_check(production_manifest, expected=1)["detail"])
+        self.assertIn("第 2 段与已确认", plan_clips().stderr)
+
     def test_unconfirmed_or_changed_preview_leaves_shared_root_empty(self):
         self.review_fixture(master=True)
         confirmed = self.cli("verify")["preview_id"]
@@ -434,7 +549,7 @@ class StoryboardTests(unittest.TestCase):
                 voice["jobs"][0]["segments"][-1]["text"] = bad_text
                 put(voice_path, voice)
                 self.assertIn(snippet, self.cli("plan", expected=2)["detail"])
-        voice["jobs"][0]["segments"][-1]["text"] = "这是门外人的猜想。"
+        voice["jobs"][0]["segments"][-1]["text"] = READING
         put(voice_path, voice)
         spec_path = self.episode / "spec.json"
         spec = json.loads(spec_path.read_text(encoding="utf-8"))
@@ -529,7 +644,8 @@ class SharedStandardsTests(unittest.TestCase):
         repo = CLI.parents[2]
         documents = [repo / "poetry-video-preprocessing/SKILL.md", repo / "poetry-video-production/SKILL.md",
                      repo / "poetry-video-preprocessing/references/workflow.md",
-                     repo / "shared/references/episode-standards.md", repo / "README.md"]
+                     repo / "shared/references/episode-standards.md", repo / "shared/references/appreciation-script.md",
+                     repo / "poetry-video-production/references/script-and-voice.md", repo / "README.md"]
         for document in documents:
             for target in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", document.read_text(encoding="utf-8")):
                 if "://" in target:

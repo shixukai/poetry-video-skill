@@ -9,8 +9,8 @@ Before staging or releasing ANY episode, EVERY gate below MUST pass:
 0. **Pre-Planning Published Index Deduplication Gate (BEFORE Scripting):**
    - Run `python poetry-video-production/scripts/deliver_episode.py check-duplicate --author "<作者>" --poem-title "<诗词题目>"` (reads `$POETRY_VIDEO_ARCHIVE_DIR/已发布诗词索引.md` and scans `已发布` / `待发布` / `待评审` folders) and verify `duplicate: false` before starting a new poem episode. Preprocessing runs the same check through `poetry-video-preprocessing/scripts/preprocess.py dedup`, which also scans local workspaces and the `预处理` packages and writes its receipt only locally.
 1. **Script, Structure & Polyphone Gate:**
-   - Verified `3.50 s` breathing curtain-raiser → uninterrupted **Full-Poem Opening Recitation First** → explicit **WHO / WHEN / WHY** bridge into warm storytelling appreciation (zero cheap presenter transitions such as `刚刚这首 / 刚才这首 / 下面我们 / 接下来我们`).
-   - `python poetry-video-production/scripts/check_consistency.py script <script.txt>` returns `status: "passed"` (blocks textbook clichés, cheap presenter transitions, AI clichés, clickbait, AND mechanical exam-style appreciation jargon).
+   - Apply the [shared appreciation read-through](appreciation-script.md) before drawing or recording. Verify the `3.50 s` breathing opening and uninterrupted full-poem recitation.
+   - `python poetry-video-production/scripts/check_consistency.py appreciation <voice-plan.json> --manifest <appreciation-edit.json>` passes for the finished script and any approved storyboard. Check historical claims and listen for the change between passages during the editorial read-through.
    - `python poetry-video-production/scripts/check_consistency.py polyphone <script.txt>` executed cleanly against `config/polyphone-glossary.json`; zero `<...|...>` tags remain in display captions or `.srt`.
 2. **Cross-Shot Face Lock & Whole-Episode Style Uniformity Gate (BEFORE Video Generation):**
    - **2a. Character Sheet Stylized-3D Benchmark Gate (BEFORE ANY episode keyframe):**

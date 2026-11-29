@@ -1,4 +1,5 @@
 """Episode identity, master canvas, narration screening and handoff contract shared by both stages."""
+import hashlib
 import json
 import re
 import unicodedata
@@ -42,10 +43,27 @@ def frame_file(key, side):
     return f"frames/{key}/{side}.png"
 
 
+def hash_file(path):
+    with path.open("rb") as source:
+        digest = hashlib.sha256()
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def package_files(keys):
     """Every path in a standard handoff for these shot keys: 2N frames plus four files."""
     return {*(frame_file(key, side) for key in keys for side in FRAME_SIDES),
             STORYBOARD_NAME, *EDIT_FILES.values(), HANDOFF_RECEIPT}
+
+
+def find_preprocess_handoff(manifest, manifest_dir):
+    if manifest.get("preprocess_handoff"):
+        return manifest_dir / manifest["preprocess_handoff"]
+    candidates = [manifest_dir, manifest_dir.parent]
+    if manifest.get("keyframes_dir"):
+        candidates.append((manifest_dir / manifest["keyframes_dir"]).parent)
+    return next((base / HANDOFF_RECEIPT for base in candidates if (base / HANDOFF_RECEIPT).is_file()), None)
 
 
 def is_os_metadata(path):
