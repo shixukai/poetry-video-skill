@@ -1,13 +1,14 @@
 """Exercise the creator-facing storyboard through the normal preprocessing CLI."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageDraw
 
 
 CLI = Path(__file__).resolve().parents[1] / "poetry-video-preprocessing" / "scripts" / "preprocess.py"
@@ -77,6 +78,12 @@ class StoryboardTests(unittest.TestCase):
                 str(self.episode / "appreciation-text.json"), "--manifest", str(manifest)]
         proc = subprocess.run(args, capture_output=True, encoding="utf-8", cwd=self.episode, env=self.env)
         self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
+        return json.loads(proc.stdout)
+
+    def production_cli(self, arguments, expected=0):
+        proc = subprocess.run([sys.executable, "-B", "-X", "utf8", *map(str, arguments)], capture_output=True,
+                              encoding="utf-8", env=self.env, cwd=self.episode)
+        self.assertEqual(proc.returncode, expected, proc.stderr + proc.stdout)
         return json.loads(proc.stdout)
 
     def test_both_script_gates_check_the_spoken_reading_before_images(self):
@@ -199,21 +206,30 @@ class StoryboardTests(unittest.TestCase):
                     plate.parent.mkdir(parents=True, exist_ok=True)
                     img.save(plate)
         self.cli("compose-finale")
+        self.render_fixture_covers()
         self.approve_fixture_review()
+
+    def render_fixture_covers(self):
+        source = self.episode / "refs/visitor.png"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        portrait = Image.new("RGB", (640, 360), "lightblue")
+        draw = ImageDraw.Draw(portrait)
+        draw.ellipse((300, 125, 340, 170), fill="bisque")
+        draw.polygon([(300, 166), (340, 166), (359, 264), (282, 264)], fill="navy")
+        portrait.save(source)
+        art = {"keyframe": "refs/visitor.png", "character": "访客"}
+        hooks = {"meta_line": "南宋·叶绍翁", "hook_line_1": "轻叩柴扉", "hook_line_2": "春色满园", "tagline": "全诗朗诵"}
+        put(self.episode / "publish_covers.json", {
+            "title": self.project["title"], "author": "南宋·叶绍翁", "seal": "诗心",
+            "cover_a": {**art, "verse_col_1": "应怜屐齿印苍苔", "verse_col_2": "小扣柴扉久不开"},
+            "cover_b": {**art, **hooks}, "cover_4x3": {**art, **hooks},
+            "cover_vertical": {**art, "bottom_line_1": "春色满园", "bottom_line_2": "一枝红杏", "bottom_quote": "春色满园"},
+        })
+        return self.cli("covers")["covers"]
 
     def approve_fixture_review(self):
         self.cli("review")
-        decisions = self.qa / "review.json"
-        record = json.loads(decisions.read_text(encoding="utf-8"))
-        for row in record["rows"]:
-            row.update(result="pass", observation="Fixture approval for this signature.")
-            if "style_observation" in row:
-                row["style_observation"] = "Both fixture frames have the reference's flat surface shading."
-            if "full_text_readable" in row:
-                row["full_text_readable"] = {"first": "pass", "last": "pass"}
-            elif "text_image_observation" in row:
-                row["text_image_observation"] = "Fixture evidence for the assigned words."
-        put(decisions, record)
+        self.approve(json.loads((self.qa / "review.json").read_text("utf-8")))
 
     def add_cast(self):
         e = self.episode
@@ -685,6 +701,8 @@ class StoryboardTests(unittest.TestCase):
     def approve(self, record):
         for row in record["rows"]:
             row.update(result="pass", observation="Fixture approval for this signature.")
+            if "person_visible" in row:
+                row.update(person_visible=True, observation="The visitor in blue is visible in the middle of the crop.")
             if "style_observation" in row:
                 row["style_observation"] = "Both fixture frames have the reference's flat surface shading."
             if "full_text_readable" in row:
@@ -705,13 +723,15 @@ class StoryboardTests(unittest.TestCase):
         result = self.cli("deliver", extra=("--approved-preview", local["preview_id"]))
         target = self.delivery / self.SLUG
         self.assertEqual((result["status"], Path(result["episode_dir"])), ("delivered", target.resolve()))
-        self.assertEqual((result["format"], result["delivery_status"]), ("poetry-preprocessing/1", "delivered"))
+        self.assertEqual((result["format"], result["delivery_status"]), ("poetry-preprocessing/2", "delivered"))
         self.assertEqual(result["preview_id"], local["preview_id"])
         files = {p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file()}
-        expected = {*result["sha256"], "分镜说明.md", "cuts/recitation.json", "cuts/appreciation.json",
+        expected = {*result["sha256"], "covers/cover_16x9_A_poetic.jpg", "covers/cover_16x9_B_emotional.jpg",
+                    "covers/cover_4x3_xiaohongshu.jpg", "covers/cover_3x4_vertical.jpg",
+                    "分镜说明.md", "cuts/recitation.json", "cuts/appreciation.json",
                     "qa/preprocess/handoff.json"}
         self.assertEqual(files, expected)
-        self.assertEqual(len(files), len(self.keys) * 2 + 4)
+        self.assertEqual(len(files), len(self.keys) * 2 + 8)
         # Nothing besides the package: no lock, reservation, overview or transfer folder.
         self.assertEqual([p.name for p in self.delivery.iterdir()], [self.SLUG])
         record = json.loads((self.qa / "delivery.json").read_text(encoding="utf-8"))
@@ -775,6 +795,180 @@ class StoryboardTests(unittest.TestCase):
         confirmed = self.cli("verify")["preview_id"]
         self.assertIn("1920x1080", self.cli("deliver", extra=("--approved-preview", confirmed), expected=2)["detail"])
         self.assertEqual(self.shared_entries(), [])
+
+    def test_each_cover_needs_a_person_in_the_current_rendered_crop(self):
+        self.review_fixture(master=True)
+        first = self.cli("verify")["preview_id"]
+        record = json.loads((self.qa / "review.json").read_text("utf-8"))
+        vertical = next(r for r in record["rows"] if r["id"] == "cover/cover_vertical")
+        vertical["person_visible"] = False
+        put(self.qa / "review.json", record)
+        self.assertIn("cover/cover_vertical", self.cli("verify", expected=2)["detail"])
+        self.approve(record)
+        spec_path = self.episode / "publish_covers.json"
+        spec = json.loads(spec_path.read_text("utf-8"))
+        spec["cover_vertical"]["crop_cx"] = 0.6
+        put(spec_path, spec)
+        self.assertIn("cover_vertical", self.cli("verify", expected=2)["detail"])
+        self.cli("covers")
+        self.cli("review")
+        record = json.loads((self.qa / "review.json").read_text("utf-8"))
+        pending = [r for r in record["rows"] if r["result"] == "pending"]
+        self.assertEqual([r["id"] for r in pending], ["cover/cover_vertical"])
+        self.assertIsNone(pending[0]["person_visible"])
+        self.approve(record)
+        second = self.cli("verify")["preview_id"]
+        self.assertNotEqual(first, second)
+        self.cli("deliver", expected=2, extra=("--approved-preview", first))
+        (self.episode / "covers/cover_4x3_xiaohongshu.jpg").unlink()
+        self.assertIn("cover_4x3", self.cli("deliver", expected=2, extra=("--approved-preview", second))["detail"])
+        self.assertFalse(self.shared_entries())
+
+    def test_cover_sources_and_destinations_are_checked_before_rendering(self):
+        self.render_fixture_covers()
+        spec_path = self.episode / "publish_covers.json"
+        spec = json.loads(spec_path.read_text("utf-8"))
+        for field, value, reason in (("character", "", "visible person"), ("character", "无人", "visible person"),
+                                     ("output_name", "../elsewhere.jpg", "filename")):
+            put(spec_path, {**spec, "cover_a": {**spec["cover_a"], field: value}})
+            self.assertIn(reason, self.cli("covers", expected=2)["detail"])
+        frame = self.episode / "frames/path/first.png"
+        frame.parent.mkdir(parents=True)
+        Image.new("RGB", (640, 360), "green").save(frame)
+        put(spec_path, {**spec, "cover_a": {**spec["cover_a"], "keyframe": "frames/path/first.png"}})
+        self.assertIn("declared cast", self.cli("covers", expected=2)["detail"])
+        put(spec_path, {**spec, "output_dir": str(self.delivery)})
+        self.assertIn("local preprocessing workspace", self.cli("covers", expected=2)["detail"])
+        self.assertFalse(self.shared_entries())
+
+    def test_v1_remains_readable_and_can_be_replaced_by_a_confirmed_v2(self):
+        import hashlib
+
+        self.review_fixture(master=True)
+        approved = self.cli("verify")["preview_id"]
+        self.cli("deliver", extra=("--approved-preview", approved))
+        folder = self.delivery / self.SLUG
+        receipt_path = folder / "qa/preprocess/handoff.json"
+        record = json.loads(receipt_path.read_text("utf-8"))
+        record["format"] = "poetry-preprocessing/1"
+        record["visual"].pop("covers")
+        for jpeg in (folder / "covers").iterdir():
+            del record["files_sha256"]["covers/" + jpeg.name]
+            jpeg.unlink()
+        (folder / "covers").rmdir()
+        inputs = [record["author"], record["title"], record["orders"], record["files_sha256"]]
+        encoded = json.dumps(inputs, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        record["preview_id"] = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        put(receipt_path, record)
+        old = receipt_path.read_bytes()
+        self.assertEqual(self.cli("verify", episode=self.SLUG, extra=("--delivered",))["preview_id"], record["preview_id"])
+        self.assertEqual(self.cli("audit")["standard_packages"], [self.SLUG])
+        self.assertIn("--replace", self.cli("deliver", expected=2, extra=("--approved-preview", approved))["detail"])
+        self.assertEqual(old, receipt_path.read_bytes())
+        self.cli("deliver", extra=("--approved-preview", approved, "--replace"))
+        self.assertEqual(len(list((folder / "covers").glob("*.jpg"))), 4)
+
+    def test_production_checks_the_exact_reviewed_cover_bytes(self):
+        self.channel()
+        self.review_fixture(master=True)
+        self.cli("deliver", extra=("--approved-preview", self.cli("verify")["preview_id"]))
+        package = self.delivery / self.SLUG
+        kit = self.episode / "publish_kit"
+        shutil.copytree(package / "covers", kit)
+        (kit / "publish_copy.md").write_text("抖音\n00:00 朗诵", encoding="utf-8")
+        master = self.episode / "test.mp4"
+        master.write_bytes(b"cover transfer fixture")
+        handoff = package / "qa/preprocess/handoff.json"
+        stage = [str(CHECK.with_name("deliver_episode.py")), "stage", "--slug", self.SLUG,
+                 "--master", str(master), "--publish-kit-dir", str(kit)]
+        audit = [str(CHECK), "publish-kit", str(kit), "--preprocess-handoff", str(handoff)]
+        self.assertEqual(self.production_cli(audit)["status"], "passed")
+        # Two genuine JPEGs of the same dimensions cannot substitute for each other.
+        a, b = kit / "cover_16x9_A_poetic.jpg", kit / "cover_16x9_B_emotional.jpg"
+        shutil.copyfile(b, a)
+        self.assertIn("reviewed JPEG", " ".join(self.production_cli(audit, 1)["issues"]))
+        self.assertIn("reviewed JPEG", self.production_cli(stage, 2)["message"])
+        shutil.copyfile(package / "covers" / a.name, a)
+        staged = self.production_cli(stage)
+        self.assertEqual(len(staged["cover_sha256"]), 4)
+        submitted = Path(staged["destination_dir"]) / "publish_kit"
+        shutil.copyfile(submitted / b.name, submitted / a.name)
+        self.assertIn("reviewed JPEG", self.production_cli([stage[0], "approve", "--slug", self.SLUG], 2)["message"])
+
+    def test_cover_only_confirmation_and_renamed_revision_reach_production(self):
+        self.channel()
+        current = self.render_fixture_covers()
+        kit = self.episode / "release/publish_kit"
+        shutil.copytree(self.episode / "covers", kit)
+        (kit / "publish_copy.md").write_text("抖音\n00:00 朗诵", encoding="utf-8")
+        master = self.episode / "test.mp4"
+        master.write_bytes(b"cover transfer fixture")
+        stage = [CHECK.with_name("deliver_episode.py"), "stage", "--slug", self.SLUG,
+                 "--master", master, "--publish-kit-dir", kit]
+        audit = [CHECK, "publish-kit", kit]
+        self.assertIn("--preprocess-handoff", self.production_cli(stage, 2)["message"])
+        self.assertIn("--preprocess-handoff", " ".join(self.production_cli(audit, 1)["issues"]))
+        unverified_kit = self.episode / "channel/待评审" / self.SLUG / "publish_kit"
+        shutil.copytree(kit, unverified_kit)
+        self.assertIn("confirmed preprocessing handoff",
+                      self.production_cli([stage[0], "approve", "--slug", self.SLUG], 2)["message"])
+        self.assertIn("person_visible", self.cli("covers", expected=2, extra=("--check",))["detail"])
+        self.approve(json.loads((self.qa / "review.json").read_text("utf-8")))
+        preview = self.cli("covers", extra=("--check",))
+        binding = ["--preprocess-handoff", preview["receipt"]]
+        self.assertIn("confirm", self.production_cli(stage + binding, 2)["message"])
+        self.cli("covers", extra=("--approved-preview", preview["preview_id"]))
+        self.assertEqual(self.production_cli(audit + binding)["status"], "passed")
+        staged = self.production_cli(stage + binding)
+        staged_kit = Path(staged["destination_dir"]) / "publish_kit"
+        (staged_kit / "operator-notes.txt").write_text("Keep with this release.", encoding="utf-8")
+
+        spec_path = self.episode / "publish_covers.json"
+        spec = json.loads(spec_path.read_text("utf-8"))
+        spec["cover_a"]["output_name"] = "cover_16x9_A_visitor.jpg"
+        put(spec_path, spec)
+        revised = self.cli("covers")["covers"]
+        self.assertFalse((self.episode / current["cover_a"]).exists())
+        review = json.loads((self.qa / "review.json").read_text("utf-8"))
+        self.assertEqual([r["id"] for r in review["rows"] if r["result"] == "pending"], ["cover/cover_a"])
+        self.approve(review)
+        second = self.cli("covers", extra=("--check",))
+        self.assertNotEqual(preview["preview_id"], second["preview_id"])
+        self.cli("covers", extra=("--approved-preview", preview["preview_id"]), expected=2)
+        self.cli("covers", extra=("--approved-preview", second["preview_id"]))
+        (kit / Path(current["cover_a"]).name).unlink()
+        shutil.copy(self.episode / revised["cover_a"], kit)
+        self.production_cli(stage + binding)
+        self.assertEqual({p.name for p in staged_kit.glob("*.jpg")}, {Path(f).name for f in revised.values()})
+        self.assertTrue((staged_kit / "operator-notes.txt").is_file())
+        self.production_cli([stage[0], "approve", "--slug", self.SLUG])
+        self.assertEqual(self.shared_entries(), [])
+
+    def test_archived_cover_revision_can_prepare_a_portrait_without_edit_lists(self):
+        self.channel()
+        (self.episode / "channel/已发布" / self.SLUG).mkdir()
+        poem = ("--author", self.project["author"], "--title", self.project["title"])
+        self.assertEqual(self.cli("dedup", episode=self.SLUG, extra=poem, expected=1)["status"], "duplicate")
+        resume = self.cli("dedup", episode=self.SLUG, extra=(*poem, "--revise-covers"))
+        self.assertEqual((resume["status"], resume["revision_of"]["source"]), ("cover_revision", "archive_dir"))
+        self.cli("init", episode=self.SLUG)
+        dest = self.work / self.SLUG
+        self.assertIn("clear", self.cli("plan", episode=self.SLUG, expected=2)["detail"])
+        for name, color in (("sky", "lightblue"), ("style", "gold"), ("visitor", "blue")):
+            Image.new("RGB", (1024, 576), color).save(dest / "refs" / f"{name}.png")
+        put(dest / "continuity_bible.json", {"characters": {"visitor": {"sheet": "refs/visitor.png"}},
+                                             "scenes": {"garden": {"master": "garden_master"}}})
+        put(dest / "keyframes_spec.json", {"style_anchor": "refs/sky.png", "char_style_anchor": "refs/style.png",
+            "char_style_source": "频道已认可的角色定稿", "character_style_sample": "portrait",
+            "continuity_bible": "continuity_bible.json", "shots": [
+                {"key": "portrait", "scene": "garden", "character": "visitor", "reference_only": True}]})
+        job = self.cli("image-job", episode=self.SLUG, extra=("--kind", "pilot", "--shot", "portrait",
+                       "--prompt", "蓝袍访客站在柴门前抬眼看杏花，晨光落在面颊上。"))
+        self.assertEqual(job["status"], "ready")
+        self.assertFalse(list((dest / "cuts").iterdir()))
+        missing = self.cli("dedup", episode="王维_终南别业", expected=1,
+                           extra=("--author", "王维", "--title", "终南别业", "--revise-covers"))
+        self.assertEqual(missing["status"], "no_matching_episode")
 
     def test_revision_replaces_the_package_only_when_confirmed(self):
         self.review_fixture(master=True)
@@ -844,7 +1038,7 @@ class StoryboardTests(unittest.TestCase):
         self.assertEqual((init["status"], init["nonstandard_inputs"]), ("initialized", []))
         self.assertEqual(config["editions"]["recitation"], {"manifest": "cuts/recitation.json",
                                                             "voice_plan": "script/recitation.json"})
-        for name in ("dedup", "init", "plan", "compose-finale", "review", "deliver"):
+        for name in ("dedup", "init", "plan", "compose-finale", "covers", "review", "deliver"):
             extra = args if name == "dedup" else ("--approved-preview", "x") if name == "deliver" else ()
             self.cli(name, episode=self.delivery / "new-episode", extra=extra, expected=2)
         self.assertEqual(self.shared_entries(), [])

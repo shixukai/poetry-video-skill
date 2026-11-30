@@ -1,4 +1,4 @@
 interface:
   display_name: "Poetry Video Preprocessing"
-  short_description: "Storyboard both poetry editions and review their shot endpoints"
-  default_prompt: "Use $poetry-video-preprocessing to prepare both Chinese storyboards and 1080p frame pairs locally, with the full poem on both closing frames. Show the final preview and wait for my explicit confirmation of that version before syncing anything to the preprocessing folder."
+  short_description: "Prepare poetry storyboards, frame pairs and covers with people"
+  default_prompt: "Use $poetry-video-preprocessing to prepare both storyboards, 1080p frame pairs and four covers, each with a clearly visible person. Show me the covers and storyboard preview for confirmation before delivery."

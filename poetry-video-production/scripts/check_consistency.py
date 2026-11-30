@@ -11,7 +11,7 @@ Subcommands:
   motion         Per-shot temporal QA: periodic judder (fps conversion/blending), duplicate frames, shake, wobble.
   contact-sheet  Build a multi-episode visual consistency comparison grid from rendered videos.
   keyframe-sheet Build character_face_qa.png / all_keyframes_qa.png grids from keyframe images.
-  publish-kit    Audit mandatory 16:9 A/B + 3:4 covers and multi-platform publish_copy.md before delivery.
+  publish-kit    Audit the four preprocessing covers and multi-platform publish_copy.md before delivery.
   continuity-lint   Lint the keyframe spec + continuity bible (scenes, costume states, props, vehicles, masters).
   continuity-sheet  Build continuity_qa.png: keyframes grouped per scene / recurring object / character.
   continuity-clips  Cut-continuity QA on clips: same-scene cut pairs + in-clip first/last drift sheet.
@@ -36,7 +36,8 @@ TOKENS_PATH = SHARED_ROOT / "config" / "brand-tokens.json"
 
 sys.path.insert(0, str(SHARED_ROOT / "scripts"))
 from appreciation import check_production_appreciation, edition_segments
-from episode_standards import BANNED_SCRIPT_GROUPS as BANNED_GROUPS, screen_script_text  # noqa: E402
+from episode_standards import (BANNED_SCRIPT_GROUPS as BANNED_GROUPS, check_cover_copy, confirmed_cover_hashes,
+                               screen_script_text)
 
 
 def load_tokens() -> dict[str, Any]:
@@ -675,6 +676,11 @@ def cmd_publish_kit(args: argparse.Namespace) -> int:
     pk_cfg = tokens.get("publish_kit", {})
     banned_brands = pk_cfg.get("banned_public_studio_names", ["追光", "Light Chaser", "Pixar", "Ghibli"])
     issues: list[str] = []
+    try:
+        slug = None if args.preprocess_handoff else pk_dir.resolve().parent.name
+        check_cover_copy(pk_dir, confirmed_cover_hashes(args.preprocess_handoff, slug))
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        issues.append(str(exc))
 
     # 1. Verify mandatory cover dimensions (two 1920x1080 16:9 covers + one 1440x1080 4:3 Xiaohongshu cover + one 1080x1440 3:4 vertical cover)
     covers: list[dict[str, Any]] = []
@@ -1157,7 +1163,8 @@ def main() -> int:
     p_ks.add_argument("--tile-width", type=int, default=480)
     p_ks.set_defaults(func=cmd_keyframe_sheet)
 
-    p_pk = sub.add_parser("publish-kit", help="Audit mandatory 16:9 A/B + 3:4 covers and publish_copy.md")
+    p_pk = sub.add_parser("publish-kit", help="Audit four preprocessing covers and publish_copy.md")
+    p_pk.add_argument("--preprocess-handoff", type=Path, help="Match the four JPEGs to the confirmed handoff")
     p_pk.add_argument("publish_kit_dir")
     p_pk.add_argument("--master-height", type=int, default=1080, help="Master vertical resolution for resolution-claim check (default 1080)")
     p_pk.set_defaults(func=cmd_publish_kit)

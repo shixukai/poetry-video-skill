@@ -27,7 +27,7 @@ These rules apply to every character sheet, reference, storyboard frame, clip an
 | **Continuity lock:** a cut changes the camera, never the world. Objects, costumes and sets are declared by ID with identical lock text; state changes only at a declared `continuity_break`. | [Continuity guide](continuity-bible.md) | `continuity-lint <spec> --check-files`, `continuity_qa.png`, cut reviews |
 | **Living craft:** a moving vehicle visibly carries its crew or passengers inside the hull, unless the poem depicts an empty craft and the bible declares it. | [Continuity guide, ghost vehicles](continuity-bible.md#why-things-drift-and-what-fixes-each-cause) | `continuity-lint`; inspect occupants in both endpoints and in clip frames |
 
-Preprocessing applies them to both endpoints of every shot. Production applies them again to clip frames and covers. Gates 0, 2, 2a and 2b of the [quality checks](quality-and-consistency-gate.md) belong to both skills.
+Preprocessing applies these checks to both endpoints of every shot and each exported cover. Production checks the animated clip frames and verifies that the release kit contains the exact reviewed JPEGs. Gates 0, 2, 2a and 2b of the [quality checks](quality-and-consistency-gate.md) belong to both skills.
 
 ## Channel folder writes
 
@@ -46,14 +46,19 @@ All work happens in local workspaces outside these folders. Both skills read cha
 
 ## Standard storyboard handoff
 
-Both stages use the same [package names, endpoints, edition IDs and native dimensions](../scripts/episode_standards.py). A package contains exactly two images per distinct playable shot plus four files: **2N + 4 files** for N shots. The receipt declares `poetry-preprocessing/1`. Working references, clean plates, prompts, originals, review boards and the overview stay in the local workspace.
+A cover-only revision of an exact existing episode can use the [local cover workflow](../../poetry-video-preprocessing/references/workflow.md#publishing-covers). Its confirmed JPEGs can enter production with their local cover receipt. New storyboard deliveries follow the complete package contract.
+
+Both stages use the same [package names, endpoints, edition IDs and native dimensions](../scripts/episode_standards.py). A new `poetry-preprocessing/2` package contains **2N + 8 files** for N distinct playable shots. Working references, clean plates, cover layouts, prompts, originals, review boards and the overview stay local.
 
 | Deliverable | Standard format |
 | --- | --- |
 | `分镜说明.md` | Chinese UTF-8 Markdown. One episode title, non-empty recitation arc and separate `## 朗诵版` and `## 赏析版` sections in playback order. Each shot identifies its opening frame, action and endpoint and links to the matching PNGs; each cut states its reason. Zero `待补` placeholders. Both endings print the title, attribution and complete poem. |
 | `cuts/recitation.json` and `cuts/appreciation.json` | Two UTF-8 JSON objects. Each ordered `shots` array uses stable `keyframe` IDs and script `beat` numbers. Its last entry has `span` set to `finale`. Reuse a shot ID for the same image pair in both editions. |
 | `frames/<key>/first.png` and `frames/<key>/last.png` | Exactly two independent, full-bleed, **1920 × 1080**, opaque, 8-bit RGB still PNGs per shot. Both endpoints of each closing shot show the complete typeset poem. |
-| `qa/preprocess/handoff.json` | UTF-8 JSON receipt. `format` is `poetry-preprocessing/1`, `status` is `verified` and `delivery_status` is `delivered`. It records author, title, `standard_name`, the confirmed `preview_id`, both playback orders, dimensions, shot and frame counts, the closing-card cards and template fingerprints and SHA-256 hashes for every other file. |
+| `covers/*.jpg` | Four [publishing covers](publish-kit.md) prepared in preprocessing. The exported 16:9 A and B, 4:3 and 3:4 crops each show a clearly recognizable person. Production copies these exact JPEGs into `publish_kit/`. |
+| `qa/preprocess/handoff.json` | UTF-8 JSON receipt with `format: poetry-preprocessing/2`, `status: verified` and `delivery_status: delivered`. It records author, title, `standard_name`, confirmed `preview_id`, edit orders, frame counts and dimensions, finale template fingerprints, per-cover visual observations and SHA-256 hashes for every other file. |
+
+Previously delivered `poetry-preprocessing/1` packages retain their original 2N + 4 inventory and preview identity. Verification and audit still read them. To add covers to one, revise the local workspace, show the new preview, then deliver the confirmed revision with `--replace`.
 
 `preprocess.py verify --delivered <episode>` checks a delivered package read-only: folder name, exact inventory, hashes, frame format, edit orders, finale template and `preview_id`. Auto-generated OS or NAS sidecar entries (`Thumbs.db`, `.DS_Store`, `desktop.ini`, `._*`, `@eaDir`) are ignored during read-only inspection and reported separately; all other extra files fail verification.
 

@@ -192,10 +192,12 @@ def prepare_image_job(
                 )
 
             is_character_job = bool(characters)
-            is_finale = bool(shot.get("background_plates")) or shot_key in {
-                read_json(episode / cfg["manifest"])["shots"][-1]["keyframe"]
-                for cfg in project["editions"].values()
-            }
+            is_finale = not shot.get("reference_only") and (
+                bool(shot.get("background_plates")) or any(
+                    read_json(episode / cfg["manifest"])["shots"][-1]["keyframe"] == shot_key
+                    for cfg in project["editions"].values()
+                )
+            )
             if side == "last":
                 first_path = (episode / "refs" / "plates" / shot_key / "first.png"
                               if is_finale else episode / "frames" / shot_key / "first.png")

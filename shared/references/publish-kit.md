@@ -14,12 +14,12 @@ Every episode MUST produce a complete, visually inspected `publish_kit/` directo
 
 ## Cover Design & Typography Invariants
 
-- **Generate with `poetry-video-production/scripts/build_publish_covers.py --spec <publish_covers.json>`** (schema: [publish-covers-template.json](../assets/publish-covers-template.json)).
+- The [preprocessing cover workflow](../../poetry-video-preprocessing/references/workflow.md#publishing-covers) owns source selection, layout, rendering and visual review. Each final JPEG must show a recognizable person, including the poetic A variant and covers for scenery-only edits.
 - **100% bundled SIL OFL fonts only:** `MaShanZheng-Regular.ttf` (brush title & seal), `SourceHanSerifSC-Heavy.ttf` (high-impact verse/hook lines), `LXGWWenKai-Medium.ttf` (badges, metadata, quotes).
 - **Pure-Hanzi guard for `SourceHanSerifSC-Heavy.ttf`:** the bundled heavy serif subset lacks ASCII spaces, middots (`·`), pipes (`|`), Latin letters, and digits, which render as `□` tofu boxes. Pass **strictly pure Hanzi** to `SourceHanSerifSC-Heavy.ttf` and put any mixed line (`EP01`, `·`, `|`, years) in `LXGWWenKai-Medium.ttf`.
 - **Zero overlap on subject:** never let title, hook, or subtitle touch the poet's face, headwear, or silhouette. For `cover_3x4_vertical.jpg`, select a wide keyframe with open sky/mist across the top 35% headroom. Use `dark_theme: true` / `top_dark: true` for night poems.
 - **Public brand safety:** NEVER print third-party animation studio or internal style-benchmark names (e.g. `追光`, `Light Chaser`, `Pixar`, `Ghibli`) on public thumbnails or copy. Keep public badges strictly channel-native (`古诗词赏析 · EP0X`, `国风动画 · 古诗词赏析 EP0X`).
-- **Mandatory visual inspection:** open and inspect all 4 rendered JPEGs (`16:9` A/B, `4:3` Xiaohongshu, `3:4` vertical) before staging. Re-render immediately if any glyph, halo, crop, or margin looks crowded or unaligned.
+- **Preprocessing visual review.** Open all four exported JPEGs at phone size and check the visible person, crop, lettering, glyphs and margins in each. Show all four with the local preview for creator confirmation.
 
 ## Multi-Platform Copy Invariants (`publish_copy.md`)
 
@@ -37,14 +37,17 @@ Every episode MUST produce a complete, visually inspected `publish_kit/` directo
 
 ## Gate & Staging
 
+Copy all four JPEGs together. Both the publish-kit check and staging compare them with a confirmed preprocessing receipt. They can locate a delivered package by its standard episode name. For a standalone cover commission, pass the confirmed local `qa/preprocess/cover_handoff.json` to `--preprocess-handoff`. A new crop or replacement goes back through preprocessing review and creator confirmation.
+
 ```bash
-python poetry-video-production/scripts/build_publish_covers.py --spec <episode_dir>/publish_covers.json
-python poetry-video-production/scripts/check_consistency.py publish-kit <episode_dir>/publish_kit
+# Copy the four confirmed JPEGs from <package>/covers/ into <episode_dir>/publish_kit/.
+python poetry-video-production/scripts/check_consistency.py publish-kit <episode_dir>/publish_kit --preprocess-handoff <package>/qa/preprocess/handoff.json
 python poetry-video-production/scripts/deliver_episode.py stage \
   --slug "<episode_slug>" \
   --master <master.mp4> \
   --qa-dir <qa_dir> \
   --publish-kit-dir <episode_dir>/publish_kit \
+  --preprocess-handoff <package>/qa/preprocess/handoff.json \
   --script-dir <script_dir> \
   --audio-dir <audio_dir> \
   --keyframes-dir <keyframes_dir> \

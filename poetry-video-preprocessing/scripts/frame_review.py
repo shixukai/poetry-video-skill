@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 import continuity
+from build_publish_covers import checked_cover_reviews, cover_decision, cover_review_rows
 from character_style import pending_reading, require_endpoints
 from episode_standards import fingerprint, hash_file as file_hash
 
@@ -197,6 +198,7 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
             })
         groups[f"cuts-{edition}"] = rows
 
+    groups["covers"] = cover_review_rows(episode)
     decisions_path = qa / "review.json"
     old_rows = read_json(decisions_path)["rows"] if decisions_path.is_file() else []
     old = {row["id"]: row for row in old_rows}
@@ -212,6 +214,9 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
         for group, rows in groups.items():
             pages[group] = make_boards(group, rows, qa, root, anchor if group == "pairs" else None)
             for row in rows:
+                if group == "covers":
+                    decisions.append(cover_decision(row, old))
+                    continue
                 prior = old.get(row["id"], {})
                 if prior.get("signature") != row["sig"]:
                     prior = {}
@@ -231,7 +236,10 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
 
     require(set(old) == expected_ids, "Missing or outdated review rows. Run review before verify.")
     failed = []
+    covers = checked_cover_reviews(groups["covers"], old)
     for row in expected:
+        if row["id"].startswith("cover/"):
+            continue
         decision = old[row["id"]]
         observation = decision.get("observation")
         if cast := row["context"].get("characters"):
@@ -256,7 +264,7 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
                "edit_lists": {e: project["editions"][e]["manifest"] for e in orders}, "storyboard": storyboard_name,
                "visual_record": "qa/preprocess/review.json",
                "technical": {"unique_shots": len(shots), "image_count": len(frame_hashes), "size": list(size)},
-               "visual": {"pair_reviews": len(shots), "cut_reviews": {e: len(o) - 1 for e, o in orders.items()},
+               "visual": {"covers": covers, "pair_reviews": len(shots), "cut_reviews": {e: len(o) - 1 for e, o in orders.items()},
                           "finale_template_sha256": recipes, "finale_cards": cards,
                           "finale_text": {key: {side: frame_hashes[f"frames/{key}/{side}.png"] for side in ("first", "last")}
                                           for key in cards}},

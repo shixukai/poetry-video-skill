@@ -1,4 +1,4 @@
-"""Standard preprocessing pipeline: dedup, init, plan, character-style, compose-finale, review, verify, deliver and audit.
+"""Prepare local storyboards, frames and publishing covers, then review, verify and deliver them.
 
 Every command except ``deliver`` writes only to the local episode workspace. The configured
 preprocessing folder is read-only until a creator-confirmed ``deliver`` promotes one complete,
@@ -35,8 +35,8 @@ STANDARD_INPUTS = {
     "editions": {edition: {"manifest": EDIT_FILES[edition], "voice_plan": f"script/{edition}.json"}
                  for edition in EDITIONS},
 }
-STANDARD_DIRS = ("script", "cuts", "refs/plates", "prompts", "originals", "frames", "qa/preprocess")
-OK_STATUSES = ("clear", "initialized", "planned", "ready", "not_required", "passed", "composed",
+STANDARD_DIRS = ("script", "cuts", "refs/plates", "prompts", "originals", "frames", "covers", "qa/preprocess")
+OK_STATUSES = ("clear", "cover_revision", "initialized", "planned", "ready", "not_required", "passed", "composed", "confirmed",
                "awaiting_visual_review", "verified", "verified_local", "delivered", "already_delivered", "clean")
 
 
@@ -222,7 +222,16 @@ def deduplicate(args, episode, root):
                        matches=matches, warnings=warnings)
         if revision_of:
             receipt["revision_of"] = revision_of
-        if matches:
+        if args.revise_covers:
+            channels = {"preprocessing", "published_index", "archive_dir", "publish_dir", "review_dir"}
+            existing = next((row for row in matches if row["match_type"] == "exact"
+                             and row.get("author") and row["source"] in channels), None)
+            if existing:
+                receipt.update(status="cover_revision", revision_of=existing)
+            else:
+                receipt.update(status="no_matching_episode",
+                               reason="A cover revision needs an exact existing episode. Use ordinary dedup for a new poem.")
+        elif matches:
             receipt["status"] = "duplicate"
         elif warnings and not (args.distinction or "").strip():
             receipt["status"] = "needs_comparison"
@@ -236,9 +245,10 @@ def deduplicate(args, episode, root):
     return receipt
 
 
-def require_clear_dedup(episode, config=None):
+def require_clear_dedup(episode, config=None, *, allow_cover_revision=False):
     receipt = read_json(episode / DEDUP_RECEIPT) if (episode / DEDUP_RECEIPT).is_file() else {}
-    require(receipt.get("status") == "clear", "Run dedup with a clear result for this episode first")
+    cover_revision = allow_cover_revision and receipt.get("status") == "cover_revision" and receipt.get("revision_of")
+    require(receipt.get("status") == "clear" or cover_revision, "Run dedup with a clear result for this episode first")
     if config is not None:
         require((receipt.get("author"), receipt.get("title")) == (config["author"], config["title"]),
                 "Run dedup for this exact episode before planning or generating frames")
@@ -246,7 +256,7 @@ def require_clear_dedup(episode, config=None):
 
 
 def initialize(episode):
-    receipt = require_clear_dedup(episode)
+    receipt = require_clear_dedup(episode, allow_cover_revision=True)
     for folder in STANDARD_DIRS:
         (episode / folder).mkdir(parents=True, exist_ok=True)
     config_path = episode / "preprocess.json"
@@ -279,6 +289,7 @@ def initialize(episode):
             "config": config_path.name, "nonstandard_inputs": nonstandard_inputs(config),
             "seeded_anchors": seeded_anchors,
             "author_next": {
+                "publish_covers.json": str(Path(__file__).resolve().parents[1] / "assets/publish-covers-template.json"),
                 config["keyframes_spec"]: str(templates / "keyframes-spec-template.json"),
                 "continuity_bible.json": str(templates / "continuity-bible-template.json"),
                 **{config["editions"][e]["voice_plan"]: str(templates / "voice-plan-template.json") for e in EDITIONS},
@@ -484,8 +495,7 @@ def process_project(command, episode, root, *, read_only=False, requested_master
         report["visual"]["finale_typography"] = assessment
         files = preview_files(episode, report)
         report["preview_id"] = preview_id(report, files)
-        if reference is not None:
-            report["files_sha256"] = files
+        report["files_sha256"] = files
         report["status"] = "verified_local"
         report["delivery_status"] = "pending"
         report["standard_name"] = episode_slug(project["author"], project["title"])
@@ -503,7 +513,7 @@ def process_project(command, episode, root, *, read_only=False, requested_master
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("dedup", "init", "plan", "image-job", "character-style", "compose-finale", "review", "verify", "deliver", "audit"):
+    for name in ("dedup", "init", "plan", "image-job", "character-style", "compose-finale", "covers", "review", "verify", "deliver", "audit"):
         p = sub.add_parser(name)
         if name != "audit":
             p.add_argument("episode", type=Path,
@@ -536,6 +546,10 @@ def main():
             mode.add_argument("--confirm-pilot", action="store_true",
                               help="Record the creator's explicit confirmation of the current character sheets and scene-lit pilot")
             p.add_argument("--note", default="", help="Optional creator confirmation note for --confirm-pilot")
+        if name == "covers":
+            mode = p.add_mutually_exclusive_group()
+            mode.add_argument("--check", action="store_true", help="Verify the four cover reviews for a cover-only preview")
+            mode.add_argument("--approved-preview", help="Confirm a cover-only preview after the creator accepts all four JPEGs")
         if name in ("verify", "deliver"):
             p.add_argument("--match-finale", nargs="?", const="", metavar="TITLE",
                            help="Require the named master's fully revealed title and verse typography")
@@ -551,8 +565,11 @@ def main():
             p.add_argument("--author", required=True)
             p.add_argument("--title", required=True)
             p.add_argument("--distinction", help="First-line or textual evidence distinguishing a same-cipai warning")
-            p.add_argument("--revise", action="store_true",
+            revision = p.add_mutually_exclusive_group()
+            revision.add_argument("--revise", action="store_true",
                            help="Revise this poem's own delivered package instead of reporting it as a duplicate")
+            revision.add_argument("--revise-covers", action="store_true",
+                                  help="Prepare only cover artwork for an exact existing episode")
     args = parser.parse_args()
     try:
         root = production_root(args.production)
@@ -575,11 +592,29 @@ def main():
                 report = deduplicate(args, episode, root)
         elif args.command == "init":
             report = initialize(episode)
+        elif args.command == "covers":
+            from build_publish_covers import check_cover_preview, render_covers
+
+            project = read_json(episode / "preprocess.json")
+            require_clear_dedup(episode, project, allow_cover_revision=True)
+            lock = episode / QA_DIR / ".covers.lock"
+            require(lock.resolve() == lock, f"Expected a local cover workspace: {lock}")
+            with exclusive_file_lock(lock):
+                if args.check or args.approved_preview is not None:
+                    report = check_cover_preview(episode, project, args.approved_preview)
+                else:
+                    report = render_covers(episode)
+                    if (episode / LOCAL_RECEIPT).is_file():
+                        write_json(episode / LOCAL_RECEIPT, {"status": "requires_verification"})
         elif args.command == "image-job":
             from image_job import prepare_image_job
 
             project = read_json(episode / "preprocess.json")
-            require_clear_dedup(episode, project)
+            checked = require_clear_dedup(episode, project, allow_cover_revision=True)
+            if checked["status"] == "cover_revision" and args.kind != "sheet":
+                shots = read_json(episode / project["keyframes_spec"])["shots"]
+                require(any(s["key"] == args.shot and s.get("reference_only") for s in shots),
+                        "Use a reference_only shot for new artwork in a cover-only revision")
             prompt_text = (args.prompt_file.read_text(encoding="utf-8-sig")
                            if args.prompt_file else args.prompt)
             report = prepare_image_job(
@@ -603,7 +638,7 @@ def main():
             from character_style import character_style
 
             project = read_json(episode / "preprocess.json")
-            require_clear_dedup(episode, project)
+            require_clear_dedup(episode, project, allow_cover_revision=True)
             report = character_style(
                 episode,
                 episode / project["keyframes_spec"],

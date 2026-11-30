@@ -13,8 +13,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import mkdtemp
 
-from episode_standards import (EDIT_FILES, EDITIONS, FRAME_SIDES, HANDOFF_FORMAT, HANDOFF_RECEIPT, MASTER_SIZE,
-                               STORYBOARD_NAME, TRANSFER_PREFIX, frame_file, is_os_metadata, package_files, preview_id)
+from episode_standards import (COVER_LAYOUTS, EDIT_FILES, EDITIONS, FRAME_SIDES, HANDOFF_FORMAT, HANDOFF_RECEIPT,
+                               LEGACY_HANDOFF_FORMAT, MASTER_SIZE, STORYBOARD_NAME, TRANSFER_PREFIX, frame_file,
+                               is_os_metadata, package_files, preview_id, reviewed_cover_files)
+from PIL import Image
 from frame_review import check_image, file_hash
 from finale_template import template_digest
 from finale_reference import checked_record
@@ -69,6 +71,7 @@ def episode_file(folder, name):
 def package_sources(report):
     """Delivery name -> name in the local workspace."""
     sources = {name: name for name in report["sha256"]}
+    sources.update({name: name for name in reviewed_cover_files(report["visual"]["covers"])})
     sources[STORYBOARD_NAME] = report["storyboard"]
     sources.update({name: report["edit_lists"][edition] for edition, name in EDIT_FILES.items()})
     return sources
@@ -76,7 +79,10 @@ def package_sources(report):
 
 def preview_files(episode, report):
     """SHA-256 of every package file the creator reviews, under its standard delivery name."""
-    return {name: file_hash(episode_file(episode, original)) for name, original in package_sources(report).items()}
+    files = {name: file_hash(episode_file(episode, original)) for name, original in package_sources(report).items()}
+    for name, checksum in reviewed_cover_files(report["visual"]["covers"]).items():
+        require(files[name] == checksum, f"The cover changed after visual review: {name}")
+    return files
 
 
 def check_package(folder, *, strict=False):
@@ -84,8 +90,9 @@ def check_package(folder, *, strict=False):
     receipt_path = folder / HANDOFF_RECEIPT
     require(receipt_path.is_file(), f"Not a standard preprocessing package (no {HANDOFF_RECEIPT}): {folder}")
     report = read_json(receipt_path)
-    require(report.get("format") == HANDOFF_FORMAT and report.get("contents") == "deliverables",
-            f"Not a {HANDOFF_FORMAT} package: {folder}")
+    version = report.get("format")
+    require(version in (LEGACY_HANDOFF_FORMAT, HANDOFF_FORMAT) and report.get("contents") == "deliverables",
+            f"Unknown preprocessing package format: {folder}")
     require((report.get("status"), report.get("delivery_status")) == ("verified", "delivered"),
             f"The package receipt is not a confirmed delivery: {receipt_path}")
     expected_name = episode_slug(report["author"], report["title"])
@@ -94,7 +101,11 @@ def check_package(folder, *, strict=False):
     orders = report["orders"]
     keys = {key for edition in EDITIONS for key in orders[edition]}
     require(keys and all(orders[edition] for edition in EDITIONS), "The receipt needs both edit orders")
-    expected = package_files(keys)
+    reviews = report["visual"].get("covers")
+    if version == LEGACY_HANDOFF_FORMAT:
+        require(reviews is None, "Unexpected covers in a v1 storyboard package")
+    covers = reviewed_cover_files(reviews) if version == HANDOFF_FORMAT else {}
+    expected = package_files(keys, covers)
     os_metadata = []
     actual = folder_files(folder, ignore_os_metadata=not strict, metadata_out=os_metadata)
     extra, missing = sorted(set(actual) - expected), sorted(expected - set(actual))
@@ -104,10 +115,17 @@ def check_package(folder, *, strict=False):
     require(set(files) == expected - {HANDOFF_RECEIPT}, "The receipt must list every package file")
     frames = {frame_file(key, side) for key in keys for side in FRAME_SIDES}
     require(report["sha256"] == {name: files[name] for name in frames}, "Frame hashes differ inside the receipt")
+    for name, checksum in covers.items():
+        require(files[name] == checksum, f"Reviewed cover hash differs inside the receipt: {name}")
     for name, checksum in files.items():
         require(file_hash(actual[name]) == checksum, f"Delivered file failed SHA-256 verification: {actual[name]}")
         if name in frames:
             check_standard_frame(actual[name])
+    for variant, row in (reviews or {}).items():
+        with Image.open(actual["covers/" + row["file"]]) as image:
+            require(image.format == "JPEG" and image.size == tuple(COVER_LAYOUTS[variant][1]),
+                    f"{variant}: wrong delivered cover format or dimensions")
+            image.load()
     require(preview_id(report, files) == report.get("preview_id"), "The package differs from the confirmed preview")
     require(tuple(report["technical"]["size"]) == MASTER_SIZE and report["technical"]["image_count"] == len(frames),
             "Incorrect standard dimensions or image count")
@@ -224,7 +242,8 @@ def deliver(source, production, *, approved_preview, replace=False, requested_ma
             require(not destination.exists(), f"{destination} appeared during the transfer; nothing was replaced")
             os.replace(staging, destination)
     keys = {key for edition in EDITIONS for key in verified["orders"][edition]}
-    require(set(folder_files(destination, ignore_os_metadata=True)) == package_files(keys),
+    expected = package_files(keys, reviewed_cover_files(verified["visual"]["covers"]))
+    require(set(folder_files(destination, ignore_os_metadata=True)) == expected,
             f"Unexpected content after the transfer into {destination}")
     record_delivery(source, destination, package)
     status = "delivered_cleanup_pending" if report.get("cleanup_pending") else "delivered"
@@ -254,7 +273,7 @@ def audit(root):
             interrupted.append(entry.name)
         elif not entry.is_dir():
             stray.append(entry.name)
-        elif receipt_format(entry) == HANDOFF_FORMAT:
+        elif receipt_format(entry) in (LEGACY_HANDOFF_FORMAT, HANDOFF_FORMAT):
             try:
                 check_package(entry, strict=False)
                 standard.append(entry.name)

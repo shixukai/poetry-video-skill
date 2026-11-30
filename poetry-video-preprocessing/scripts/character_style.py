@@ -128,10 +128,12 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
     spec, bible, bible_path = continuity.load_spec_and_bible(spec_path)
     candidates = [shot for shot in spec["shots"] if continuity.uses_continuity(shot, bible) and shot.get("use_char")]
     require(bible or not any(s.get("use_char") for s in spec["shots"]), "Character shots require a continuity bible")
-    cast = {(cid, continuity.char_state_id(shot, cid)) for shot in candidates if not shot.get("reference_only")
+    # A cover-only portrait may be the named scene-lit pilot in a landscape film.
+    reviewed_shots = [s for s in candidates if not s.get("reference_only") or s["key"] == spec.get("character_style_sample")]
+    cast = {(cid, continuity.char_state_id(shot, cid)) for shot in reviewed_shots
             for cid in continuity.shot_characters(shot, bible)}
     if not cast:
-        require(not any(not s.get("reference_only") for s in candidates), "Name the people depicted in the cast")
+        require(not reviewed_shots, "Name the people depicted in the cast")
         return {"status": "not_required"}
 
     anchor = continuity.resolve_path(spec_path.parent, spec.get("char_style_anchor"))

@@ -4,8 +4,8 @@ Three Codex skills cover a classical Chinese poetry episode from selection to pu
 
 | Stage | Skill entry point | Deliverable |
 | --- | --- | --- |
-| Preprocessing | [poetry-video-preprocessing](poetry-video-preprocessing/SKILL.md) | Duplicate check, first and last images for every shot, reviewed cuts in both editions, and one standard package per poem after creator confirmation |
-| Production | [poetry-video-production](poetry-video-production/SKILL.md) | Recitation and appreciation masters, audio, covers and release materials |
+| Preprocessing | [poetry-video-preprocessing](poetry-video-preprocessing/SKILL.md) | Duplicate check, shot endpoints, reviewed cuts in both editions and four covers each featuring a person, delivered together after creator confirmation |
+| Production | [poetry-video-production](poetry-video-production/SKILL.md) | Recitation and appreciation masters, audio and master-synced release copy packaged with the confirmed covers |
 | Publishing | [poetry-video-publishing](poetry-video-publishing/SKILL.md) | Authorized platform submissions, release records and verified archival |
 
 Write skill instructions, UI descriptions and workflow notes in English. Preserve original Chinese verse, platform control labels, filenames and strings used by validation rules where their exact wording matters.
@@ -27,7 +27,7 @@ For account-specific publishing preferences, set `POETRY_VIDEO_PUBLISHING_CONFIG
 | Environment variable | Contents | Folder under the delivery root |
 | --- | --- | --- |
 | `POETRY_VIDEO_DELIVERY_ROOT` | Parent directory for the channel | — |
-| `POETRY_VIDEO_PREPROCESS_DIR` | Creator-confirmed storyboard packages only: per poem, two frames per shot, `分镜说明.md`, both edit lists and the receipt | `预处理` |
+| `POETRY_VIDEO_PREPROCESS_DIR` | Creator-confirmed packages with two frames per shot, four publishing covers, `分镜说明.md`, both edit lists and the receipt | `预处理` |
 | `POETRY_VIDEO_PREPROCESS_WORK_DIR` | Local preprocessing workspaces (references, generations, plates, review, previews). Must lie outside the preprocessing folder | — (local; defaults to `./work/poetry-previews`) |
 | `POETRY_VIDEO_REVIEW_DIR` | Finished episodes awaiting review | `待评审` |
 | `POETRY_VIDEO_PUBLISH_DIR` | Approved episodes awaiting publication | `待发布` |

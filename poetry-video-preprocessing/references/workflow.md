@@ -24,6 +24,8 @@ A `duplicate` result identifies the source. For `needs_comparison`, check subtit
 
 ## 2. Workspace
 
+When an already archived or queued film needs covers in a fresh workspace, use `dedup <episode> --author … --title … --revise-covers`. An exact existing episode returns `cover_revision` with its source. Follow with `init` and the local cover workflow. This result permits cover artwork, including a character sheet and reference-only portrait, while full storyboard creation and delivery still require `clear`.
+
 ```text
 python <K>/scripts/preprocess.py init <episode>
 ```
@@ -134,7 +136,17 @@ The still compositor and production master use the same HTML, CSS and bundled fo
 
 Set `full_poem_finale` in both manifests to the same title, dynasty and author, seal text, verse columns, stanza breaks and theme. Use the documented author name when no separate seal inscription is supplied. The template adjusts spacing for the number of columns and fits longer titles and poems. Both final PNGs are the matching clean plate plus the same layer. Read each actual PNG against the `finale_card` in its review context at full and reduced size, then record `"full_text_readable": {"first":"pass","last":"pass"}`. A substituted layout, a shifted text layer or an unlettered plate fails `verify`. After a template, text or font change, rerun `compose-finale` and review the new frames.
 
-## 7–8. Review and local preview
+## Publishing covers
+
+Save the [cover template](../assets/publish-covers-template.json) as `E/publish_covers.json` and run `python <K>/scripts/preprocess.py covers <episode>`. The command reports the four JPEG paths under `E/covers/`. The [publish kit guide](../../shared/references/publish-kit.md) defines the channel fonts, text fields, output dimensions and platform slots.
+
+In each layout, select `keyframe` and name the depicted person in `character`. For a storyboard endpoint use a cast ID from that shot, for example `"keyframe": "frames/visitor_at_gate/first.png", "character": "visitor"`. For separate approved artwork use its local path and the person's name or role. When a scenic edit needs new cover art, add an occupied `reference_only` shot to the keyframe spec and use it as the `character_style_sample` if there is no occupied playable shot. Use the existing sheet, pilot and image-job workflow. A cover source adds no shot to either edit order.
+
+Inspect both 16:9 covers at feed size, then the actual 4:3 and 3:4 JPEGs. Check the person's pose or silhouette survives each crop, that lettering leaves the person clear and that the face and clothes match the chosen character reference. In each `cover/<variant>` row of `review.json`, set `person_visible` to `true` only after seeing the person and describe their position in `observation`. For a failed crop, adjust the crop centre, move the lettering or select another source, then run `covers` and `review` again. Each decision is bound to its source, layout and JPEG bytes.
+
+## 8–9. Review and local preview
+
+For a standalone cover revision, `covers` prepares just its four rows in `qa/preprocess/review.json`. Fill them after inspecting the JPEGs. Run `covers <episode> --check`, show all four images and, after explicit creator confirmation, run `covers <episode> --approved-preview <preview_id>`. These commands work in the checked local episode workspace without edit lists or film masters. They produce the local `qa/preprocess/cover_handoff.json` for production's `--preprocess-handoff` option. Only full episode packages use the shared preprocessing folder.
 
 ```text
 python <K>/scripts/preprocess.py review <episode>
@@ -147,11 +159,11 @@ On each pairs page the left image is the channel reference, followed by the open
 
 For occupied shots also open the `character-frames` pages and each original PNG. Fill `character_style.first.<character>` and `character_style.last.<character>` separately with `result`, `shape` and `surface`. For a cropped hand or back, describe the visible shape and shading. If someone is entirely outside the frame at one endpoint, use `result: out_of_frame` and describe the entrance or exit in `observation`. The opposite endpoint requires a visual pass. If an undeclared figure appears, correct the cast or remove the stray figure before reviewing. A failed, missing or stale character reading blocks preview and delivery. The pilot, face crop and review boards stay local.
 
-After changing an image or edit order, rerun `review`. Matching decisions are retained and affected rows return to `pending`. Any command that writes marks an earlier local receipt `requires_verification`. Run `verify` after all rows pass. It writes `qa/preprocess/handoff.json` with `status: verified_local`, the edit orders, review counts, dimensions, frame hashes, `standard_name` and `preview_id`, and renders `分镜总览.jpg`. The `preview_id` covers every package file under its delivery name: both frames per shot, the storyboard and both edit lists. The overview is derived from those frames and is not part of the package.
+After changing an image or edit order, rerun `review`. Matching decisions are retained and affected rows return to `pending`. Run `verify` after all rows pass. It writes `qa/preprocess/handoff.json` with `status: verified_local` and renders `分镜总览.jpg`. The `preview_id` binds the frames, storyboard, both edit lists and all four reviewed covers. The overview stays local.
 
-## 9–10. Confirmation and delivery
+## 10–11. Confirmation and delivery
 
-Show the local `分镜说明.md`, `分镜总览.jpg`, the lettered closing frame and any revised frames, and wait for the creator to explicitly confirm the final effect of that version. The operator supplies the `preview_id` on the creator's behalf only after that confirmation.
+Show all four exported covers alongside the local `分镜说明.md`, `分镜总览.jpg`, the lettered closing frame and any revised frames. Wait for the creator to confirm that version. The operator supplies the `preview_id` on the creator's behalf after confirmation.
 
 ```text
 python <K>/scripts/preprocess.py deliver <episode> --approved-preview <confirmed-preview-id> [--replace]
@@ -163,7 +175,7 @@ python <K>/scripts/preprocess.py deliver <episode> --approved-preview <confirmed
 2. requires a complete storyboard (`missing_storyboard_fields` is empty — no `待补` placeholders or missing `recitation_arc`) and 1920 × 1080 opaque 8-bit RGB frames;
 3. resolves `<preprocessing folder>/<standard_name>` and refuses when the same poem exists under another folder name;
 4. returns `already_delivered` when that folder already holds this preview; refuses to touch a folder that is not a valid standard package; and requires `--replace` to supersede an earlier confirmed version;
-5. copies the 2N + 4 files into a `.preprocess-transfer-*` sibling, writes the receipt (`verified`, `delivered`, `preview_id`, `delivered_at`), verifies the staging copy strictly (zero extra files of any kind), and exposes it with one rename. A replaced package is moved into the same temporary folder and removed with it.
+5. assembles the 2N + 8 files including the receipt (`verified`, `delivered`, `preview_id`, `delivered_at`) in a `.preprocess-transfer-*` sibling, verifies the staging copy strictly, and exposes it with one rename. A replaced package is moved into the same temporary folder and removed with it.
 
 Any failure before the rename leaves the preprocessing folder exactly as it was. If the temporary folder cannot be removed afterwards, the status is `delivered_cleanup_pending` with its path; remove it once the share releases it. Use the `episode_dir` returned by `deliver` for the creator's links.
 
@@ -179,6 +191,8 @@ python <K>/scripts/preprocess.py audit
 To revise an older folder that is not a standard package, copy it to a local workspace, make the changes there, show the preview and deliver after confirmation once the creator has cleared or renamed the old folder.
 
 ## Production import
+
+Copy the four confirmed JPEGs from the delivered `covers/` directory into production's `publish_kit/` with their original filenames. Use the [publish kit check](../../shared/references/publish-kit.md#gate--staging) to compare their hashes with the handoff after adding the master-synced copy.
 
 Use the [confirmed narration](../../shared/references/appreciation-script.md#using-a-confirmed-storyboard) in the production voice plan. The delivered appreciation edit list contains the review excerpts, and its companion `分镜说明.md` contains every spoken sentence under its beat.
 

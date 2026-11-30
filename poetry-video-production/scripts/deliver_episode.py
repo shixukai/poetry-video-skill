@@ -28,7 +28,7 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
 from channel_storage import episode_transfer_paths, resolve_storage, status_paths
-from episode_standards import hash_file as sha256_file
+from episode_standards import check_cover_copy, confirmed_cover_hashes, cover_images, hash_file as sha256_file
 from finale_reference import reference_card, require_master, type_profile, valid_evidence
 from poem_index import (
     PUBLISHED_INDEX_FILENAME, STRIP_WRAPPERS as _STRIP_WRAP_RE,
@@ -61,6 +61,30 @@ def copy_tree_clean(src: Path, dst: Path, exts: set[str] | None = None) -> int:
             continue
         shutil.copy2(item, dst / item.name)
         count += 1
+    return count
+
+
+def stage_publish_kit(source, target, cover_hashes):
+    """Replace the reviewed cover set together, retaining other existing release materials."""
+    extensions = {".jpg", ".jpeg", ".png", ".md", ".txt", ".json"}
+    if source.resolve() == target.resolve():
+        check_cover_copy(target, cover_hashes)
+        return sum(p.is_file() and p.suffix.lower() in extensions for p in target.iterdir())
+    with TemporaryDirectory(prefix=".publish-kit-", dir=target.parent) as tmp:
+        incoming, previous = Path(tmp) / "incoming", Path(tmp) / "previous"
+        if target.is_dir():
+            old_images = cover_images(target)
+            shutil.copytree(target, incoming, ignore=lambda path, names: old_images if Path(path) == target else set())
+        count = copy_tree_clean(source, incoming, extensions)
+        check_cover_copy(incoming, cover_hashes)
+        if target.exists():
+            target.rename(previous)
+        try:
+            incoming.rename(target)
+        except OSError:
+            if previous.exists():
+                previous.rename(target)
+            raise
     return count
 
 
@@ -112,12 +136,21 @@ def cmd_stage(args: argparse.Namespace) -> int:
 
     review_dirs = ([Path(args.qa_dir)] if args.qa_dir else []) + [Path(d) for d in args.cut_review_dir]
     masters = [master, *(Path(p) for p in (args.extra_masters or []))]
+    dest_sub = rev_dir / args.slug
+    kit = Path(args.publish_kit_dir) if args.publish_kit_dir else dest_sub / "publish_kit"
+    cover_hashes = {}
     try:
         reference, expected_hashes = stage_typography(masters, review_dirs, getattr(args, "match_finale", None))
+        if args.publish_kit_dir or args.preprocess_handoff or kit.is_dir():
+            previous = dest_sub / "delivery_receipt.json"
+            if not args.publish_kit_dir and not args.preprocess_handoff and previous.is_file():
+                cover_hashes = json.loads(previous.read_text(encoding="utf-8")).get("cover_sha256")
+            if not cover_hashes:
+                cover_hashes = confirmed_cover_hashes(args.preprocess_handoff, args.slug)
+            check_cover_copy(kit, cover_hashes)
     except (ValueError, OSError, TypeError, KeyError) as exc:
         print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
         return 2
-    dest_sub = rev_dir / args.slug
     dest_sub.mkdir(parents=True, exist_ok=True)
 
     # 1. Master video(s) at top of episode subfolder (Appreciation + Recitation editions)
@@ -208,11 +241,11 @@ def cmd_stage(args: argparse.Namespace) -> int:
         copied["counts"]["clips"] = copy_tree_clean(Path(args.clips_dir), materials / "clips", {".mp4"})
 
     if args.publish_kit_dir:
-        copied["counts"]["publish_kit"] = copy_tree_clean(
-            Path(args.publish_kit_dir),
-            dest_sub / "publish_kit",
-            {".jpg", ".jpeg", ".png", ".md", ".txt", ".json"},
-        )
+        try:
+            copied["counts"]["publish_kit"] = stage_publish_kit(kit, dest_sub / "publish_kit", cover_hashes)
+        except (ValueError, OSError) as exc:
+            print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
+            return 2
 
     receipt = {
         "schema_version": 2,
@@ -229,6 +262,8 @@ def cmd_stage(args: argparse.Namespace) -> int:
     if reference is not None:
         receipt["finale_reference"] = {"title": reference["card"]["title"], "sha256": reference["sha256"],
                                       "at_s": reference["at_s"]}
+    if cover_hashes:
+        receipt["cover_sha256"] = cover_hashes
     (dest_sub / "delivery_receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"status": "staged", **receipt}, ensure_ascii=False, indent=2))
     return 0
@@ -252,9 +287,9 @@ def cmd_approve(args: argparse.Namespace) -> int:
         print(json.dumps({"status": "error", "message": f"Review folder not found: {src_sub}"}, ensure_ascii=False))
         return 2
 
+    pk_dir = src_sub / "publish_kit"
+    pk_covers = cover_images(pk_dir)
     if not args.allow_no_publish_kit:
-        pk_dir = src_sub / "publish_kit"
-        pk_covers = [p for p in pk_dir.iterdir() if p.is_file() and p.suffix.lower() in {".jpg", ".jpeg", ".png"}] if pk_dir.is_dir() else []
         pk_copy = pk_dir / "publish_copy.md"
         if len(pk_covers) < 4 or not pk_copy.is_file():
             print(json.dumps({
@@ -267,6 +302,14 @@ def cmd_approve(args: argparse.Namespace) -> int:
             }, ensure_ascii=False))
             return 2
 
+    stage_receipt = src_sub / "delivery_receipt.json"
+    if pk_covers or not args.allow_no_publish_kit:
+        try:
+            staged = json.loads(stage_receipt.read_text(encoding="utf-8")) if stage_receipt.is_file() else {}
+            check_cover_copy(pk_dir, staged.get("cover_sha256"))
+        except (ValueError, OSError) as exc:
+            print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
+            return 2
     pub_dir.mkdir(parents=True, exist_ok=True)
     if dst_sub.exists():
         if not args.force:
@@ -289,6 +332,11 @@ def cmd_approve(args: argparse.Namespace) -> int:
     rec_p = dst_sub / "delivery_receipt.json"
     if rec_p.is_file():
         rec_chk = json.loads(rec_p.read_text(encoding="utf-8"))
+        if rec_chk.get("cover_sha256"):
+            try:
+                check_cover_copy(dst_sub / "publish_kit", rec_chk["cover_sha256"])
+            except (ValueError, OSError) as exc:
+                problems.append(str(exc))
         m_name, m_sha = rec_chk.get("master_file"), rec_chk.get("master_sha256")
         if m_name and m_sha:
             m_path = dst_sub / m_name
@@ -443,6 +491,7 @@ def main() -> int:
     p_st.add_argument("--keyframes-dir", default=None)
     p_st.add_argument("--clips-dir", default=None)
     p_st.add_argument("--publish-kit-dir", default=None, help="Directory containing commercial-safe covers + publish_copy.md")
+    p_st.add_argument("--preprocess-handoff", type=Path, help="Confirmed handoff (defaults to this slug's preprocessing package when available)")
     p_st.set_defaults(func=cmd_stage)
 
     p_ap = sub.add_parser("approve", help="Move approved <slug>/ from $POETRY_VIDEO_REVIEW_DIR to $POETRY_VIDEO_PUBLISH_DIR")

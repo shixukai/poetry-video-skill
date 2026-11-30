@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Reusable commercial-safe cover generator for poetry-video-production.
+"""Render and review the four local JPEGs for the preprocessing 'covers' command.
 
 Generates the four mandatory episode covers from an episode JSON spec
-(see shared/assets/publish-covers-template.json) using 100% bundled SIL OFL fonts:
+(see ../assets/publish-covers-template.json) using 100% bundled SIL OFL fonts:
   1. cover_16x9_A_*.jpg (1920x1080) — Poetic vertical calligraphy + cinnabar seal
   2. cover_16x9_B_*.jpg (1920x1080) — High-CTR emotional portrait + bold hook
   3. cover_4x3_xiaohongshu.jpg (1440x1080) — 4:3 landscape cover for Xiaohongshu
@@ -15,13 +15,16 @@ Hard pre-flight guards built in:
 """
 from __future__ import annotations
 
-import argparse
-import json
 import re
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from episode_standards import (COVER_HANDOFF_FORMAT, COVER_LAYOUTS, cover_filename, cover_preview_id,
+                               fingerprint, hash_file)
+from poem_index import episode_slug
+from preprocess import QA_DIR, REVIEW_RECORD, read_json, require, write_json
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 FONTS_DIR = SKILL_ROOT.parent / "shared" / "assets" / "fonts"
@@ -257,7 +260,7 @@ def build_cover_a(spec: dict[str, Any], cfg: dict[str, Any], base_dir: Path, out
         accent_indices=acc2, accent_fill=accent_col,
     )
 
-    out_p = out_dir / cfg.get("output_name", "cover_16x9_A_poetic.jpg")
+    out_p = out_dir / cfg["output_name"]
     canvas.convert("RGB").save(out_p, quality=96, subsampling=0)
     return out_p
 
@@ -343,7 +346,7 @@ def build_cover_b(spec: dict[str, Any], cfg: dict[str, Any], base_dir: Path, out
     canvas = Image.alpha_composite(canvas, tl)
     canvas = draw_seal(canvas, seal, x0 + t_w + 68, 250 if multi_title else 336, size=88)
 
-    out_p = out_dir / cfg.get("output_name", "cover_16x9_B_emotional.jpg")
+    out_p = out_dir / cfg["output_name"]
     canvas.convert("RGB").save(out_p, quality=96, subsampling=0)
     return out_p
 
@@ -491,7 +494,7 @@ def build_cover_4x3(spec: dict[str, Any], cfg: dict[str, Any], base_dir: Path, o
         canvas = Image.alpha_composite(canvas, tl)
         canvas = draw_seal(canvas, seal, min(W - 60, x0 + t_w + 56), 232 if multi_title else 306, size=82)
 
-    out_p = out_dir / cfg.get("output_name", "cover_4x3_xiaohongshu.jpg")
+    out_p = out_dir / cfg["output_name"]
     canvas.convert("RGB").save(out_p, quality=96, subsampling=0)
     return out_p
 
@@ -583,51 +586,164 @@ def build_cover_vertical(spec: dict[str, Any], cfg: dict[str, Any], base_dir: Pa
     canvas = Image.alpha_composite(canvas, tl)
     canvas = draw_seal(canvas, seal, tx + tw + 60, 140 if multi_title else 186, size=76)
 
-    out_p = out_dir / cfg.get("output_name", "cover_3x4_vertical.jpg")
+    out_p = out_dir / cfg["output_name"]
     canvas.convert("RGB").save(out_p, quality=96, subsampling=0)
     return out_p
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--spec", required=True, type=Path, help="Path to publish_covers.json spec")
-    args = ap.parse_args()
+RENDER_RECORD = QA_DIR / "cover_render.json"
+COVER_RECEIPT = QA_DIR / "cover_handoff.json"
+RENDERERS = {"cover_a": build_cover_a, "cover_b": build_cover_b,
+             "cover_4x3": build_cover_4x3, "cover_vertical": build_cover_vertical}
 
-    spec_path = args.spec.resolve()
-    spec = json.loads(spec_path.read_text(encoding="utf-8"))
-    base_dir = spec_path.parent
-    out_dir = _resolve_path(spec.get("output_dir", "publish_kit"), base_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Pre-flight public brand-safety check across all visible text fields
+def cover_inputs(episode):
+    """Bind each layout to its artwork and the person who should survive the crop."""
+    import continuity
+
+    spec_path = episode / "publish_covers.json"
+    require(spec_path.is_file(), f"Prepare {spec_path} from the preprocessing cover template, then run covers")
+    spec = read_json(spec_path)
+    out_dir = episode / "covers"
+    require(out_dir.resolve() == out_dir and _resolve_path(spec.get("output_dir", "covers"), episode).resolve() == out_dir,
+            "Set output_dir to covers in the local preprocessing workspace")
+    common = {k: v for k, v in spec.items() if k not in COVER_LAYOUTS and not k.startswith("_")}
+    rows = {}
+    shot_cast = None
+    for variant, (default, _) in COVER_LAYOUTS.items():
+        cfg = spec.get(variant)
+        require(isinstance(cfg, dict), f"Missing required cover block {variant}")
+        person = cfg.get("character")
+        require(isinstance(person, str) and person.strip() and "<" not in person and
+                person.strip().lower() not in {"none", "无人", "无", "待补"},
+                f"{variant}: name the visible person in character")
+        name = cover_filename(variant, cfg.get("output_name", default))
+        source = _resolve_path(cfg["keyframe"], episode).resolve(strict=True)
+        require(source.is_file(), f"{variant}: missing source artwork {source}")
+        if source.is_relative_to(episode / "frames"):
+            if shot_cast is None:
+                project = read_json(episode / "preprocess.json")
+                shots, bible, _ = continuity.load_spec_and_bible(episode / project["keyframes_spec"])
+                shot_cast = {shot["key"]: continuity.shot_characters(shot, bible) for shot in shots["shots"]}
+            parts = source.relative_to(episode / "frames").parts
+            require(len(parts) == 2 and person in shot_cast.get(parts[0], ()),
+                    f"{variant}: {person!r} is not in the declared cast of {source.name} in {source.parent.name}")
+        rows[variant] = {"file": name, "character": person, "source": source,
+                         "recipe": fingerprint(common, cfg, hash_file(source))}
+    return spec, rows
+
+
+def render_covers(episode):
+    spec, rows = cover_inputs(episode)
     all_texts: list[tuple[str, str]] = [
         ("title", str(spec.get("title", ""))),
         ("author", str(spec.get("author", ""))),
         ("seal", str(spec.get("seal", ""))),
     ]
-    for sec in ("cover_a", "cover_b", "cover_4x3", "cover_vertical"):
+    for sec in COVER_LAYOUTS:
         for k, v in spec.get(sec, {}).items():
-            if isinstance(v, str) and k not in ("keyframe", "output_name", "side", "text_side", "style"):
+            if isinstance(v, str) and k not in ("keyframe", "character", "output_name", "side", "text_side", "style"):
                 all_texts.append((f"{sec}.{k}", v))
     _assert_public_brand_safe(all_texts)
+    out_dir = episode / "covers"
+    record_path = episode / RENDER_RECORD
+    require(record_path.resolve() == record_path, f"Expected a local render record: {record_path}")
+    previous = read_json(record_path) if record_path.is_file() else {}
+    record = {}
+    retired = []
+    for variant, old in previous.items():
+        if variant in rows and old.get("file") and old["file"] != rows[variant]["file"]:
+            old_path = out_dir / cover_filename(variant, old["file"])
+            if old_path.exists():
+                require(old_path.resolve() == old_path and hash_file(old_path) == old["sha256"],
+                        f"An older cover was edited locally. Move it aside before renaming this variant: {old_path}")
+                retired.append(old_path)
+    with TemporaryDirectory(prefix=".covers-", dir=episode) as temp:
+        for variant, row in rows.items():
+            layout = {**spec[variant], "output_name": row["file"]}
+            path = RENDERERS[variant](spec, layout, episode, Path(temp))
+            record[variant] = {"file": row["file"], "recipe": row["recipe"], "sha256": hash_file(path)}
+        out_dir.mkdir(exist_ok=True)
+        for row in rows.values():
+            (Path(temp) / row["file"]).replace(out_dir / row["file"])
+        for old_path in retired:
+            old_path.unlink()
+        write_json(record_path, record)
+    review_path = episode / REVIEW_RECORD
+    review = read_json(review_path) if review_path.is_file() else {"rows": [], "boards": {}}
+    old_rows = {r["id"]: r for r in review["rows"]}
+    cover_rows = [cover_decision(row, old_rows) for row in cover_review_rows(episode)]
+    review["rows"] = [r for r in review["rows"] if not r["id"].startswith("cover/")] + cover_rows
+    if previous != record:
+        review.get("boards", {}).pop("covers", None)
+        if (episode / COVER_RECEIPT).is_file():
+            write_json(episode / COVER_RECEIPT, {"status": "requires_verification"})
+    write_json(review_path, review)
+    return {"status": "composed", "record": str(review_path),
+            "covers": {v: "covers/" + row["file"] for v, row in rows.items()}}
 
-    outputs: list[dict[str, Any]] = []
-    for key, fn in (
-        ("cover_a", build_cover_a),
-        ("cover_b", build_cover_b),
-        ("cover_4x3", build_cover_4x3),
-        ("cover_vertical", build_cover_vertical),
-    ):
-        if key not in spec:
-            raise KeyError(f"Missing required cover block '{key}' in {spec_path}")
-        out_p = fn(spec, spec[key], base_dir, out_dir)
-        with Image.open(out_p) as im:
-            w, h = im.size
-        outputs.append({"variant": key, "path": str(out_p), "width": w, "height": h, "bytes": out_p.stat().st_size})
 
-    print(json.dumps({"status": "ok", "output_dir": str(out_dir), "covers": outputs}, ensure_ascii=False, indent=2))
-    return 0
+def cover_review_rows(episode):
+    _, rows = cover_inputs(episode)
+    record_path = episode / RENDER_RECORD
+    require(record_path.is_file(), "Run preprocess.py covers before reviewing the four cover JPEGs")
+    rendered = read_json(record_path)
+    result = []
+    for variant, row in rows.items():
+        path = episode / "covers" / row["file"]
+        require(path.resolve() == path and path.is_file(), f"Missing local {variant} JPEG: {path}")
+        checksum = hash_file(path)
+        require(rendered.get(variant) == {"file": row["file"], "recipe": row["recipe"], "sha256": checksum},
+                f"{variant}: source, layout or JPEG changed. Run covers and review the new crop.")
+        with Image.open(path) as image:
+            require(image.format == "JPEG" and image.size == tuple(COVER_LAYOUTS[variant][1]),
+                    f"{variant}: wrong JPEG format or dimensions")
+            image.load()
+        result.append({"id": f"cover/{variant}", "sig": fingerprint(row["recipe"], checksum),
+                       "left": ("Source / " + row["character"], row["source"]), "right": (variant, path),
+                       "context": {"file": row["file"], "character": row["character"], "sha256": checksum}})
+    return result
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+def cover_decision(row, old_rows):
+    prior = old_rows.get(row["id"], {})
+    if prior.get("signature") != row["sig"]:
+        prior = {}
+    return {"id": row["id"], "context": row["context"], "signature": row["sig"],
+            "result": prior.get("result", "pending"), "person_visible": prior.get("person_visible"),
+            "observation": prior.get("observation", "")}
+
+
+def checked_cover_reviews(rows, decisions):
+    reviews = {}
+    for row in rows:
+        decision = decisions.get(row["id"], {})
+        observation = decision.get("observation")
+        require(decision.get("signature") == row["sig"] and decision.get("result") == "pass"
+                and decision.get("person_visible") is True and isinstance(observation, str) and observation.strip(),
+                f"{row['id']}: review the exported crop, confirm person_visible and describe the visible person")
+        variant = row["id"].split("/", 1)[1]
+        reviews[variant] = {**row["context"], "person_visible": True, "observation": observation}
+    return reviews
+
+
+def check_cover_preview(episode, project, approved_preview):
+    """A cover-only commission stays local. Full storyboard deliveries keep their single package receipt."""
+    rows = read_json(episode / REVIEW_RECORD)["rows"]
+    decisions = {row["id"]: row for row in rows}
+    require(len(decisions) == len(rows), "Duplicate row ID in the review record")
+    reviews = checked_cover_reviews(cover_review_rows(episode), decisions)
+    record = {"format": COVER_HANDOFF_FORMAT, "author": project["author"], "title": project["title"],
+              "standard_name": episode_slug(project["author"], project["title"]), "visual": {"covers": reviews}}
+    record["preview_id"] = cover_preview_id(record)
+    path = episode / COVER_RECEIPT
+    saved = read_json(path) if path.is_file() else {}
+    if approved_preview is not None:
+        require(approved_preview == record["preview_id"] == saved.get("preview_id"),
+                "Run covers --check, show all four JPEGs and confirm that preview before approving")
+        record["status"] = "confirmed"
+    else:
+        record["status"] = ("confirmed" if saved.get("preview_id") == record["preview_id"]
+                            and saved.get("status") == "confirmed" else "verified_local")
+    write_json(path, record)
+    return {**record, "receipt": str(path), "covers": {v: "covers/" + r["file"] for v, r in reviews.items()}}

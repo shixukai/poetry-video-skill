@@ -5,6 +5,9 @@ import re
 import unicodedata
 from pathlib import Path
 
+from channel_storage import resolve_storage
+from poem_index import episode_slug
+
 
 BRAND = json.loads((Path(__file__).resolve().parents[1] / "config/brand-tokens.json").read_text(encoding="utf-8"))
 MASTER_SIZE = (BRAND["video"]["width"], BRAND["video"]["height"])
@@ -12,12 +15,21 @@ EDITIONS = tuple(BRAND["editions"]["required_editions"])
 EDITION_LABELS = {edition: BRAND["editions"][edition]["label_zh"] for edition in EDITIONS}
 _HANDOFF = BRAND["preprocessing_handoff"]
 HANDOFF_FORMAT = _HANDOFF["format"]
+LEGACY_HANDOFF_FORMAT = "poetry-preprocessing/1"
+COVER_HANDOFF_FORMAT = "poetry-covers/1"
 HANDOFF_RECEIPT = _HANDOFF["receipt"]
 STORYBOARD_NAME = _HANDOFF["storyboard"]
 OVERVIEW_NAME = _HANDOFF["overview"]
 STORYBOARD_EDITIONS = tuple(_HANDOFF["storyboard_edition_order"])
 EDIT_FILES = {edition: f"cuts/{edition}.json" for edition in EDITIONS}
 FRAME_SIDES = tuple(_HANDOFF["frame_sides"])
+_SIZES = BRAND["publish_kit"]["mandatory_covers"]
+COVER_LAYOUTS = {
+    "cover_a": ("cover_16x9_A_poetic.jpg", _SIZES["cover_16x9_poetic_A"]),
+    "cover_b": ("cover_16x9_B_emotional.jpg", _SIZES["cover_16x9_emotional_B"]),
+    "cover_4x3": ("cover_4x3_xiaohongshu.jpg", _SIZES["cover_4x3_xiaohongshu"]),
+    "cover_vertical": ("cover_3x4_vertical.jpg", _SIZES["cover_3x4_vertical"]),
+}
 # Short-lived sibling used to assemble a package before its atomic rename into the channel folder.
 TRANSFER_PREFIX = ".preprocess-transfer-"
 
@@ -64,13 +76,89 @@ def preview_id(report, files):
         inputs += (assessment,)
     if "character_style" in visual:
         inputs += (visual["character_style"],)
+    if "covers" in visual:
+        inputs += (visual["covers"],)
     return fingerprint(*inputs)
 
 
-def package_files(keys):
-    """Every path in a standard handoff for these shot keys: 2N frames plus four files."""
+def cover_filename(variant, name):
+    default, _ = COVER_LAYOUTS[variant]
+    if variant in ("cover_a", "cover_b"):
+        prefix = default.rsplit("_", 1)[0] + "_"
+        if isinstance(name, str) and re.fullmatch(re.escape(prefix) + r'[^<>:"/\\|?*\x00-\x1f]+\.jpg', name):
+            return name
+    elif name == default:
+        return name
+    raise ValueError(f"{variant}: invalid publishing filename {name!r} (example: {default})")
+
+
+def reviewed_cover_files(reviews):
+    """Map the four reviewed JPEG delivery paths to the hashes seen by the reviewer."""
+    if not isinstance(reviews, dict) or reviews.keys() != COVER_LAYOUTS.keys():
+        raise ValueError("The handoff needs a person review for each of the four covers")
+    files = {}
+    for variant, row in reviews.items():
+        if (not isinstance(row, dict) or row.get("person_visible") is not True
+                or not all(isinstance(row.get(k), str) and row[k].strip() for k in ("character", "observation"))
+                or not re.fullmatch("[0-9a-f]{64}", str(row.get("sha256", "")))):
+            raise ValueError(f"{variant}: missing visible person, observation or reviewed JPEG hash")
+        files["covers/" + cover_filename(variant, row.get("file"))] = row["sha256"]
+    return files
+
+
+def package_files(keys, covers):
+    """All files in this handoff. Legacy v1 packages have an empty cover inventory."""
     return {*(frame_file(key, side) for key in keys for side in FRAME_SIDES),
-            STORYBOARD_NAME, *EDIT_FILES.values(), HANDOFF_RECEIPT}
+            STORYBOARD_NAME, *EDIT_FILES.values(), HANDOFF_RECEIPT, *covers}
+
+
+def cover_preview_id(record):
+    return fingerprint(COVER_HANDOFF_FORMAT, record["author"], record["title"], record["visual"]["covers"])
+
+
+def confirmed_cover_hashes(receipt, slug=None):
+    if receipt is None:
+        root = resolve_storage()["preprocess_dir"]
+        if root and slug:
+            receipt = root / slug / HANDOFF_RECEIPT
+    if receipt is None or not receipt.is_file():
+        raise ValueError("Supply --preprocess-handoff with the confirmed storyboard or local cover-only receipt")
+
+    record = json.loads(receipt.read_text(encoding="utf-8-sig"))
+    if record.get("standard_name") != episode_slug(record.get("author", ""), record.get("title", "")):
+        raise ValueError("The cover handoff has no matching episode identity")
+    if slug is not None and slug != record.get("standard_name"):
+        raise ValueError(f"The cover handoff belongs to a different episode: {record.get('standard_name')}")
+    covers = reviewed_cover_files(record.get("visual", {}).get("covers"))
+    if record.get("format") == COVER_HANDOFF_FORMAT:
+        if record.get("status") != "confirmed" or cover_preview_id(record) != record.get("preview_id"):
+            raise ValueError("Show the four local covers and confirm their current preview in preprocessing first")
+        return {Path(name).name: checksum for name, checksum in covers.items()}
+    if (record.get("format") != HANDOFF_FORMAT or record.get("contents") != "deliverables"
+            or (record.get("status"), record.get("delivery_status")) != ("verified", "delivered")):
+        raise ValueError("Publishing covers need a confirmed preprocessing handoff with four reviewed JPEGs")
+    files = record["files_sha256"]
+    if (preview_id(record, files) != record.get("preview_id")
+            or any(files.get(path) != checksum for path, checksum in covers.items())):
+        raise ValueError("Cover hashes or reviews differ from the confirmed preprocessing preview")
+    return {Path(name).name: checksum for name, checksum in covers.items()}
+
+
+def cover_images(directory):
+    if not directory.is_dir():
+        return set()
+    return {p.name for p in directory.iterdir() if p.is_file() and p.suffix.lower() in (".jpg", ".png", ".jpeg")}
+
+
+def check_cover_copy(directory, expected):
+    if not isinstance(expected, dict) or len(expected) != len(COVER_LAYOUTS):
+        raise ValueError("Stage the four covers with their confirmed preprocessing handoff first")
+    actual = cover_images(directory)
+    if actual != set(expected):
+        raise ValueError(f"Publishing cover inventory differs from preprocessing: {sorted(actual ^ set(expected))}")
+    for name, checksum in expected.items():
+        if hash_file(directory / name) != checksum:
+            raise ValueError(f"Publishing cover differs from the reviewed JPEG: {name}")
 
 
 def find_preprocess_handoff(manifest, manifest_dir):

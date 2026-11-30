@@ -1,11 +1,11 @@
 ---
 name: poetry-video-preprocessing
-description: Prepare storyboards and still images for classical Chinese poetry videos. Check a poem for duplicates, plan the recitation as a continuous visual story, write a Chinese storyboard (分镜说明), generate opening and closing frames for every recitation and appreciation shot, review both edit orders, and deliver one standard package to the preprocessing folder after the creator confirms the local preview. Use for new episodes, revisions and existing frame packages.
+description: Prepare storyboards, shot endpoints and publishing covers for classical Chinese poetry videos. Check for duplicates, plan the recitation as a continuous visual story, write 分镜说明, review both edit orders and create four covers that each feature a clearly visible person. Deliver the standard package after the creator confirms the local preview. Use for new episodes, cover requests and revisions.
 ---
 
 # Poetry Video Preprocessing
 
-Deliver two independent images per shot, both playback orders and the creator-facing `分镜说明.md`. The first image shows the opening instant. The last shows the designed endpoint of the action.
+Deliver two independent images per shot, both playback orders, the creator-facing `分镜说明.md` and four publishing covers. Each finished cover must show at least one clearly recognizable person at phone size, including covers for landscape poems.
 
 Read the [shared episode standards](../shared/references/episode-standards.md) before planning or revising a handoff. They govern both this skill and `poetry-video-production`: poem identity, episode folder names, visual invariants, the closing card, channel folder writes and the package contract. Change a common rule in its owning shared source and verify both consumers.
 
@@ -15,7 +15,7 @@ Read the [shared episode standards](../shared/references/episode-standards.md) b
 
 - Work in a local workspace under `POETRY_VIDEO_PREPROCESS_WORK_DIR`, never inside `POETRY_VIDEO_PREPROCESS_DIR`. Every command except `deliver` refuses a path inside the preprocessing folder. Read that folder only for duplicate checks or to look at an earlier delivery.
 - Duplicate-check receipts, locks, references, generations, plates, prompts, boards, previews and the overview stay local. This includes manual copies, mirrors and helper scripts.
-- A start request, a revision request, silence, approval of a single sample, visual QA or a passing local `verify` is not confirmation. If any frame, text, edit list or the overview changes after the creator looked at it, verify again, show the new preview and wait for fresh confirmation.
+- A start request, a revision request, silence, approval of a single sample, visual QA or a passing local `verify` is not confirmation. If a cover, frame, text, edit list or the overview changes after the creator looked at it, verify again, show the new preview and wait for fresh confirmation.
 - A natural-language confirmation of the preview just shown is enough. The creator need not supply a code; pass the saved `preview_id` on their behalf.
 
 ## Standard pipeline
@@ -30,10 +30,11 @@ Run every step through [`scripts/preprocess.py`](scripts/preprocess.py) with the
 | 4. Storyboard | `plan <episode>` | `分镜说明.md` | Every beat covered in both editions; zero `missing_storyboard_fields` before confirmation (a storyboard-only request stops here and gets the local file) |
 | 5. References and frames | `image-job --kind sheet` / `--kind pilot` → `character-style` → 实测头身比与三栏审片 → **展示试帧待创作者确认** → `character-style --confirm-pilot` → `image-job --kind frame` 批量出其余帧 | `refs/`, `prompts/`, `originals/`, `frames/<key>/first.png` and `last.png`, clean finale plates | 有人物须经创作者确认试帧且 `character-style --check` 返回 `passed` 才能批量出图。纯风景返回 `not_required`。 |
 | 6. Closing card | `compose-finale <episode>` | `refs/lettering/<finale>/`, lettered `frames/<finale>/first.png` and `last.png` | Both endpoints show the full poem |
-| 7. Visual review | `review <episode>` | `qa/preprocess/review.json`, `qa/preprocess/*.jpg` boards | Every row `pass` with observations |
-| 8. Local preview | `verify <episode>` | `qa/preprocess/handoff.json` (`verified_local`, `preview_id`), `分镜总览.jpg` | `status: verified_local` |
-| 9. Creator confirmation | Show `分镜说明.md`, `分镜总览.jpg`, `frames/<finale>/last.png` and any changed shots at reading size | — | Explicit confirmation of this preview |
-| 10. Delivery | `deliver <episode> --approved-preview <preview_id>` | **Preprocessing folder:** `<episode>/` with 2N + 4 files. Local: `qa/preprocess/delivery.json` | `status: delivered` |
+| 7. Publishing covers | `covers <episode>` using the [cover template](assets/publish-covers-template.json) | Four JPEGs in `covers/` | Two 16:9 variants, one 4:3 and one 3:4, each featuring a person |
+| 8. Visual review | `review <episode>` | `qa/preprocess/review.json`, `qa/preprocess/*.jpg` boards | Every row passes, including a visible-person observation for each exported cover |
+| 9. Local preview | `verify <episode>` | `qa/preprocess/handoff.json` (`verified_local`, `preview_id`), `分镜总览.jpg` | `status: verified_local` |
+| 10. Creator confirmation | Show all four JPEGs, `分镜说明.md`, `分镜总览.jpg`, `frames/<finale>/last.png` and any changed shots at reading size | — | Explicit confirmation of this preview |
+| 11. Delivery | `deliver <episode> --approved-preview <preview_id>` | One package of 2N + 8 files in the preprocessing folder and a local delivery receipt | `status: delivered` |
 
 Run `audit` at any time to list everything in the preprocessing folder that is not a valid standard package. It only reads.
 
@@ -49,13 +50,14 @@ Run `audit` at any time to list everything in the preprocessing folder that is n
   refs/lettering/<finale>/   frozen closing-card layer and fingerprint
   prompts/  originals/       logged prompts and untouched generations
   frames/<key>/first.png     frames/<key>/last.png
+  publish_covers.json        covers/ (four final JPEGs)
   分镜说明.md                 分镜总览.jpg
   qa/preprocess/             dedup.json, review.json, boards, handoff.json, delivery.json
 ```
 
 ### Standard delivery package
 
-`deliver` copies only the [shared package](../shared/references/episode-standards.md#standard-storyboard-handoff) to `<preprocessing folder>/<作者>_<诗题>/`: for N distinct playable shots, two native frame PNGs per shot, `分镜说明.md`, `cuts/recitation.json`, `cuts/appreciation.json` and `qa/preprocess/handoff.json`. It re-verifies the local workspace without writing, checks the preview hash against the confirmed `preview_id`, refuses when the same poem already sits in another folder, assembles and verifies the copy in a temporary sibling, and exposes it with one rename.
+`deliver` copies the [shared package](../shared/references/episode-standards.md#standard-storyboard-handoff) to `<preprocessing folder>/<作者>_<诗题>/`. It includes two native PNGs per shot, four approved JPEGs in `covers/`, `分镜说明.md`, both edit lists and `qa/preprocess/handoff.json`. It re-verifies the local workspace without writing, checks the preview hash against the confirmed `preview_id`, refuses when the same poem already sits in another folder, assembles and verifies the copy in a temporary sibling, and exposes it with one rename.
 
 - A repeat with the same preview returns `already_delivered` and changes nothing.
 - A confirmed revision of a delivered poem keeps the folder name and needs `--replace`. Start it from the original local workspace, or run `dedup --revise` in a new one.
@@ -73,6 +75,8 @@ When the creator asks for a match to a finished film, identify and record its [m
 `dedup` queries the production status and duplicate checker for the published index, archive, publish queue and review queue. It also checks local workspaces and every package in the preprocessing folder. It writes only the local receipt.
 
 Start storyboarding and image generation after a `clear` result. Report the title and source of an existing match so the creator can resume that episode. For a shared ci tune with different subtitles, compare first lines or the original poems and repeat with `--distinction`. Restore access and repeat the check if any required source is unavailable.
+
+For an existing queued or archived film with no original local workspace, `dedup --revise-covers` can identify the exact episode and return `cover_revision`. Use that local workspace for its cover artwork and standalone cover confirmation.
 
 ## Storyboard the appreciation as well as the recitation
 
@@ -120,6 +124,14 @@ Both editions use the same lettering, seal, stanza breaks and light or dark them
 
 For a character revision, use the corresponding approved opening or closing frame as the base. Mask only the requested area, such as the face for a facial adjustment. Match the character to the light already in the scene. If the engine returns a full image, composite only the masked region onto the approved frame at its original size and position.
 
+## Publishing covers
+
+Choose a person who belongs in the poem's world. A landscape poem can use a separate portrait or a figure observing the scene while its scenic shots keep their original composition. Prepare `publish_covers.json` and run `covers <episode>` locally. The [cover workflow](references/workflow.md#publishing-covers) covers source selection, typography and crop review.
+
+Open each final JPEG at phone width. Check who is visible after the horizontal or vertical crop and where the title falls relative to their face, headwear and silhouette. Record the visible person and position for each variant. Reframe or replace any cover where the figure disappears, reads as a speck or is obscured by text.
+
+For a cover-only request, use the same four review rows and run `covers <episode> --check`. Show the four JPEGs. After the creator confirms that set, run `covers <episode> --approved-preview <preview_id>`. Production can use the returned local cover receipt. A full episode uses the standard combined preview and delivery below.
+
 ## Review
 
 Run `review` and open every page it lists. Check the first and last frame of each shot against the approved references, then compare the outgoing last frame with the incoming first frame for every cut in each edition. Inspect faces, fingers and soles at full resolution. After a scenic insert, compare the returning character with their last visible state. Review commentary flashbacks against the script.
@@ -142,6 +154,6 @@ Open both lettered finale PNGs at reading size and in a phone-size preview. Chec
 
 ## Preview, confirm and deliver
 
-Run `verify` after all rows pass. It checks file format, dimensions, hashes and current decisions, writes the local `handoff.json` with its `preview_id`, and renders the standard overview `分镜总览.jpg` (both editions in playback order, opening and closing frame per shot). Show the creator the local `分镜说明.md`, `分镜总览.jpg` and the lettered `frames/<finale>/last.png`; for a revision also the changed shots at reading size. Then stop and wait.
+Run `verify` after all rows pass. It checks file format, dimensions, hashes and current decisions, writes the local `handoff.json` with its `preview_id`, and renders the standard overview `分镜总览.jpg` (both editions in playback order, opening and closing frame per shot). Show the creator all four final covers, the local `分镜说明.md`, `分镜总览.jpg` and the lettered `frames/<finale>/last.png`. Include the changed shots at reading size on a revision. Wait for confirmation of this version.
 
-After explicit confirmation of that preview, run `deliver <episode> --approved-preview <preview_id>` (add `--replace` for a confirmed revision of an already delivered poem). Confirm `status: delivered`, `format: poetry-preprocessing/1` and the 2N + 4 files under the returned `episode_dir`, and link the creator there. Keep local-only requests local.
+After explicit confirmation of that preview, run `deliver <episode> --approved-preview <preview_id>` (add `--replace` for a confirmed revision of an already delivered poem). Confirm `status: delivered`, `format: poetry-preprocessing/2` and the 2N + 8 files under the returned `episode_dir`, and link the creator there. Keep local-only requests local.

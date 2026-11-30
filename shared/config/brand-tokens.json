@@ -168,7 +168,7 @@
     "hardcoded_paths_banned": true
   },
   "preprocessing_handoff": {
-    "format": "poetry-preprocessing/1",
+    "format": "poetry-preprocessing/2",
     "receipt": "qa/preprocess/handoff.json",
     "storyboard": "分镜说明.md",
     "overview": "分镜总览.jpg",
@@ -334,8 +334,9 @@
   },
   "publish_kit": {
     "required_before_approval": true,
-    "cover_generator_script": "poetry-video-production/scripts/build_publish_covers.py",
-    "cover_spec_template": "shared/assets/publish-covers-template.json",
+    "cover_generator_script": "poetry-video-preprocessing/scripts/preprocess.py",
+    "cover_generator_command": "covers",
+    "cover_spec_template": "poetry-video-preprocessing/assets/publish-covers-template.json",
     "mandatory_covers": {
       "cover_16x9_poetic_A": [1920, 1080],
       "cover_16x9_emotional_B": [1920, 1080],

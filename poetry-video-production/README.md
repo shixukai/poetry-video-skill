@@ -22,7 +22,7 @@ The separate [poetry-video-publishing skill](../poetry-video-publishing/SKILL.md
 - **Dual Editions & CCTV-1 Dual-Register Audio**: Synthesizes both Recitation Edition (pure clause-breathed baritone, `1.45–1.95 chars/s`, warm hall reverb) and Appreciation Edition (baritone full-poem first + poised dry literary female narrator, `2.30–3.15 chars/s`), blocking textbook clichés, exam-style jargon, and cheap presenter transitions (`刚刚这首 / 下面我们`).
 - **Full-Poem Closing Showcase**: Reserves the final `5.5–7.5 s` to display 100% of the complete original poem/ci in vertical Right-to-Left `Noto Serif SC` + `Ma Shan Zheng` calligraphy with cinnabar seal.
 - **100% Commercial-Safe SIL OFL Typography**: Bundled SIL OFL 1.1 fonts (`Ma Shan Zheng`, `Source Han Serif SC Heavy`, `Noto Serif SC`, `LXGW WenKai`) with automated font-license & file-existence auditing.
-- **Mandatory Publish Kit (Covers + Multi-Platform Copy)**: Generates 4 commercial-safe SIL OFL covers (`16:9` poetic A, `16:9` high-CTR B, `4:3` Xiaohongshu landscape, `3:4` mobile poster) via `scripts/build_publish_covers.py` (with pure-Hanzi tofu prevention & public brand-safety checks) plus `publish_copy.md` (Douyin / Xigua / Toutiao, Xiaohongshu + optional Bilibili master-synced chapters & WeChat Channels; no YouTube), audited by `check_consistency.py publish-kit` and required before release approval.
+- **Mandatory publish kit.** Production copies the four approved JPEGs from the [preprocessing package](../poetry-video-preprocessing/SKILL.md#publishing-covers) into `publish_kit/` and writes `publish_copy.md` with master-synced chapters. The publish-kit check compares the cover hashes against the handoff before release approval.
 - **Environment-Driven Staged Delivery**: Zero hardcoded paths — automatically stages rendered masters, QA sheets, materials, and `publish_kit/` into `$POETRY_VIDEO_REVIEW_DIR/<slug>/` and moves user-approved episodes into `$POETRY_VIDEO_PUBLISH_DIR/<slug>/`.
 
 ---
@@ -79,9 +79,9 @@ python scripts/check_consistency.py continuity-clips --manifest <episode_manifes
 # Build a complete 1920x1080 30fps ZERO-LOOP master + QA grids + stage to review dir
 python scripts/build_episode_master.py --manifest <episode_manifest.json>
 
-# Generate and audit mandatory commercial-safe covers + multi-platform publishing copy
-python scripts/build_publish_covers.py --spec <publish_covers.json>
-python scripts/check_consistency.py publish-kit <episode_dir>/publish_kit
+# Audit the four confirmed preprocessing JPEGs and the master-synced publishing copy
+# Copy the four JPEGs in <package>/covers/ into <episode_dir>/publish_kit/.
+python scripts/check_consistency.py publish-kit <episode_dir>/publish_kit --preprocess-handoff <package>/qa/preprocess/handoff.json
 
 # Promote an approved episode (master + QA + publish_kit) from review to publish directory
 python scripts/deliver_episode.py approve --slug "<episode_slug>"

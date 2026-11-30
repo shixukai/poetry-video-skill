@@ -1,20 +1,22 @@
 {
   "_notes": [
-    "Input for poetry-video-production/scripts/build_publish_covers.py --spec. Keys starting with _ are ignored.",
-    "Relative paths resolve from this spec file's directory.",
+    "Save as publish_covers.json in the local episode workspace and run preprocess.py covers <episode>.",
+    "Each keyframe must depict a person. Set character to their cast ID for a storyboard frame, or their name or role for separate approved cover artwork. Check the person remains recognizable in each final crop.",
+    "Paths resolve from the local episode workspace. Dedicated cover artwork can live under refs/.",
     "SourceHanSerifSC-Heavy.ttf lines (verse_col_1/2, hook_line_1/2, bottom_line_1/2) MUST be pure Hanzi (no spaces, middots, digits, or Latin) to prevent subset tofu boxes.",
     "NEVER put third-party studio or benchmark names in public cover text or badges.",
     "For cover_vertical, choose a keyframe with open sky/mist headroom across the top 35% so top typography never touches the poet's face or headwear."
   ],
-  "schema_version": "2.2.0",
-  "output_dir": "<episode_dir>/publish_kit",
+  "schema_version": "3.0.0",
+  "output_dir": "covers",
   "episode_label": "EP0X",
   "title": "<诗题>",
   "author": "<朝代>·<作者>",
   "seal": "<雅号两字>",
   "cover_a": {
-    "keyframe": "<episode_dir>/keyframes/<opening_or_signature_kf.jpg>",
-    "output_name": "cover_16x9_A_<scene_slug>.jpg",
+    "keyframe": "frames/<signature_character_shot>/first.png",
+    "character": "<cast_id>",
+    "output_name": "cover_16x9_A_poetic.jpg",
     "side": "right",
     "dark_theme": false,
     "crop_cx": 0.35,
@@ -26,8 +28,9 @@
     "accent_indices_2": [6]
   },
   "cover_b": {
-    "keyframe": "<episode_dir>/keyframes/<emotional_portrait_kf.jpg>",
-    "output_name": "cover_16x9_B_<emotion_slug>.jpg",
+    "keyframe": "frames/<portrait_shot>/first.png",
+    "character": "<cast_id>",
+    "output_name": "cover_16x9_B_emotional.jpg",
     "text_side": "left",
     "crop_cx": 0.60,
     "crop_cy": 0.45,
@@ -39,7 +42,8 @@
   },
   "cover_4x3": {
     "style": "emotional",
-    "keyframe": "<episode_dir>/keyframes/<emotional_portrait_or_signature_kf.jpg>",
+    "keyframe": "frames/<portrait_shot>/last.png",
+    "character": "<cast_id>",
     "output_name": "cover_4x3_xiaohongshu.jpg",
     "text_side": "left",
     "crop_cx": 0.58,
@@ -51,7 +55,8 @@
     "tagline": "全诗朗诵 + 娓娓细讲 · <一句克制副标题>"
   },
   "cover_vertical": {
-    "keyframe": "<episode_dir>/keyframes/<wide_open_sky_kf.jpg>",
+    "keyframe": "frames/<character_shot_with_headroom>/first.png",
+    "character": "<cast_id>",
     "output_name": "cover_3x4_vertical.jpg",
     "top_dark": false,
     "crop_cx": 0.50,
