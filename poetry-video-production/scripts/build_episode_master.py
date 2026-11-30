@@ -182,13 +182,24 @@ def shot_target_durs(manifest: dict, shot_spans: list[tuple[float, float]]) -> l
     return out
 
 
+def _resolve_master_fps(manifest: dict) -> int:
+    tokens = json.loads((SKILL_ROOT.parent / "shared" / "config" / "brand-tokens.json").read_text(encoding="utf-8"))
+    vt = tokens.get("video") or {}
+    default_fps = int(vt.get("fps", 30))
+    supported = [int(x) for x in (vt.get("supported_fps") or [default_fps])]
+    fps = int(manifest.get("fps", default_fps))
+    if fps not in supported:
+        raise ValueError(f"Unsupported manifest fps={fps}; expected one of {supported}")
+    return fps
+
+
 def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], total_dur: float, out_mp4: Path, tmp_dir: Path) -> list[float]:
-    """Native-30fps conform every unique LTX-2 clip (ZERO LOOPS, no fps conversion), judder-gate it, then chain via xfade."""
+    """Native-fps conform every unique clip (ZERO LOOPS, no fps conversion), judder-gate it, then chain via xfade."""
     xfade_d = float(manifest.get("xfade_d", 0.80))
     clips_dir = Path(manifest["clips_dir"])
     shots = manifest["shots"]
     assert len(shots) == len(shot_spans)
-    master_fps = 30
+    master_fps = _resolve_master_fps(manifest)
     allow_fps_conv = bool(manifest.get("allow_fps_conversion", False))
     default_stretch = float(manifest.get("max_stretch", 1.0))
     targets = shot_target_durs(manifest, shot_spans)
@@ -250,13 +261,18 @@ def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], tota
             flush=True,
         )
 
-    # Per-shot temporal QA gate (judder / duplicate frames hard-fail; shake / wobble warn)
+    # Per-shot temporal QA gate (judder, duplicate frames, twos bursts, velocity hitches,
+    # severe global camera shake, and scene-wide background boiling all hard-fail unless
+    # an intentional tracking shot explicitly sets "allow_camera_shake": true)
     motion_json = Path(manifest.get("qa_dir") or tmp_dir) / "motion_qa.json"
     motion_json.parent.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run(
-        [sys.executable, str(CHECK_SCRIPT), "motion", *[str(p) for p in conformed], "--fps", str(master_fps)],
-        capture_output=True, text=True, encoding="utf-8",
-    )
+    allow_shake_names = [
+        conformed[idx].name for idx, sh in enumerate(shots) if bool(sh.get("allow_camera_shake", False))
+    ]
+    motion_cmd = [sys.executable, str(CHECK_SCRIPT), "motion", *[str(p) for p in conformed], "--fps", str(master_fps)]
+    if allow_shake_names:
+        motion_cmd += ["--allow-shake-files", *allow_shake_names]
+    proc = subprocess.run(motion_cmd, capture_output=True, text=True, encoding="utf-8")
     motion_json.write_text(proc.stdout, encoding="utf-8")
     try:
         m_rep = json.loads(proc.stdout)
@@ -295,16 +311,16 @@ def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], tota
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     cmd += [
         "-t", f"{total_dur:.3f}",
-        "-r", "30", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+        "-r", str(master_fps), "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         str(out_mp4),
     ]
     subprocess.run(cmd, check=True)
-    mode = "LEGACY fps-converted (judder expected)" if allow_fps_conv else "native-30fps"
+    mode = "LEGACY fps-converted (judder expected)" if allow_fps_conv else f"native-{master_fps}fps"
     print(f"Built ZERO-LOOP {mode} base video: {out_mp4} ({probe_dur(out_mp4):.3f}s)", flush=True)
     return cut_centers
 
 
-def write_cut_review(master: Path, qa_dir: Path, shots: list[dict], centers: list[float], *, finale_typography=None) -> Path | None:
+def write_cut_review(master: Path, qa_dir: Path, shots: list[dict], centers: list[float], *, fps: int = 30, finale_typography=None) -> Path | None:
     """Make one silent, normal-speed reel per edition from the encoded master, including its dissolves."""
     if len(centers) != len(shots) - 1:
         raise ValueError("Cut centers must correspond to the adjacent shots in this edition")
@@ -314,7 +330,7 @@ def write_cut_review(master: Path, qa_dir: Path, shots: list[dict], centers: lis
     probe = ["ffprobe", "-v", "error", "-select_streams", "v:0",
              "-show_entries", "stream=nb_frames", "-of", "csv=p=0"]
     total = int(subprocess.check_output(probe + [str(master)]))
-    fps = 30  # The master has passed the native 30 fps gate.
+    fps = int(fps)  # Matches the master's verified native fps (30 or 24).
     windows = []
     reel_frame = 0
     for i, seconds in enumerate(centers):
@@ -384,6 +400,9 @@ def write_hyperframes_project(
 
     voice_offset = float(manifest.get("voice_offset_s", 3.50))
     voice_dur = float(manifest["voice_dur_s"])
+    opening_veil_opacity = float(manifest.get("opening_veil_opacity", 0.65))
+    if not 0.0 <= opening_veil_opacity <= 1.0:
+        raise ValueError("opening_veil_opacity must be between 0 and 1")
     has_amb = bool(manifest.get("ambience"))
     amb_dur = float(manifest.get("ambience_dur_s", total_dur))
     amb_vol = float(manifest.get("ambience_volume", 0.20))
@@ -402,6 +421,8 @@ def write_hyperframes_project(
         data-volume="{amb_vol:.2f}"
       ></audio>"""
 
+    master_fps = _resolve_master_fps(manifest)
+    base_video_rel = f"assets/video/base_{master_fps}fps.mp4"
     index_html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
   <head>
@@ -425,7 +446,7 @@ def write_hyperframes_project(
       <video
         id="cinema-base"
         class="clip"
-        src="assets/video/base_30fps.mp4"
+        src="{base_video_rel}"
         data-start="0"
         data-duration="{total_dur:.3f}"
         data-track-index="1"
@@ -447,7 +468,7 @@ def write_hyperframes_project(
     <script>
       const rootTl = gsap.timeline({{ paused: true }});
       rootTl.to({{}}, {{ duration: {total_dur:.3f} }}, 0);
-      rootTl.fromTo("#end-ink-veil", {{ opacity: 0.65 }}, {{ opacity: 0, duration: 0.90, ease: "power2.out" }}, 0);
+      rootTl.fromTo("#end-ink-veil", {{ opacity: {opening_veil_opacity:g} }}, {{ opacity: 0, duration: 0.90, ease: "power2.out" }}, 0);
       rootTl.to("#end-ink-veil", {{ opacity: 1, duration: 1.50, ease: "sine.inOut" }}, {(total_dur - 1.50):.3f});
       window.__timelines = window.__timelines || {{}};
       window.__timelines["main"] = rootTl;
@@ -587,6 +608,24 @@ def write_hyperframes_project(
       padding: 20px 28px; opacity: 0;
       background: radial-gradient(ellipse at 50% 48%, rgba(252, 246, 230, 0.56) 0%, rgba(252, 246, 230, 0.24) 55%, rgba(252, 246, 230, 0) 84%);
     }}
+    .callig-panel.dark-theme {{
+      background: radial-gradient(ellipse at 50% 48%, rgba(12, 10, 9, 0.44) 0%, rgba(12, 10, 9, 0.18) 58%, rgba(12, 10, 9, 0) 85%);
+    }}
+    .callig-panel.dark-theme .brush-title {{
+      color: #f4eee1;
+      text-shadow: 0 2px 18px rgba(6, 5, 4, 0.90), 0 0 6px rgba(244, 238, 225, 0.16);
+    }}
+    .callig-panel.dark-theme .author-txt {{
+      color: #dfd4be;
+      text-shadow: 0 2px 12px rgba(6, 5, 4, 0.88);
+    }}
+    .callig-panel.dark-theme .verse-col {{
+      color: #f4eee1;
+      text-shadow: 0 2px 18px rgba(6, 5, 4, 0.92), 0 0 6px rgba(244, 238, 225, 0.14);
+    }}
+    .callig-panel.dark-theme .v-rule {{
+      background: linear-gradient(to bottom, rgba(196, 152, 92, 0.12), rgba(196, 152, 92, 0.62), rgba(196, 152, 92, 0.10));
+    }}
     .title-col {{ display: flex; flex-direction: column; align-items: center; gap: 10px; }}
     .brush-title {{
       display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 10px;
@@ -655,7 +694,7 @@ def write_hyperframes_project(
         if (!ov.pin_only) {{
         const p = document.createElement("div");
         p.id = "ov-" + idx;
-        p.className = "callig-panel";
+        p.className = ov.dark_theme ? "callig-panel dark-theme" : "callig-panel";
         if (ov.side === "left") {{ p.style.left = (ov.offset_x || 76) + "px"; }}
         else {{ p.style.right = (ov.offset_x || 68) + "px"; }}
         p.style.top = (ov.offset_y || 82) + "px";
@@ -721,16 +760,14 @@ def write_hyperframes_project(
         p.appendChild(vwrap);
         host.appendChild(p);
 
-        // Animate panel in (opening Beat 1 uses graceful 3.5s breathing lead-in for title/author/seal before recitation!)
-        if (ov.panel_in <= 0.05) {{
-          tl.set(p, {{ opacity: 1 }}, 0);
-        }} else {{
-          tl.to(p, {{ opacity: 1, duration: 0.45, ease: "power2.out" }}, ov.panel_in);
-        }}
+        // Animate panel in right as text/rule begins revealing (never flash an empty backdrop on frame 0 or pre-voice)
         const isHeroOpen = (ov.panel_in <= 0.05 && titleChs.length > 0 && ov.voice_start >= 2.2);
         const tBase = isHeroOpen ? 0.90 : (ov.panel_in + 0.16);
         const tStep = isHeroOpen ? 0.24 : 0.16;
-        tl.fromTo(rule, {{ scaleY: 0, opacity: 0 }}, {{ scaleY: 1, opacity: 1, duration: isHeroOpen ? 0.70 : 0.50, ease: "power3.out" }}, isHeroOpen ? 0.80 : (ov.panel_in + 0.15));
+        const firstTextT = titleChs.length > 0 ? tBase : ov.voice_start;
+        const panelInT = isHeroOpen ? 0.70 : Math.max(ov.panel_in, firstTextT - 0.18);
+        tl.fromTo(p, {{ opacity: 0 }}, {{ opacity: 1, duration: 0.45, ease: "power2.out" }}, panelInT);
+        tl.fromTo(rule, {{ scaleY: 0, opacity: 0 }}, {{ scaleY: 1, opacity: 1, duration: isHeroOpen ? 0.70 : 0.50, ease: "power3.out" }}, isHeroOpen ? 0.80 : Math.max(panelInT, firstTextT - 0.12));
 
         titleChs.forEach(function (el, k) {{
           tl.fromTo(el, {{ opacity: 0, filter: "blur(8px)", y: -10 }}, {{ opacity: 1, filter: "blur(0px)", y: 0, duration: isHeroOpen ? 0.50 : 0.36, ease: "power3.out" }}, tBase + k * tStep);
@@ -738,13 +775,14 @@ def write_hyperframes_project(
         if (p._authorEl) tl.fromTo(p._authorEl, {{ opacity: 0 }}, {{ opacity: 0.90, duration: 0.48, ease: "power2.out" }}, isHeroOpen ? 1.95 : (ov.panel_in + 0.65));
         if (p._sealEl) tl.fromTo(p._sealEl, {{ opacity: 0, scale: 1.16 }}, {{ opacity: 0.95, scale: 1.0, duration: 0.38, ease: "power3.out" }}, isHeroOpen ? 2.35 : (ov.panel_in + 0.85));
 
+        const accentColor = ov.dark_theme ? "#f2b578" : "#9E2A2B";
         const span = Math.max(1.2, (ov.voice_end - ov.voice_start) * 0.86);
         const step = allChars.length > 1 ? (span / allChars.length) : 0.25;
         allChars.forEach(function (sp, k) {{
           const t0 = ov.voice_start + k * step;
           tl.fromTo(sp, {{ opacity: 0, filter: "blur(6px)", y: -7 }}, {{ opacity: 1, filter: "blur(0px)", y: 0, duration: 0.26, ease: "power3.out" }}, t0);
           if (sp._accent) {{
-            tl.to(sp, {{ color: "#9E2A2B", duration: 0.32, ease: "power2.out" }}, t0 + 0.18);
+            tl.to(sp, {{ color: accentColor, duration: 0.32, ease: "power2.out" }}, t0 + 0.18);
           }}
         }});
 
@@ -953,34 +991,43 @@ def main() -> int:
 
     shot_cuts = [en for _, en in shot_spans]
 
+    master_fps = _resolve_master_fps(manifest)
     if args.plan_clips:
-        # Pre-animation sizing: every clip is generated natively at 30 fps and long enough to play once.
+        # Pre-animation sizing: every clip is generated natively at master_fps (30 or 24) and long enough to play once.
         targets = shot_target_durs(manifest, shot_spans)
         tokens = json.loads((SKILL_ROOT.parent / "shared" / "config" / "brand-tokens.json").read_text(encoding="utf-8"))
         max_frames = int((tokens.get("video") or {}).get("ltx2_max_frames", 321))
         plan = []
         for idx, (sh, (st_t, en_t), need) in enumerate(zip(shots, shot_spans, targets), 1):
-            frames = ltx_frames_for(need, 30)
-            plan.append({
+            frames = ltx_frames_for(need, master_fps)
+            entry = {
                 "shot": idx,
                 "file": sh["file"],
                 "span_s": [round(st_t, 3), round(en_t, 3)],
                 "needs_s": round(need, 3),
                 "ltx_length": frames,
-                "ltx_seconds": round(frames / 30.0, 3),
+                "ltx_seconds": round(frames / float(master_fps), 3),
                 "too_long": frames > max_frames,
-            })
+            }
+            if master_fps == 24:
+                entry["gflow_duration_s"] = max(3, int(-(-need // 1)))
+                entry["gflow_needs_extend"] = entry["gflow_duration_s"] > 15
+            plan.append(entry)
         print(json.dumps({
-            "fps": 30,
+            "fps": master_fps,
             "finale_typography": assessment,
             "max_frames": max_frames,
             "total_dur_s": total_dur,
-            "note": "gen_ltx2_i2v.py --fps 30 --length <ltx_length>; too_long=true -> split the beat (camera-scale cut or last-frame continuation)",
+            "note": (
+                "gflow video i2v --model omni-1.2 --aspect 16:9 --duration <gflow_duration_s> (<=10s with --end-frame, <=15s without; >15s use video extend)"
+                if master_fps == 24
+                else f"gen_ltx2_i2v.py --fps {master_fps} --length <ltx_length>; too_long=true -> split the beat (camera-scale cut or last-frame continuation)"
+            ),
             "shots": plan,
         }, ensure_ascii=False, indent=2))
         return 0
     print(
-        f"=== Building {manifest['title']} (total={total_dur:.2f}s, finale_start={finale_start:.2f}s, "
+        f"=== Building {manifest['title']} (total={total_dur:.2f}s, fps={master_fps}, finale_start={finale_start:.2f}s, "
         f"beats={n_beats}, unique_shots={len(shots)}, ZERO-LOOP enforced) ===",
         flush=True,
     )
@@ -1008,9 +1055,9 @@ def main() -> int:
             manifest["ambience_dur_s"] = total_dur
         build_ambience_wav(aud_dir / "ambience.wav", manifest["ambience"], float(manifest["ambience_dur_s"]), fade_zero_at=fade_zero)
 
-    # 2. Build ZERO-LOOP native-30fps base video (+ per-shot motion/judder gate)
+    # 2. Build ZERO-LOOP native-fps base video (+ per-shot motion/judder gate)
     cut_centers = build_base_video(manifest, shot_spans, total_dur,
-                                   proj_dir / "assets" / "video" / "base_30fps.mp4", tmp_dir)
+                                   proj_dir / "assets" / "video" / f"base_{master_fps}fps.mp4", tmp_dir)
 
     # 3. Write complete HyperFrames project (with Full-Poem Closing Showcase!)
     write_hyperframes_project(manifest, voice_segs, beat_ranges, shot_cuts, total_dur, finale_start, proj_dir)
@@ -1024,7 +1071,7 @@ def main() -> int:
     out_raw = Path(manifest["out_raw_mp4"])
     out_master = Path(manifest["out_master_mp4"])
     out_raw.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([HYPERFRAMES_CMD, "render", str(proj_dir), "--output", str(out_raw), "--fps", "30", "--quality", "looks"], check=True)
+    subprocess.run([HYPERFRAMES_CMD, "render", str(proj_dir), "--output", str(out_raw), "--fps", str(master_fps), "--quality", "looks"], check=True)
     subprocess.run(
         [
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
@@ -1038,7 +1085,7 @@ def main() -> int:
     )
 
     # 6. Video consistency gate
-    subprocess.run([sys.executable, str(CHECK_SCRIPT), "video", str(out_master)], check=True)
+    subprocess.run([sys.executable, str(CHECK_SCRIPT), "video", str(out_master), "--fps", str(master_fps)], check=True)
 
     # 7. Extract decoded QA grid (every unique shot midpoint + Full-Poem Finale Showcase frame!)
     qa_dir = Path(manifest["qa_dir"])
@@ -1057,7 +1104,7 @@ def main() -> int:
             ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{sample_ts[-1]:.2f}", "-i", str(out_master), "-frames:v", "1", str(finale_png)],
             check=True,
         )
-    cut_review = write_cut_review(out_master, qa_dir, shots, cut_centers, finale_typography=assessment)
+    cut_review = write_cut_review(out_master, qa_dir, shots, cut_centers, fps=master_fps, finale_typography=assessment)
     tiles = []
     for idx, ts in enumerate(sample_ts, 1):
         p = qa_dir / f"tile_{idx:02d}.png"

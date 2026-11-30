@@ -18,6 +18,22 @@ import gen_ltx2_i2v as ltx  # noqa: E402
 
 
 class StyleAndMotionGuardTests(unittest.TestCase):
+    def test_template_opens_on_a_character_in_the_referenced_set(self):
+        assets = REPO / "shared" / "assets"
+        spec, bible, _ = cont.load_spec_and_bible(
+            assets / "keyframes-spec-template.json", assets / "continuity-bible-template.json"
+        )
+        manifest = json.loads((assets / "episode-template.json").read_text(encoding="utf-8"))
+        play_order = [shot["keyframe"] for shot in manifest["shots"]]
+        shots = {shot["key"]: shot for shot in spec["shots"]}
+        opening = shots[play_order[0]]
+        self.assertTrue(cont.shot_characters(opening, bible))
+        self.assertFalse(opening.get("reference_only"))
+        set_reference = shots[cont.scene_master_key(opening, bible)]
+        self.assertTrue(set_reference["reference_only"])
+        self.assertFalse(cont.shot_characters(set_reference, bible))
+        self.assertNotIn(set_reference["key"], play_order)
+
     def test_selected_costumes_use_their_own_sheet_in_group_shots(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
@@ -238,16 +254,83 @@ class StyleAndMotionGuardTests(unittest.TestCase):
         self.assertEqual(g_default["5"]["inputs"]["frame_rate"], 30.0)
         self.assertEqual(g_default["8"]["inputs"]["frame_rate"], 30.0)
         self.assertEqual(g_default["18"]["inputs"]["fps"], 30.0)
-        self.assertEqual(g_default["11"]["inputs"]["sampler_name"], "euler_ancestral")
+        self.assertEqual(g_default["11"]["inputs"]["sampler_name"], "euler")
+        neg = g_default["4"]["inputs"]["text"].lower()
+        self.assertIn("camera shake", neg)
+        self.assertIn("texture boiling", neg)
+        self.assertNotIn("3d cgi", neg)
 
         g_antipulldown = ltx.build_ltx2_i2v_graph(
-            models, "img.jpg", "gentle drift", length=297, fps=30.0, cond_fps=25.0, sampler_name="euler"
+            models, "img.jpg", "gentle drift", length=297, fps=30.0, cond_fps=25.0, sampler_name="euler_ancestral"
         )
         self.assertEqual(g_antipulldown["5"]["inputs"]["frame_rate"], 25.0)
         self.assertEqual(g_antipulldown["8"]["inputs"]["frame_rate"], 25.0)
         self.assertEqual(g_antipulldown["18"]["inputs"]["fps"], 30.0)
-        self.assertEqual(g_antipulldown["11"]["inputs"]["sampler_name"], "euler")
+        self.assertEqual(g_antipulldown["11"]["inputs"]["sampler_name"], "euler_ancestral")
         self.assertGreaterEqual(g_antipulldown["16"]["inputs"]["temporal_size"], 297)
+
+    def test_motion_gate_rejects_real_judder_hitch_shake_and_boiling_without_foreground_false_positives(self):
+        import check_consistency as cc
+
+        lim = cc._motion_limits({})
+        # 1. Static-wall I-B-B-B-P 6 Hz codec cadence (full prom > 10, active moving pixels smooth < 10) -> PASS
+        flow_codec_cadence = {
+            "fps": 24.0,
+            "judder_hz": 6.0,
+            "judder_prominence": 12.2,
+            "active_judder_hz": 6.0,
+            "active_judder_prominence": 7.1,
+            "cadence_amp": 0.26,
+            "dup_frame_ratio": 0.01,
+            "max_twos_run": 2,
+            "max_hitch_px": 0.01,
+            "shake_rms_px": 0.02,
+            "bg_wobble_rms_px": 0.07,
+            "wobble_rms_px": 0.4,
+        }
+        issues, warns = cc.evaluate_motion(flow_codec_cadence, lim, 24.0)
+        self.assertEqual(issues, [])
+        self.assertEqual(warns, [])
+
+        # 2. Clean locked tripod with 1 foreground moving hand (high 9-tile RMS wobble, tiny bg_wobble) -> PASS + warn
+        clean_hand_move = {**flow_codec_cadence, "fps": 30.0, "shake_rms_px": 0.05, "bg_wobble_rms_px": 0.07, "wobble_rms_px": 3.60}
+        issues_fg, warns_fg = cc.evaluate_motion(clean_hand_move, lim, 30.0)
+        self.assertEqual(issues_fg, [])
+        self.assertTrue(any("local_wobble" in x for x in warns_fg))
+
+        # 3. True 24->30 frame-blending judder (BOTH full and active pixels beat > 10) -> FAIL
+        real_blend_judder = {
+            **flow_codec_cadence,
+            "fps": 30.0,
+            "judder_prominence": 14.25,
+            "active_judder_prominence": 20.12,
+        }
+        issues_j, _ = cc.evaluate_motion(real_blend_judder, lim, 30.0)
+        self.assertTrue(any("periodic_judder" in x for x in issues_j))
+
+        # 4. True global camera hitch (> 0.75 px) -> FAIL
+        real_hitch = {**flow_codec_cadence, "max_hitch_px": 1.2, "hitch_frame": 50}
+        issues_h, _ = cc.evaluate_motion(real_hitch, lim, 24.0)
+        self.assertTrue(any("velocity_hitch" in x for x in issues_h))
+
+        # 5. Severe static-shot camera shake (> 0.60 px) -> FAIL by default, WARN with allow_camera_shake=True
+        severe_shake = {**flow_codec_cadence, "fps": 30.0, "shake_rms_px": 0.86}
+        issues_s, _ = cc.evaluate_motion(severe_shake, lim, 30.0)
+        self.assertTrue(any("global_shake" in x for x in issues_s))
+        issues_s_ok, warns_s_ok = cc.evaluate_motion(severe_shake, lim, 30.0, allow_camera_shake=True)
+        self.assertEqual(issues_s_ok, [])
+        self.assertTrue(any("global_shake" in x for x in warns_s_ok))
+
+        # 6. Moderate handheld micro-shake (0.35 < shake <= 0.60) -> WARN
+        mild_shake = {**flow_codec_cadence, "fps": 30.0, "shake_rms_px": 0.42}
+        issues_ms, warns_ms = cc.evaluate_motion(mild_shake, lim, 30.0)
+        self.assertEqual(issues_ms, [])
+        self.assertTrue(any("global_shake" in x for x in warns_ms))
+
+        # 7. Severe scene-wide background boiling (bg_wobble > 1.20 px) -> FAIL by default
+        boiling = {**flow_codec_cadence, "fps": 30.0, "bg_wobble_rms_px": 2.63, "wobble_rms_px": 3.91}
+        issues_b, _ = cc.evaluate_motion(boiling, lim, 30.0)
+        self.assertTrue(any("background_boiling" in x for x in issues_b))
 
 
 if __name__ == "__main__":

@@ -61,7 +61,7 @@
       "light": "<e.g. soft overcast key light from screen-left, cool silver-jade ambient>",
       "palette": "<mood_palette_presets id>",
       "screen_direction": "<e.g. the river flows toward the stone bridge, screen-right to screen-left from this bank>",
-      "master": "kf01_<scene>_wide",
+      "master": "set_<scene>_wide",
       "allowed_items": ["<item ids that may appear in this set>"],
       "states": {
         "<state_id e.g. clearing>": {

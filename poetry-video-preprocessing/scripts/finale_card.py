@@ -30,7 +30,8 @@ def cached_layer(episode, key, size, recipe):
         if (isinstance(record, dict) and record.get("template_sha256") == recipe and
                 record.get("overlay_sha256") == hashlib.sha256(png.read_bytes()).hexdigest()):
             with Image.open(png) as image:
-                if image.mode == "RGBA" and image.size == tuple(size):
+                if (image.mode == "RGBA" and image.size == tuple(size)
+                        and image.getchannel("A").getextrema()[0] > 0):
                     return image.copy()
     except (OSError, ValueError):
         return None

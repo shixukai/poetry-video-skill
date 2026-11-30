@@ -201,7 +201,8 @@ def verse_characters(text):
 def plan_card(segments, layout, project):
     from screen_typography import check_type_overrides
 
-    lines = [s["text"].strip() for s in segments if s["role"] == "poem"]
+    poem = [s for s in segments if s["role"] == "poem"]
+    lines = [s["text"].strip() for s in poem]
     if layout is None:
         columns = [part for line in lines for part in re.split(r"[，。？！；、：,.!?;:\s]+", line) if part]
         layout = {"columns": columns}
@@ -209,10 +210,25 @@ def plan_card(segments, layout, project):
         raise ValueError("full_poem_finale must be an object")
     if "finale_reference" in layout:
         raise ValueError("Declare finale_reference at the top level of preprocess.json or the production manifest")
+    display_from_beat = layout.get("display_from_beat")
+    if "display_from_beat" in layout:
+        if type(display_from_beat) is not int or display_from_beat < 2:
+            raise ValueError("full_poem_finale.display_from_beat must name a later recitation beat")
+        for index, segment in enumerate(poem):
+            beat = str(segment.get("beat")).strip()
+            if beat.isdecimal() and int(beat) == display_from_beat:
+                if not index:
+                    raise ValueError("full_poem_finale.display_from_beat must follow earlier recitation")
+                lines = lines[index:]
+                break
+        else:
+            raise ValueError("full_poem_finale.display_from_beat is absent from the recited poem")
     columns = layout.get("columns")
     if not isinstance(columns, list) or not columns or not all(isinstance(c, str) and verse_characters(c) for c in columns):
         raise ValueError("full_poem_finale.columns must contain every verse line in reading order")
     if verse_characters("".join(columns)) != verse_characters("".join(lines)):
+        if display_from_beat is not None:
+            raise ValueError("full_poem_finale.columns differ from the recitation from display_from_beat to the end")
         raise ValueError("full_poem_finale.columns differ from the complete recited poem in wording or order")
     title, author = (layout.get(field, project.get(field)) for field in ("title", "author"))
     if not all(isinstance(s, str) and s.strip() for s in (title, author)):
@@ -225,6 +241,8 @@ def plan_card(segments, layout, project):
         raise ValueError("The closing card needs a visible seal inscription")
     card = {"title": title, "author": author, "columns": columns, "lines": lines,
             "stanza_break_after": split, "seal": seal, "dark_theme": bool(layout.get("dark_theme"))}
+    if display_from_beat is not None:
+        card["display_from_beat"] = display_from_beat
     if layout.get("title_size") is not None:
         card["title_size"] = layout["title_size"]
     check_type_overrides({**layout, **card})

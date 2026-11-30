@@ -35,8 +35,9 @@ from aipipe import compute, config as aipipe_config  # noqa: E402
 
 DEFAULT_NEGATIVE = (
     "text, chinese characters, calligraphy, watermark, seal stamp, border, frame, "
-    "scene cut, camera jump, morphing face, extra limbs, live-action photo, greasy plastic skin, "
-    "oversaturated neon, blurry, flicker, distorted anatomy, "
+    "scene cut, camera jump, camera shake, handheld shake, camera drift, jitter, wobble, "
+    "warping background, texture boiling, morphing face, extra limbs, live-action photo, "
+    "greasy plastic skin, oversaturated neon, blurry, flicker, distorted anatomy, "
     "stop motion, animated on twos, low framerate, choppy, stutter, frame skip, "
     "duplicate frames, repeated frame, pulldown, telecine"
 )
@@ -47,7 +48,7 @@ def resolve_temporal_size(length: int, requested: int = 0, vram_gb: float = 80.0
     if requested > 0:
         return int(requested)
     aligned = ((int(length) + 63) // 64) * 64
-    floor = 512 if vram_gb >= 24.0 else 256
+    floor = 512 if vram_gb >= 20.0 else 256
     return max(floor, aligned)
 
 
@@ -75,7 +76,7 @@ def build_ltx2_i2v_graph(
     text_encoder = models["text_encoder"]
     upscaler = models["upscaler"]
     eff_cond_fps = float(cond_fps) if cond_fps and float(cond_fps) > 0 else float(fps)
-    eff_sampler = sampler_name if sampler_name and sampler_name != "auto" else ("euler_ancestral" if upscale else "euler")
+    eff_sampler = sampler_name if sampler_name and sampler_name != "auto" else "euler"
     graph: dict[str, Any] = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt}},
         "2": {
@@ -276,8 +277,9 @@ def main() -> int:
     ap.add_argument("--cond-fps", type=float, default=0.0,
                     help="LTXVConditioning frame_rate (0 = match --fps). Pass 25 or 24 when --fps 30 triggers learned "
                          "25->30 10Hz/1-in-6 pulldown; denoised frames are still packed 1:1 at --fps with zero conversion")
-    ap.add_argument("--sampler", choices=["auto", "euler_ancestral", "euler"], default="auto",
-                    help="Sampler override (default: auto = euler_ancestral when upscaled, euler otherwise; pass euler to cure velocity hitches)")
+    ap.add_argument("--sampler", choices=["auto", "euler", "euler_ancestral"], default="auto",
+                    help="Sampler override (default: auto = deterministic euler to prevent ancestral camera shake, "
+                         "background boiling, and velocity hitches; pass euler_ancestral only as an explicit opt-in)")
     ap.add_argument("--seed", type=int, default=1082)
     ap.add_argument("--strength", type=float, default=0.95)
     ap.add_argument("--img-compression", type=int, default=18)

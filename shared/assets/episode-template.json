@@ -46,7 +46,7 @@
       "beat": 1,
       "file": "shot_01_opening.mp4",
       "scene": "s1_<set>",
-      "keyframe": "kf01_<scene>_wide",
+      "keyframe": "kf01_<scene>_opening",
       "seam_rgb": [224, 228, 224]
     },
     {

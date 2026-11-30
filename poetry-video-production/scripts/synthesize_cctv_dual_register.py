@@ -25,12 +25,16 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import soundfile as sf
 import torch
 
 from music_ducking import render_ducked_music
+
+if TYPE_CHECKING:
+    from qwen_tts import Qwen3TTSModel
 
 MODELS_ROOT = Path(os.environ.get("POETRY_QWEN3_TTS_DIR") or os.environ.get("AI_MODELS_ROOT") or "./models")
 VD_MODEL_DIR = Path(os.environ.get("QWEN3_TTS_VD_DIR") or (MODELS_ROOT / "Qwen3-TTS-12Hz-1.7B-VoiceDesign"))
@@ -42,7 +46,7 @@ HANZI_RE = re.compile(r"[\u4e00-\u9fff]")
 CLAUSE_SPLIT_RE = re.compile(r"[^，。？！；]+[，。？！；]?")
 TOKENS_PATH = Path(__file__).resolve().parents[2] / "shared" / "config" / "brand-tokens.json"
 MAX_TAKES = 6
-_DEFAULT_CADENCE = {"poem": (1.45, 1.95, 1.72), "narration": (2.30, 3.15, 2.75)}
+_DEFAULT_CADENCE = {"poem": (1.45, 1.95, 1.72), "narration": (3.15, 3.50, 3.30)}
 _HAS_RUBBERBAND: bool | None = None
 
 
@@ -81,7 +85,7 @@ def split_poem_clauses(text: str, custom_pauses: list[float] | None = None) -> l
 
 def apply_gentle_tempo(arr: np.ndarray, sr: int, tempo: float, td_p: Path, tag: str) -> np.ndarray:
     """Apply transparent formant-preserved tempo polish (rubberband preferred, atempo fallback)."""
-    if tempo >= 0.985:
+    if 0.985 <= tempo <= 1.015:
         return arr
     ff = str(FFMPEG) if FFMPEG.is_file() else "ffmpeg"
     in_p = td_p / f"_tempo_in_{tag}.wav"
@@ -293,8 +297,6 @@ def assemble_overlapping_stereo(
 
 
 def run_plan(plan_path: Path) -> None:
-    from qwen_tts import Qwen3TTSModel
-
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     bgm_wav = Path(plan["bgm_wav"]) if plan.get("bgm_wav") else None
 
@@ -302,6 +304,8 @@ def run_plan(plan_path: Path) -> None:
 
     def get_model(kind: str) -> Qwen3TTSModel:
         if kind not in loaded_models:
+            from qwen_tts import Qwen3TTSModel
+
             # Free any previously loaded model first so 16GB VRAM stays super clean
             for old_k in list(loaded_models.keys()):
                 del loaded_models[old_k]
@@ -348,7 +352,6 @@ def run_plan(plan_path: Path) -> None:
         seg_dir_opt = Path(job["segments_dir"]) if job.get("segments_dir") else None
         print(f"=== Synthesizing CCTV Dual-Register Job: {name} ({engine}) ===", flush=True)
 
-        model = get_model(engine)
         torch.manual_seed(seed)
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(seed)
@@ -373,6 +376,7 @@ def run_plan(plan_path: Path) -> None:
                 best_arr, best_sr = None, 24000
 
                 def _synth_one(sub_text: str, sub_seed: int, c_min: float, c_max: float, c_target: float, tempo_floor: float, tag: str) -> tuple[np.ndarray, int]:
+                    model = get_model(engine)
                     n_sub = max(1, len(HANZI_RE.findall(sub_text)))
                     b_arr, b_sr, b_err = None, 24000, 1e9
                     for attempt in range(MAX_TAKES):
@@ -431,7 +435,7 @@ def run_plan(plan_path: Path) -> None:
 
                     assert b_arr is not None
                     raw_cps = n_sub / max(0.12, len(b_arr) / float(b_sr))
-                    if raw_cps > c_max:
+                    if role == "poem" and raw_cps > c_max:
                         tempo = max(tempo_floor, c_target / raw_cps)
                         b_arr = apply_gentle_tempo(b_arr, b_sr, tempo, td_p, tag)
                     return b_arr, b_sr
@@ -458,15 +462,23 @@ def run_plan(plan_path: Path) -> None:
                             parts_mono.append(np.zeros(int(round(c_pause * best_sr)), dtype=np.float32))
                     best_arr = np.concatenate(parts_mono)
                 else:
-                    best_arr, best_sr = _synth_one(tts_txt, base_seg_seed, min_cps, max_cps, target_cps, 0.88 if role == "poem" else 0.90, f"s{idx:02d}")
+                    best_arr, best_sr = _synth_one(tts_txt, base_seg_seed, min_cps, max_cps, target_cps, 0.88, f"s{idx:02d}")
 
                 arr, sr = best_arr, best_sr
+                if role == "narration" and len(arr):
+                    # Use the caption text for the timing of both synthesized takes and pronunciation patches.
+                    take_cps = n_hz * sr / len(arr)
+                    if not min_cps <= take_cps <= max_cps:
+                        arr = apply_gentle_tempo(arr, sr, target_cps / take_cps, td_p, f"narr_{idx:02d}")
                 raw_p = td_p / f"raw_{idx:02d}.wav"
                 dsp_p = td_p / f"dsp_{idx:02d}.wav"
                 sf.write(str(raw_p), arr, sr, subtype="PCM_16")
                 speech_dur = process_segment_dsp(raw_p, dsp_p, role=role)
-                cps = round(n_hz / speech_dur, 2) if speech_dur > 0 else 0.0
-                print(f"  [{idx+1}/{len(job['segments'])}] ({role:9s}) {speech_dur:.2f}s ({cps} Hanzi/s) | {txt}", flush=True)
+                cps = n_hz / speech_dur if speech_dur > 0 else 0.0
+                if role == "narration" and not min_cps <= cps <= max_cps:
+                    raise ValueError(f"Narration segment {idx + 1} measured {cps:.3f} chars/s after processing "
+                                     f"(expected {min_cps:.2f}–{max_cps:.2f}). Check the take for: {txt}")
+                print(f"  [{idx+1}/{len(job['segments'])}] ({role:9s}) {speech_dur:.2f}s ({cps:.2f} Hanzi/s) | {txt}", flush=True)
                 rendered_parts.append((dsp_p, speech_dur, float(seg.get("gap_after", 0.55)), role, txt))
 
             total_dur, seg_records = assemble_overlapping_stereo(

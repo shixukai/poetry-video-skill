@@ -23,6 +23,15 @@ Command examples use the repository root as their working directory.
   - Greasy, thickly painted RPG concept art, dark teal-and-orange filters, neon rim lighting and oversaturated digital painting.
   - Flat ink-line, flat gouache and cel-shaded illustration, line-drawn comic panels, aged yellow parchment, and cuts that mix 2D illustration with the episode’s theatrical 3D imagery.
 
+## Opening shot
+
+Open each edition with the figure and their surroundings in the same frame. Choose the location from the opening verse and a gesture or gaze that shows the figure’s situation. At phone size, the viewer should see where the person is and what they are doing or watching. Place the title in open space so both the person and the object of their attention remain visible.
+
+- **Use depth for an expansive scene.** For a riverside farewell, frame the departing boat in the middle distance from behind the person on the near bank. Let the river and distant hills open in the boat’s direction. In the first two seconds, the strip of bright water between the boat and shore widens as the boat pulls away.
+- **Use light and detail for an intimate scene.** A night reader sits by a window. The lamp lights the pages and half the reader’s face, and rain marks the pane. A breeze lifts the page corner. As the reader holds it down, the hand’s shadow moves across the paper.
+
+Hide the text and inspect the first frame at phone-feed width. If the gesture is hard to read in a wide shot, bring the figure closer or separate the silhouette from the background with light. In a close-up, retain a detail that locates the figure in the setting of the verse.
+
 ## High-Spec Cloud Compute Profile (`Colab Pro+ 96GB G4 / 80GB H100 / A100` — Primary Engine)
 When running on **Google Colab Pro+ high-VRAM GPUs (`G4 96GB` preferred, fallback `H100 80GB` / `A100 80GB`)**, ALWAYS exploit the full 80–96 GB VRAM headroom with **uncompressed full-precision models and studio sampling parameters** — NEVER use low-bit quantized local presets on cloud GPUs:
 - **Primary Dual-Reference Keyframe Model (`Comfy-Org/Qwen-Image-2.1` Full `BF16`):**

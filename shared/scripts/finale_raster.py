@@ -55,10 +55,13 @@ def lettering(size, card, fonts, *, ink_mask=False):
             # title and verse independently, including secondary columns and punctuation.
             document = document.replace("</style>", INK_MASK_CSS + "</style>", 1)
         page.write_text(document, encoding="utf-8")
+        # Chromium can reserve part of the requested window height for browser chrome, even
+        # in headless mode. Give the fixed-size document that extra room before cropping.
+        capture_width, capture_height = MASTER_SIZE[0], MASTER_SIZE[1] + 96
         args = [browser, "--headless", "--disable-gpu", "--no-first-run", "--disable-extensions",
                 "--disable-background-networking", "--disable-default-apps", "--no-default-browser-check",
                 "--hide-scrollbars", "--force-device-scale-factor=1", "--default-background-color=00000000",
-                "--allow-file-access-from-files", "--virtual-time-budget=6000", f"--window-size={MASTER_SIZE[0]},{MASTER_SIZE[1]}",
+                "--allow-file-access-from-files", "--virtual-time-budget=6000", f"--window-size={capture_width},{capture_height}",
                 f"--user-data-dir={scratch / 'profile'}", f"--screenshot={png}", page.as_uri()]
         try:
             proc = subprocess.run(args, capture_output=True, timeout=60)
@@ -68,7 +71,12 @@ def lettering(size, card, fonts, *, ink_mask=False):
             raise ValueError("The local browser could not render the channel finale: "
                              + proc.stderr.decode(errors="replace")[-500:])
         with Image.open(png) as screenshot:
-            layer = screenshot.convert("RGBA")
-        if layer.size != MASTER_SIZE or layer.getchannel("A").getextrema()[1] != 255:
+            if screenshot.width < MASTER_SIZE[0] or screenshot.height < MASTER_SIZE[1]:
+                raise ValueError("The browser screenshot is smaller than the native finale canvas")
+            layer = screenshot.convert("RGBA").crop((0, 0, *MASTER_SIZE))
+        alpha_min, alpha_max = layer.getchannel("A").getextrema()
+        if alpha_max != 255:
             raise ValueError("The finale was not rendered at 1920 × 1080 with loaded fonts and visible lettering")
+        if not ink_mask and alpha_min == 0:
+            raise ValueError("The browser clipped the finale veil before the edge of the native canvas")
         return layer if layer.size == tuple(size) else layer.resize(size, Image.Resampling.LANCZOS)

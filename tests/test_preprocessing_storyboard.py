@@ -152,6 +152,31 @@ class StoryboardTests(unittest.TestCase):
         put(voice_path, plan)
         self.assertIn("Appreciation beat 2 differs from the confirmed storyboard", self.production_script_check(manifest_path, expected=1)["detail"])
 
+    def test_finale_can_show_a_later_beat_and_still_checks_the_full_recitation(self):
+        card = {"title": "游园不值", "author": "宋·叶绍翁", "display_from_beat": 2, "columns": ["小扣柴扉久不开。"]}
+        for edition, inputs in self.editions.items():
+            voice_path = self.episode / inputs["voice_plan"]
+            manifest_path = self.episode / inputs["manifest"]
+            voice = json.loads(voice_path.read_text("utf-8"))
+            manifest = json.loads(manifest_path.read_text("utf-8"))
+            for segment in voice["jobs"][0]["segments"][1:]:
+                segment["beat"] = 2 if segment["role"] == "poem" else 3
+            manifest["shots"][1]["beat"] = 2
+            manifest["full_poem_finale"] = card
+            if edition == "appreciation":
+                manifest["shots"][2]["beat"] = 3
+                manifest["appreciation_review"]["passages"][0]["beat"] = 3
+            put(voice_path, voice)
+            put(manifest_path, manifest)
+        self.cli("plan")
+        board = (self.episode / "分镜说明.md").read_text("utf-8")
+        self.assertEqual(board.count("**片尾画面全文**\n\n《游园不值》　宋·叶绍翁\n\n> 小扣柴扉久不开。"), 2)
+        path = self.episode / self.editions["recitation"]["voice_plan"]
+        voice = json.loads(path.read_text("utf-8"))
+        voice["jobs"][0]["segments"][0]["text"] = "小园三月雨。"
+        put(path, voice)
+        self.assertIn("different recited verse", self.cli("plan", expected=2)["detail"])
+
     def test_plan_writes_both_editions_before_images_and_supports_old_specs(self):
         plan = self.cli("plan")
         self.assertEqual(plan["required_images"], 8)
@@ -639,6 +664,8 @@ class StoryboardTests(unittest.TestCase):
 
     def test_each_final_frame_needs_visible_text_and_its_own_readthrough(self):
         self.review_fixture()
+        with Image.open(self.episode / "refs/lettering/end/text.png") as layer:
+            self.assertGreater(layer.getchannel("A").getextrema()[0], 0)
         self.cli("verify")
         record_path = self.qa / "review.json"
         record = json.loads(record_path.read_text(encoding="utf-8"))

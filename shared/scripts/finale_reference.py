@@ -36,7 +36,9 @@ def reference_card(reference):
     if not isinstance(layout, dict) or not isinstance(layout.get("columns"), list) or not all(
             isinstance(line, str) for line in layout["columns"]):
         raise ValueError("finale_reference.card requires the reference master's on-screen title, author and verse columns")
-    return plan_card([{"role": "poem", "text": "".join(layout["columns"])}], layout, {})
+    # A master reference describes the displayed text and has no recitation timeline.
+    displayed = {key: value for key, value in layout.items() if key != "display_from_beat"}
+    return plan_card([{"role": "poem", "text": "".join(layout["columns"])}], displayed, {})
 
 
 def assess_typography(card, reference=None):

@@ -359,7 +359,8 @@ def edition_plan(edition, config, episode, shots, project):
     require(set(beats) == set(by_beat) and beats == sorted(beats),
             f"{edition}: uncovered or out-of-order script beats; missing {sorted(set(by_beat) - set(beats))}")
     require(len({r["key"] for r in order}) == len(order), f"{edition}: repeated shot; use a distinct key for distinct action")
-    return order
+    recited_text = verse_characters("".join(segment["text"] for segment in segments if segment["role"] == "poem"))
+    return order, recited_text
 
 
 def load_plan(episode, check_files, *, config=None):
@@ -380,11 +381,14 @@ def load_plan(episode, check_files, *, config=None):
         require(isinstance(key, str) and bool(key.strip()) and key not in (".", "..") and
                 not any(c in key for c in '\\/:*?"<>|') and key not in shots, f"Invalid or duplicate shot key: {key!r}")
         shots[key] = shot
-    orders = {ed: edition_plan(ed, config["editions"][ed], episode, shots, config) for ed in EDITIONS}
+    orders = {}
+    recitations = set()
+    for edition in EDITIONS:
+        orders[edition], recited_text = edition_plan(edition, config["editions"][edition], episode, shots, config)
+        recitations.add(recited_text)
+    require(len(recitations) == 1, "The two editions contain different recited verse")
     closing = [orders[ed][-1] for ed in EDITIONS]
     cards = [row["finale_card"] for row in closing]
-    require(verse_characters("".join(cards[0]["lines"])) == verse_characters("".join(cards[1]["lines"])),
-            "The two editions contain different recited verse")
     layouts = [{k: v for k, v in card.items() if k != "lines"} for card in cards]
     require(layouts[0] == layouts[1],
             "Both editions must use the same full_poem_finale lettering, theme, stanza breaks and seal")

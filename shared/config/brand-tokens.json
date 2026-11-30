@@ -187,6 +187,7 @@
       "HunyuanVideo 1.5 720p FP16 I2V + Native 1080p SR Distilled FP16"
     ],
     "optional_cloud_alternatives": [
+      "gflow-cli (Google Flow subscription CLI — Nano Banana 2.1 + Omni 1.2 Flash 24 fps, no API key)",
       "gemini-api CLI (Nano Banana 2 + Veo 3.1 / Omni 1080p, zero browser)",
       "Manual desktop Chrome Google Flow (Nano Banana 2.1 + Veo 3.1 1080p)"
     ],
@@ -201,9 +202,11 @@
     "height": 1080,
     "aspect_ratio": "16:9",
     "fps": 30,
+    "supported_fps": [30, 24],
     "ltx2_gen_fps": 30,
     "ltx2_pulldown_fallback_cond_fps": [25, 24],
-    "ltx2_samplers": ["euler_ancestral", "euler"],
+    "ltx2_default_sampler": "euler",
+    "ltx2_samplers": ["euler", "euler_ancestral"],
     "ltx2_default_frames": 241,
     "ltx2_max_frames": 321,
     "ltx2_img_compression": 18,
@@ -229,7 +232,10 @@
         "max_dup_frame_ratio": 0.05,
         "max_twos_run": 5,
         "max_hitch_px": 0.75,
-        "warn_shake_rms_px": 0.8,
+        "max_shake_rms_px": 0.6,
+        "warn_shake_rms_px": 0.35,
+        "max_bg_wobble_rms_px": 1.2,
+        "warn_bg_wobble_rms_px": 0.7,
         "warn_wobble_rms_px": 1.2
       }
     },
@@ -314,8 +320,8 @@
       "target_lufs": -18.5
     },
     "narration_dsp": {
-      "target_cps": [2.30, 3.15],
-      "ideal_cps": 2.75,
+      "target_cps": [3.15, 3.50],
+      "ideal_cps": 3.30,
       "clarity_eq": "highpass=85Hz, +1.5dB @ 3200Hz",
       "stereo_hall_reverb": { "wet": 0.06, "rt60_s": 0.42, "predelay_ms": 12.0 },
       "target_lufs": -18.0

@@ -8,7 +8,7 @@
     "continuity_bible (relative to this file or absolute) locks sets, costumes, props and vehicles: shared/assets/continuity-bible-template.json, shared/references/continuity-bible.md.",
     "Continuity shots: scene (bible scene id), use_char, optional characters/char_state/scene_state, items (bible item ids visible in frame), framing, action (what happens - never re-describe locked objects), seed. The script composes the prompt and attaches style anchor + character sheet + approved scene master + object sheet.",
     "derive=true (coverage of the same set): the approved scene master becomes image_1 and is re-framed - strongest background/set lock. ref_shots: extra approved keyframes to match (e.g. reverse angle).",
-    "For a set with recurring landscape inserts, make its wide master an approved unoccupied view (use_char=false). Add actor sheets on character shots. Use only empty earlier views as extra references on landscape inserts.",
+    "Use a reference_only wide master to lock the geography for recurring empty inserts. Begin each edit with a separate played shot showing a figure in the setting. Adapt the example figure, landscape and motion to the opening verse. Use empty views as extra references on landscape inserts.",
     "Optional entry_state and exit_state map stable fact keys to short visible English phrases. Track only the hand, object position, gaze or pose that matters across a cut. Copy the same phrase while a fact holds. entry_state supplies the keyframe's opening pose, and I2V also receives exit_state. An omitted fact stays on the scene ledger across inserts. Use a separate scene for a memory.",
     "continuity_break: give the reason for a change of char_state or scene_state. For a deliberate ellipsis in an action, also list the affected fact keys in reset_facts, e.g. [\"cup_pose\"]. A change of weather alone preserves the last known pose.",
     "continuity=false + prompt: bootstrap shots (character sheet, object sheet) that ignore the bible. Order: style anchor -> approved character and object sheets -> --masters-only (approve) -> --coverage-only.",
@@ -32,12 +32,29 @@
       "prompt": "Light Chaser theatrical 3D Guofeng prop turnaround sheet on a plain warm-ivory studio plate, evenly lit: <paste every recurring prop / vehicle lock from the bible, each shown front and side>, same rendering style and materials as image_1"
     },
     {
-      "key": "kf01_<scene>_wide",
+      "key": "set_<scene>_wide",
       "scene": "s1_<set>",
+      "reference_only": true,
       "use_char": false,
-      "items": ["<vehicle id>"],
-      "framing": "wide establishing shot",
-      "action": "<visible landscape motion at the opening of the verse>",
+      "framing": "wide view of the set showing its near and far landmarks",
+      "action": "<light or weather that establishes the setting>",
+      "seed": 108200
+    },
+    {
+      "key": "kf01_<scene>_opening",
+      "scene": "s1_<set>",
+      "use_char": true,
+      "characters": ["poet"],
+      "derive": false,
+      "framing": "three-quarter view of the poet on the near stone path, a pale ridge rising through layers of mist behind him",
+      "entry_state": {"poet_gaze": "the poet looks toward the mist on the ridge"},
+      "exit_state": {"poet_gaze": "the poet looks down at the path"},
+      "action": "rain dimples a puddle at his feet and he glances down to choose his next step",
+      "storyboard": {
+        "first": "近处石径上，旅人侧身望向雾中露出的山脊，脚边一小汪水映着天光。",
+        "action": "雨点在水面打出一圈纹，他垂眼，看向下一块可落脚的石头。",
+        "last": "他的目光停在水边的石径上。"
+      },
       "seed": 108201
     },
     {
