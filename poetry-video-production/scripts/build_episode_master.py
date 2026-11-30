@@ -49,6 +49,7 @@ from screen_typography import (  # noqa: E402
     type_css,
 )
 sys.path.insert(0, str(SKILL_ROOT / "scripts"))
+from music_ducking import render_ducked_music  # noqa: E402
 from stabilize_and_conform import stabilize_and_conform, probe_dur, probe_fps, ltx_frames_for  # noqa: E402
 
 HYPERFRAMES_CMD = os.environ.get("HYPERFRAMES_CMD") or shutil.which("hyperframes") or "hyperframes"
@@ -386,7 +387,6 @@ def write_hyperframes_project(
     has_amb = bool(manifest.get("ambience"))
     amb_dur = float(manifest.get("ambience_dur_s", total_dur))
     amb_vol = float(manifest.get("ambience_volume", 0.20))
-    bgm_vol = float(manifest.get("bgm_volume", 0.17))
 
     # --- 1. index.html ---
     amb_tag = ""
@@ -442,7 +442,7 @@ def write_hyperframes_project(
       <div id="end-ink-veil" data-layout-ignore></div>
 
       <audio id="audio-narration" class="clip" src="assets/audio/voice_stereo.wav" data-start="{voice_offset:.3f}" data-duration="{voice_dur:.3f}" data-track-index="5" data-volume="1.0"></audio>
-      <audio id="audio-bgm" class="clip" src="assets/audio/bgm.wav" data-start="0" data-duration="{total_dur:.3f}" data-track-index="6" data-volume="{bgm_vol:.2f}" data-fade-in="1.2" data-fade-out="3.4"></audio>{amb_tag}
+      <audio id="audio-bgm" class="clip" src="assets/audio/bgm_ducked.wav" data-start="0" data-duration="{total_dur:.3f}" data-track-index="6" data-volume="1.0" data-fade-in="1.2" data-fade-out="3.4"></audio>{amb_tag}
     </div>
     <script>
       const rootTl = gsap.timeline({{ paused: true }});
@@ -989,27 +989,14 @@ def main() -> int:
     tmp_dir = Path(manifest["work_dir"]) / "_conform_stab_tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Stage audio (voice + BGM auto-extended seamlessly if shorter than total_dur + optional ambience)
+    # 1. Stage this edition's voice, voice-ducked music and optional ambience.
     aud_dir = proj_dir / "assets" / "audio"
     aud_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(voice_rec["out_voice_wav"], aud_dir / "voice_stereo.wav")
-    bgm_src = Path(manifest["bgm_wav"])
-    bgm_dst = aud_dir / "bgm.wav"
-    bgm_dur = probe_dur(bgm_src)
-    if bgm_dur >= total_dur + 0.5:
-        shutil.copy2(bgm_src, bgm_dst)
-    else:
-        # Seamlessly crossfade-extend BGM so Guqin rings cleanly through the entire Full-Poem Finale Showcase!
-        xf_s = min(6.0, bgm_dur * 0.15)
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                "-i", str(bgm_src), "-i", str(bgm_src),
-                "-filter_complex", f"[0:a][1:a]acrossfade=d={xf_s:.2f}:c1=tri:c2=tri,atrim=0:{total_dur + 2.0:.3f}[a]",
-                "-map", "[a]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(bgm_dst),
-            ],
-            check=True,
-        )
+    render_ducked_music(
+        Path(manifest["bgm_wav"]), aud_dir / "voice_stereo.wav", aud_dir / "bgm_ducked.wav",
+        duration_s=total_dur, voice_offset_s=voice_offset, bgm_volume=manifest.get("bgm_volume"),
+    )
     if manifest.get("ambience"):
         fade_zero = None
         fade_beat = manifest.get("ambience_fade_out_beat") or manifest.get("rain_stop_beat")

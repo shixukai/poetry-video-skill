@@ -30,6 +30,8 @@ import numpy as np
 import soundfile as sf
 import torch
 
+from music_ducking import render_ducked_music
+
 MODELS_ROOT = Path(os.environ.get("POETRY_QWEN3_TTS_DIR") or os.environ.get("AI_MODELS_ROOT") or "./models")
 VD_MODEL_DIR = Path(os.environ.get("QWEN3_TTS_VD_DIR") or (MODELS_ROOT / "Qwen3-TTS-12Hz-1.7B-VoiceDesign"))
 CV_MODEL_DIR = Path(os.environ.get("QWEN3_TTS_CV_DIR") or (MODELS_ROOT / "Qwen3-TTS-12Hz-1.7B-CustomVoice"))
@@ -224,6 +226,8 @@ def assemble_overlapping_stereo(
     out_voice_wav: Path,
     bgm_wav: Path | None,
     out_mix_wav: Path | None,
+    *,
+    bgm_volume: float | None = None,
 ) -> tuple[float, list[dict]]:
     """Place stereo segments on a single timeline so poetic hall reverb tails decay organically into gaps!"""
     sr = 48000
@@ -267,21 +271,23 @@ def assemble_overlapping_stereo(
     if bgm_wav and out_mix_wav and bgm_wav.is_file():
         ff = str(FFMPEG) if FFMPEG.is_file() else "ffmpeg"
         out_mix_wav.parent.mkdir(parents=True, exist_ok=True)
-        # Subtle broadcast Guqin bed (-21dB under voice, fades smoothly) mixed cleanly to -16 LUFS
+        preview_voice_offset = 0.5
         fade_out_st = max(0.5, total_dur - 2.2)
-        subprocess.run(
-            [
-                ff, "-y", "-v", "error",
-                "-i", str(out_voice_wav),
-                "-stream_loop", "-1", "-i", str(bgm_wav),
-                "-filter_complex",
-                f"[0:a]adelay=500|500[v];"
-                f"[1:a]atrim=0:{total_dur + 0.8:.3f},volume=0.17,afade=t=in:st=0:d=1.0,afade=t=out:st={fade_out_st:.3f}:d=2.2[b];"
-                f"[v][b]amix=inputs=2:duration=longest:normalize=0,loudnorm=I=-16.0:TP=-1.8:LRA=8.0[out]",
-                "-map", "[out]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out_mix_wav),
-            ],
-            check=True,
-        )
+        with tempfile.TemporaryDirectory(dir=out_mix_wav.parent) as temp:
+            bed = Path(temp) / "bgm_ducked.wav"
+            render_ducked_music(bgm_wav, out_voice_wav, bed, duration_s=total_dur + 0.8,
+                                voice_offset_s=preview_voice_offset, bgm_volume=bgm_volume)
+            subprocess.run(
+                [
+                    ff, "-y", "-v", "error", "-i", str(out_voice_wav), "-i", str(bed),
+                    "-filter_complex",
+                    f"[0:a]adelay={round(preview_voice_offset * 1000)}:all=1[v];"
+                    f"[1:a]afade=t=in:st=0:d=1.0,afade=t=out:st={fade_out_st:.3f}:d=2.2[b];"
+                    "[v][b]amix=inputs=2:duration=longest:normalize=0,loudnorm=I=-16.0:TP=-1.8:LRA=8.0[out]",
+                    "-map", "[out]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out_mix_wav),
+                ],
+                check=True,
+            )
 
     return total_dur, seg_records
 
@@ -463,7 +469,9 @@ def run_plan(plan_path: Path) -> None:
                 print(f"  [{idx+1}/{len(job['segments'])}] ({role:9s}) {speech_dur:.2f}s ({cps} 字/秒) | {txt}", flush=True)
                 rendered_parts.append((dsp_p, speech_dur, float(seg.get("gap_after", 0.55)), role, txt))
 
-            total_dur, seg_records = assemble_overlapping_stereo(rendered_parts, out_voice, bgm_wav, out_mix)
+            total_dur, seg_records = assemble_overlapping_stereo(
+                rendered_parts, out_voice, bgm_wav, out_mix, bgm_volume=plan.get("bgm_volume"),
+            )
             if out_srt:
                 out_srt.parent.mkdir(parents=True, exist_ok=True)
                 lines = [

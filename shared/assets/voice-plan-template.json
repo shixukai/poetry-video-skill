@@ -4,6 +4,7 @@
     "  1) Recitation Edition (朗诵版): role=poem ONLY, clause-breathed slow cadence (1.45-1.95 chars/s), generous 1.2-1.9s inter-beat gaps.",
     "  2) Appreciation Edition (赏析版): Act I full-poem role=poem beats + 1.3-1.6s gap_after + Act II complete recordable narration. Follow shared/references/appreciation-script.md and put its review excerpts in the appreciation edit manifest.",
     "One job per plan file so build_episode_master.py reads jobs[0] and summary_out[0] cleanly. Beats must be contiguous 1..N.",
+    "For an audio preview, set bgm_wav and the job's out_mix_wav. Optional top-level bgm_volume sets the same under-speech level as the edition manifest.",
     "tts_text (optional) overrides the spoken text while text stays the clean caption; patch_wav (optional) injects a pre-rendered IndexTTS polyphone fix.",
     "Keys starting with _ are ignored by the scripts."
   ],

@@ -23,7 +23,8 @@ Every episode MUST synthesize **two distinct voice tracks** using the latest `sc
   - **Broadcast Soundstage:** Intimate close-mic clarity EQ (`highpass=85 Hz`, `+1.5 dB @ 3.2 kHz`) + ultra-subtle `6%` warm studio room air (`rt60=0.42 s`, `0%` concert hall echo) so she sits naturally in front of the listener while remaining distinctly separated from the vast poetic hall.
 
 ## 3. Music & Ambience
-- **BGM:** Commercial-safe `ACE-Step 1.5` minimalist classical instrumental (Guqin / Xiao / Pipa matched to the poem's mood). Manifest `bgm_volume` (default `0.17`); `build_episode_master.py` crossfade-extends short beds so the Guqin rings through the full-poem finale.
+- Use a commercial-safe `ACE-Step 1.5` instrumental with guqin, xiao or pipa to suit the poem. Both masters and optional voice-plan mixes follow the actual recitation or commentary waveform at its playback offset.
+- `bgm_volume` sets the music gain under speech (default `0.17`). The opening, long pauses and closing card can rise by `6 dB` (gain about `0.34` at the default). Music holds its level for `0.22 s` after speech, rises over `0.65 s`, and dips over the last `0.12 s` before the next spoken phrase. The [audio settings](../../shared/config/brand-tokens.json) govern both editions. Short music sources repeat with crossfaded seams through the end of the cut.
 - **Ambience:** Manifest `ambience` = `rain` | `midnight_river` | `frontier_wind` (synthesized, commercial-safe) or `null`. Set `ambience_fade_out_beat` when the soundscape should resolve at a story beat (e.g. rain stopping as the mood clears).
 - **Master targets:** `-15.5 ± 1.5 LUFS`, true peak `<= -1.5 dBTP`, `48 kHz` stereo (verified by `scripts/check_consistency.py video`).
 
