@@ -8,7 +8,7 @@ Three Codex skills cover a classical Chinese poetry episode from selection to pu
 | Production | [poetry-video-production](poetry-video-production/SKILL.md) | Recitation and appreciation masters, audio and master-synced release copy packaged with the confirmed covers |
 | Publishing | [poetry-video-publishing](poetry-video-publishing/SKILL.md) | Authorized platform submissions, release records and verified archival |
 
-Write skill instructions, UI descriptions and workflow notes in English. Preserve original Chinese verse, platform control labels, filenames and strings used by validation rules where their exact wording matters.
+Use English by default when writing or updating these skills. The [authoring language guide](AGENTS.md) covers Chinese source material, deliverables and exact labels.
 
 ## Shared resources
 

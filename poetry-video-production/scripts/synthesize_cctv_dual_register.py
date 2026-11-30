@@ -2,9 +2,9 @@
 """CCTV-grade dual-register & dual-soundstage classical Chinese poetry voice synthesizer.
 
 Implements authentic broadcast separation between:
-  - `role == "poem"` (诗词原句吟诵): chest-resonant EQ, slower poetic cadence,
+  - `role == "poem"` (verse recitation): chest-resonant EQ, slower poetic cadence,
     and wide warm stereo hall reverb (28ms pre-delay, 1.55s silky damped decay) for immersive poetic space.
-  - `role == "narration"` (人文赏析叙述): intimate close-mic center soundstage (6% small-room air, no hall),
+  - `role == "narration"` (literary commentary): intimate close-mic center soundstage (6% small-room air, no hall),
     clean intelligibility EQ, restrained natural storytelling cadence.
 
 Engines: `voice_clone_base` (production default — Qwen3-TTS Base cloned from the frozen anchors in
@@ -466,7 +466,7 @@ def run_plan(plan_path: Path) -> None:
                 sf.write(str(raw_p), arr, sr, subtype="PCM_16")
                 speech_dur = process_segment_dsp(raw_p, dsp_p, role=role)
                 cps = round(n_hz / speech_dur, 2) if speech_dur > 0 else 0.0
-                print(f"  [{idx+1}/{len(job['segments'])}] ({role:9s}) {speech_dur:.2f}s ({cps} 字/秒) | {txt}", flush=True)
+                print(f"  [{idx+1}/{len(job['segments'])}] ({role:9s}) {speech_dur:.2f}s ({cps} Hanzi/s) | {txt}", flush=True)
                 rendered_parts.append((dsp_p, speech_dur, float(seg.get("gap_after", 0.55)), role, txt))
 
             total_dur, seg_records = assemble_overlapping_stereo(

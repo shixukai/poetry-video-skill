@@ -65,10 +65,10 @@ def check_appreciation(script, review):
     narration = narration_by_beat(script)
     spoken = "".join(narration.values())
     if re.search(r"<[^<>]+>", spoken):
-        raise ValueError("赏析旁白中仍有模板占位符，请写成可以直接配音的句子。")
+        raise ValueError("Replace the placeholders in the appreciation narration with recordable sentences.")
     opening = re.split(r"(?<=[。！？!?])", spoken, maxsplit=1)[0]
     if not spoken[len(opening):].strip("”’」』 \n"):
-        raise ValueError("赏析旁白只有开场一句。请在交代处境后写出可以直接配音的诗句细读。")
+        raise ValueError("The appreciation narration contains only an opening sentence. Follow the setting with a recordable close reading of the verse.")
     if not isinstance(review, dict):
         raise ValueError("Add appreciation_review to the appreciation edit manifest: mark the opening context "
                          "and quote the finished reading of each passage (shared/references/appreciation-script.md).")
@@ -96,16 +96,16 @@ def check_appreciation(script, review):
         verse = passage.get("verse")
         source = verse_characters(verse) if isinstance(verse, str) else ""
         if not source or not poem.startswith(source, offset):
-            raise ValueError(f"赏析第 {index} 处原文与朗诵稿不符，应从「{poem[offset:offset+12]}」接续。")
+            raise ValueError(f"Passage {index} differs from the recitation. Continue from “{poem[offset:offset+12]}”.")
         beat = beat_number(passage.get("beat"))
         reading = passage.get("reading")
         if (not isinstance(reading, str) or not reading.strip() or reading.strip() not in after_bridge.get(beat, "")
                 or verse_characters(reading) in poem):
-            raise ValueError(f"赏析第 {beat} 段：请摘出旁白里讲清「{verse}」意味的原话。")
+            raise ValueError(f"For appreciation beat {beat}, quote the words in the narration that explain “{verse}”.")
         discussed.setdefault(beat, []).append(verse)
         offset += len(source)
     if offset != len(poem):
-        raise ValueError(f"赏析稿还有原文缺少对应解读，从「{poem[offset:offset+12]}」起。")
+        raise ValueError(f"The appreciation script still needs commentary on the verse starting with “{poem[offset:offset+12]}”.")
     return discussed
 
 
@@ -158,6 +158,6 @@ def check_production_appreciation(segments, manifest, manifest_dir):
         current = narration_by_beat(script)
         for beat in sorted(approved.keys() | current.keys()):
             if "".join(approved.get(beat, "").split()) != "".join(current.get(beat, "").split()):
-                raise ValueError(f"赏析第 {beat} 段与已确认的《分镜说明》不同。请使用确认稿或在预处理工作区修订该段。")
+                raise ValueError(f"Appreciation beat {beat} differs from the confirmed storyboard. Use the approved text or revise this passage in the preprocessing workspace.")
         review = json.loads(edit.read_text(encoding="utf-8-sig")).get("appreciation_review", review)
     return check_appreciation(script, review)

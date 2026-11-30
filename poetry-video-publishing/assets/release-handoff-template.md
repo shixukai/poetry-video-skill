@@ -1,7 +1,7 @@
 # Poetry Video Release & Archive Handoff Sheet
 
 ## 1. Release Bundle & Verification
-- **Episode Slug & Poem (`EPXX_诗人_篇名`)**:
+- **Episode Slug & Poem (`EPXX_<poet>_<poem_title>`)**:
 - **Edition Released (`赏析版` [default] | `朗诵版` [only if explicitly requested]) & Version**:
 - **16:9 Native Master Path & SHA-256** (`1920×1080`, `30 fps`, no 9:16 repackaging):
 - **Covers Selected (`cover_16x9_A` / `cover_16x9_B` + `cover_4x3_xiaohongshu.jpg` [4:3] + `cover_3x4_vertical.jpg` [3:4]) Paths & SHA-256**:

@@ -10,7 +10,7 @@ Every episode MUST produce a complete, visually inspected `publish_kit/` directo
 2. **Cover B (`cover_16x9_B_<slug>.jpg`, `1920×1080`)** — High-CTR emotional portrait + bold two-line hook edition for `16:9` horizontal A/B testing.
 3. **Xiaohongshu `4:3` Cover (`cover_4x3_xiaohongshu.jpg`, `1440×1080`)** — Independently composed `4:3` landscape cover for Xiaohongshu (paired with the `1920×1080` 16:9 landscape master; supports `"emotional"` and `"poetic"` layouts).
 4. **Vertical `3:4` Cover (`cover_3x4_vertical.jpg`, `1080×1440`)** — `3:4` vertical movie-poster composition for Douyin / Toutiao / WeChat Channels mobile feed slots (do NOT use `3:4` for Xiaohongshu).
-5. **Multi-Platform Copy (`publish_copy.md`)** — Ready-to-paste titles, descriptions, verified chapter timestamps, tags, and interactive pinned comment for **抖音创作者中心（抖音 / 西瓜视频 / 今日头条 / 番茄小说）** and **小红书** (plus optional **Bilibili** and **微信视频号**; YouTube is not required) — explicitly covering **both** the main **赏析版 (Appreciation Edition)** and the short-form pure **朗诵版 (Recitation Edition)** so creators can publish or pair both editions cleanly.
+5. **Multi-platform copy (`publish_copy.md`).** Prepare paste-ready Chinese titles, descriptions, verified chapters, tags and a pinned comment for both the appreciation and recitation editions. Cover Douyin Creator Center and its Xigua Video, Toutiao and Fanqie Novel destinations, plus Xiaohongshu. Include Bilibili and WeChat Channels when requested. YouTube is outside the release scope.
 
 ## Cover Design & Typography Invariants
 
@@ -23,15 +23,15 @@ Every episode MUST produce a complete, visually inspected `publish_kit/` directo
 
 ## Multi-Platform Copy Invariants (`publish_copy.md`)
 
-- **抖音创作者中心（抖音 / 西瓜视频 / 今日头条 / 番茄小说，主发布渠道）：**
-  - Separate candidate titles (`<= 30` codepoints) for **赏析版** and **朗诵版**, clearly distinguishing the two editions with searchable poem/poet anchors (warm, restrained, zero clickbait shouting).
+- **Douyin Creator Center** (primary route for Douyin, Xigua Video, Toutiao and Fanqie Novel)
+  - Write separate, searchable titles for the appreciation and recitation editions, each at most 30 code points. Use the poem or poet’s name and keep the wording warm and restrained.
   - Concise literary description (`<= 1000` codepoints including tags, zero `@` mentions) with vivid, non-spoiling opening lines 1–2, full original poem/ci, core tags (`#古诗词` etc.), and one copy-ready interactive **pinned comment (`置顶评论`)** inviting personal resonance or next-poem requests.
   - **Resolution honesty:** never claim `4K` in titles or descriptions when the rendered master is `1080p`.
-- **Bilibili（可选）：**
+- **Bilibili** (optional)
   - 3–5 candidate titles covering narrative storytelling, emotional resonance, and classic collection angles.
   - Recommended category (e.g. `人文历史 → 文学 / 古诗词`), concise description, full original poem/ci, 8–10 tags, and one interactive pinned comment.
   - Exact chapter table (`00:00`, opening recitation start, each story/appreciation beat, closing full-poem showcase card) computed from the episode's actual `voice_summary.json` + `voice_offset_s` (and `finale_start`) — never guessed.
-- **小红书 / 微信视频号（可选）：**
+- **Xiaohongshu and WeChat Channels** (optional)
   - 3 short hook titles, restrained literary body copy (matching the episode's emotional arc without exam jargon), and clean hashtags.
 - **Script parity:** historical dates, place names, and poet age in `publish_copy.md` MUST match the narrated episode script verbatim. YouTube copy is not required.
 

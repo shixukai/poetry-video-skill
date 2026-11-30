@@ -223,7 +223,7 @@ def prepare_image_job(
                     if bench not in seen_bench:
                         check_anchor_hygiene(bench, f"{cid} char_style_anchor", require_min_width=True, reject_board_hash=reject_hash)
                         seen_bench.add(bench)
-                        title = "频道女性3D动画母版 (FEMALE BENCHMARK)" if is_female_character(cid, bible) and bench != char_anchor.resolve() else "频道3D动画标准母版 (STYLE BENCHMARK)"
+                        title = "Female 3D animation benchmark" if is_female_character(cid, bible) and bench != char_anchor.resolve() else "Channel 3D animation benchmark"
                         style_benchmarks.append((bench, title))
                 cast_entries: list[tuple[Path, str]] = list(style_benchmarks)
                 for cid in characters:
@@ -231,7 +231,7 @@ def prepare_image_job(
                     sheet = continuity.character_sheet_for(cid, bible, bible_path, fallback, state)
                     require(sheet and sheet.is_file(), f"{shot_key}: missing approved character sheet for {cid}/{state}")
                     label = (bible["characters"].get(cid) or {}).get("label", cid)
-                    cast_entries.append((sheet.resolve(), f"角色设定 {cid} ({label})"))
+                    cast_entries.append((sheet.resolve(), f"Cast sheet {cid} ({label})"))
 
                 item_refs = [
                     (p.resolve(), "the approved recurring object sheet")

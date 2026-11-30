@@ -1,9 +1,10 @@
 {
   "_notes": [
     "Every episode requires TWO voice plans run through poetry-video-production/scripts/synthesize_cctv_dual_register.py --plan:",
-    "  1) Recitation Edition (朗诵版): role=poem ONLY, clause-breathed slow cadence (1.45-1.95 chars/s), generous 1.2-1.9s inter-beat gaps.",
-    "  2) Appreciation Edition (赏析版): Act I full-poem role=poem beats + 1.3-1.6s gap_after + Act II complete recordable narration. Follow shared/references/appreciation-script.md and put its review excerpts in the appreciation edit manifest.",
+    "  1) Recitation Edition: role=poem ONLY, clause-breathed slow cadence (1.45-1.95 chars/s), generous 1.2-1.9s inter-beat gaps.",
+    "  2) Appreciation Edition: Act I full-poem role=poem beats + 1.3-1.6s gap_after + Act II complete recordable narration. Follow shared/references/appreciation-script.md and put its review excerpts in the appreciation edit manifest.",
     "One job per plan file so build_episode_master.py reads jobs[0] and summary_out[0] cleanly. Beats must be contiguous 1..N.",
+    "Replace the directions in text and tts_text with the original Chinese verse or finished Mandarin narration before synthesis.",
     "For an audio preview, set bgm_wav and the job's out_mix_wav. Optional top-level bgm_volume sets the same under-speech level as the edition manifest.",
     "tts_text (optional) overrides the spoken text while text stays the clean caption; patch_wav (optional) injects a pre-rendered IndexTTS polyphone fix.",
     "Keys starting with _ are ignored by the scripts."
@@ -20,11 +21,11 @@
       "out_srt": "<episode_dir>/audio/captions.srt",
       "segments_dir": "<episode_dir>/audio/segments",
       "segments": [
-        { "beat": 1, "role": "poem", "text": "<首句，次句。>", "gap_after": 1.10 },
-        { "beat": 2, "role": "poem", "text": "<第三句，第四句。>", "gap_after": 1.50 },
-        { "beat": 3, "role": "narration", "text": "<点明作者、可考年代与作诗处境的口播首句。>", "gap_after": 0.60 },
-        { "beat": 3, "role": "narration", "text": "<从原句里的字词和动作说出人物的处境。>", "tts_text": "<可选：为 TTS 调整读音的文本>", "gap_after": 0.80 },
-        { "beat": 4, "role": "narration", "text": "<说清后文的意象怎样回应前文，把听众带回结句。>", "patch_wav": "<episode_dir>/audio/patches/beat4_fix.wav", "gap_after": 0.80 }
+        { "beat": 1, "role": "poem", "text": "<first and second lines in the original Chinese, with punctuation>", "gap_after": 1.10 },
+        { "beat": 2, "role": "poem", "text": "<third and fourth lines in the original Chinese, with punctuation>", "gap_after": 1.50 },
+        { "beat": 3, "role": "narration", "text": "<Mandarin opening sentence naming the poet, the documented period and the circumstances of composition>", "gap_after": 0.60 },
+        { "beat": 3, "role": "narration", "text": "<Mandarin commentary showing the person's situation through the words and actions in the verse>", "tts_text": "<optional Mandarin text with pronunciation adjustments for TTS>", "gap_after": 0.80 },
+        { "beat": 4, "role": "narration", "text": "<Mandarin commentary tracing how the later image echoes an earlier one and leads back to the closing line>", "patch_wav": "<episode_dir>/audio/patches/beat4_fix.wav", "gap_after": 0.80 }
       ]
     }
   ]

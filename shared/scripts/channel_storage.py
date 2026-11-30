@@ -25,15 +25,15 @@ DELIVERY_DIRS = (ROOT, *(AREAS[key][0] for key in ("review_dir", "publish_dir", 
 BUILTIN_REJECTED_LEGACY_ANCHORS = {
     "b69c297cdbc2366e5ce98613b0694bb6007bdfe931e3be9bf19b71232a9d6e90": {
         "name": "legacy_ep05_libai_472px_thumbnail",
-        "reason": "淘汰的 472x265 EP05 半写实 7.5 头身 CG 缩略图，禁止用作人物画风母图。",
+        "reason": "Retired 472x265 EP05 semi-realistic CG thumbnail with a 7.5-head figure. Exclude it from character references.",
     },
     "b8d6da895cc9abc3896aa4b0a92740c6dcd4a0f3d26a306905232bff3214cb0a": {
         "name": "legacy_ep05_libai_1080p_sheet",
-        "reason": "淘汰的 EP05 偏写实 7.5 头身仙侠 CG 三视图，禁止用作频道人物画风母图。",
+        "reason": "Retired EP05 xianxia CG turnaround with a semi-realistic 7.5-head figure. Exclude it from channel character references.",
     },
     "a5f5eedb0390188cfb8fb46956e83fd1214348034e2c3058e95e99b97d0d181b": {
         "name": "legacy_macro_bamboo_style_anchor",
-        "reason": "淘汰的近似照片微距雨竹图，易将人物材质反拉向 UE5 写实 PBR；请改用频道权威无人场景母图。",
+        "reason": "The photorealistic rain-on-bamboo close-up biases character materials toward realistic UE5 rendering. Use the approved unoccupied scenery reference.",
     },
 }
 
@@ -127,7 +127,7 @@ def resolve_channel_anchors(storage: dict[str, Any] | None = None) -> dict[str, 
                 if isinstance(digest, str) and digest.strip():
                     rejected[digest.strip().lower()] = {
                         "name": str(item.get("name") or "legacy_anchor"),
-                        "reason": str(item.get("reason") or "淘汰旧母图"),
+                        "reason": str(item.get("reason") or "Retired channel reference"),
                     }
             for key, default_name in (
                 ("char_style_anchor", "char_style_anchor.jpg"),

@@ -110,9 +110,9 @@ class StoryboardTests(unittest.TestCase):
         self.assertIn("**赏析所据原句**　应怜屐齿印苍苔，小扣柴扉久不开。", (self.episode / "分镜说明.md").read_text("utf-8"))
 
         segments[-1]["text"] = "这是门外人的猜想。"
-        rejected("只有开场一句")
+        rejected("only an opening sentence")
         segments[-1]["text"] = OPENING + "叩门无人应，门外有青苔。"
-        rejected("请摘出旁白")
+        rejected("quote the words in the narration")
         segments[-1]["text"] = OPENING + READING
         review["opening"]["when"] = "某年三月"
         rejected("opening.when")
@@ -120,7 +120,7 @@ class StoryboardTests(unittest.TestCase):
         review["passages"][0]["verse"] = "应怜屐齿印苍苔"
         rejected("小扣柴扉久不开")
         review["passages"][0]["beat"] = 1
-        rejected("第 1 段")
+        rejected("appreciation beat 1")
 
     def test_legacy_spoken_blocks_support_local_review_without_changing_the_package(self):
         voice_path = self.episode / "appreciation-text.json"
@@ -150,7 +150,7 @@ class StoryboardTests(unittest.TestCase):
         self.assertEqual(board.read_text("utf-8"), old_text)
         plan["jobs"][0]["segments"][-1]["beat"] = 2
         put(voice_path, plan)
-        self.assertIn("第 2 段与已确认", self.production_script_check(manifest_path, expected=1)["detail"])
+        self.assertIn("Appreciation beat 2 differs from the confirmed storyboard", self.production_script_check(manifest_path, expected=1)["detail"])
 
     def test_plan_writes_both_editions_before_images_and_supports_old_specs(self):
         plan = self.cli("plan")
@@ -260,7 +260,7 @@ class StoryboardTests(unittest.TestCase):
         spec["char_style_source"] = good_source
         spec["char_style_anchor"] = "anchor.png"
         put(self.episode / "spec.json", spec)
-        self.assertIn("无人场景", self.cli("character-style", expected=2)["detail"])
+        self.assertIn("unoccupied scenery reference", self.cli("character-style", expected=2)["detail"])
         spec["char_style_anchor"] = "benchmark.png"
         spec["shots"][1]["use_char"] = False
         put(self.episode / "spec.json", spec)
@@ -310,7 +310,7 @@ class StoryboardTests(unittest.TestCase):
         # Over-realistic 7.5-head body ratio is blocked mathematically even with pass prose.
         proof["rows"]["sheet/friend/default"].update(sheet_reading, body_height_px=900)
         put(record, proof)
-        self.assertIn("头身比", self.cli("character-style", expected=2, extra=("--check",))["detail"])
+        self.assertIn("body-to-head ratio", self.cli("character-style", expected=2, extra=("--check",))["detail"])
         proof["rows"]["sheet/friend/default"].update(sheet_reading)
         put(record, proof)
         # Before creator confirmation, --check pauses with awaiting_creator_confirmation (exit code 1).
@@ -394,14 +394,14 @@ class StoryboardTests(unittest.TestCase):
         Image.new("RGB", (472, 265), "beige").save(tiny)
         spec["char_style_anchor"] = "tiny_anchor.jpg"
         put(self.episode / "spec.json", spec)
-        self.assertIn("分辨率过低", self.cli("image-job", expected=2, extra=(
+        self.assertIn("is too small", self.cli("image-job", expected=2, extra=(
             "--kind", "sheet", "--character", "poet", "--prompt", "中年唐代诗人三视图，平底布鞋。",
         ))["detail"])
 
         # Reject blacklisted legacy anchor hash
         spec["char_style_anchor"] = str(poisoned)
         put(self.episode / "spec.json", spec)
-        self.assertIn("已淘汰的旧母图", self.cli("image-job", expected=2, extra=(
+        self.assertIn("uses the retired reference", self.cli("image-job", expected=2, extra=(
             "--kind", "sheet", "--character", "poet", "--prompt", "中年唐代诗人三视图，平底布鞋。",
         ))["detail"])
 
@@ -775,8 +775,8 @@ class StoryboardTests(unittest.TestCase):
         self.assertIn("synthesized voice summary", plan_clips().stderr)
         segments[-1]["text"] += "此处又添了一句。"
         put(voice_path, plan)
-        self.assertIn("第 2 段与已确认", self.production_script_check(production_manifest, expected=1)["detail"])
-        self.assertIn("第 2 段与已确认", plan_clips().stderr)
+        self.assertIn("Appreciation beat 2 differs from the confirmed storyboard", self.production_script_check(production_manifest, expected=1)["detail"])
+        self.assertIn("Appreciation beat 2 differs from the confirmed storyboard", plan_clips().stderr)
 
     def test_unconfirmed_or_changed_preview_leaves_shared_root_empty(self):
         self.review_fixture(master=True)

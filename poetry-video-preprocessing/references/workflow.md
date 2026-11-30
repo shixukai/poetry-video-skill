@@ -10,7 +10,7 @@
 | `POETRY_VIDEO_PREPROCESS_WORK_DIR` | Absolute **local** work root. A bare episode name opens `<work root>/<episode>/`. Without it the work root is `./work/poetry-previews/`. It must lie outside the preprocessing folder. |
 | `POETRY_VIDEO_PREPROCESS_DIR` (or `<POETRY_VIDEO_DELIVERY_ROOT>/预处理`) | Shared preprocessing folder. Read for duplicate checks, `verify --delivered` and `audit`; written only by a confirmed `deliver`. |
 
-Name the episode `<作者>_<诗题>[_<副题>]`, the `episode_slug` from the [shared standards](../../shared/references/episode-standards.md). `dedup` reports it as `standard_name`; `deliver` always uses it for the destination folder, whatever the local folder is called. An absolute path also opens an existing local workspace directly.
+Name the episode `<author>_<poem_title>[_<subtitle>]`, the `episode_slug` from the [shared standards](../../shared/references/episode-standards.md). `dedup` reports it as `standard_name`; `deliver` always uses it for the destination folder, whatever the local folder is called. An absolute path also opens an existing local workspace directly.
 
 ## 1. Duplicate check
 
@@ -55,7 +55,7 @@ After a clear check, `init` writes `E/preprocess.json` with the checked author a
 - Write the full narration in the appreciation voice plan, then complete `appreciation_review` in the appreciation edit manifest using the [shared writing and read-through standard](../../shared/references/appreciation-script.md). Run `plan` before drawing. It matches those excerpts to the actual narration and original verse and checks script order, shot coverage, wording, continuity, footwear and visual style.
 - Each edition's final storyboard entry prints the title, author and complete on-screen poem from the poem-role segments. This display has no additional voice beat. When the manifest supplies `full_poem_finale.columns`, their characters and order must match those segments. Both editions share the same card specification, including when their closing shots differ.
 
-## 4. 分镜说明
+## 4. Creator storyboard
 
 ```text
 python <K>/scripts/preprocess.py plan <episode>
@@ -90,9 +90,9 @@ For a poem or commentary shot, put an exact phrase from its own voice beat in `s
 
 Store hosted-engine originals in `E/originals/`, logged prompts in `E/prompts/`, references in `E/refs/` and 1920 × 1080 PNGs in `E/frames/<key>/first.png` and `last.png`. Preserve the original when conforming to the episode size.
 
-### 统一出图作业打包（`image-job`）
+### Image jobs
 
-托管 `image_gen`、Qwen 与手工生图统一通过 `preprocess.py image-job` 准备参考图与提示词，禁止手写一次性脚本跳过参考图装配或批量门禁：
+Use `preprocess.py image-job` to assemble the references and prompt for every hosted `image_gen`, Qwen or manual generation job. The same reference and batch checks apply to each route.
 
 ```text
 python <K>/scripts/preprocess.py image-job <episode> --kind sheet --character <cid> --prompt-file <p.txt>
@@ -101,28 +101,28 @@ python <K>/scripts/preprocess.py image-job <episode> --kind pilot --shot <sample
 python <K>/scripts/preprocess.py image-job <episode> --kind frame --shot <key> --side <first|last> [--prev <prev_key/side>] --prompt-file <p.txt>
 ```
 
-- **自动母图卫生拦截**：自动拦截已拉黑的旧版 `472×265` EP05 半写实缩略图、EP05 1080p CG 三视图、近似实拍雨竹图、审片专用反例板，以及任何宽度小于 `1024 px` 的低清人物母图。
-- **自动参考槽位排序与拼板**：`--kind sheet` 强制把 `char_style_anchor`（若角色在 `continuity_bible.json` 标 `"gender": "female"` 则自动切换 `char_style_anchor_female`）放在第 1 槽位；`--kind pilot` 和 `--kind frame` 的每个有人物镜头（含尾帧）都强制携带人物风格母版与角色设定表，当参考数超过 `--max-refs`（默认 4）时自动拼接带标签的人物风格板 `refs/_cast_boards/`。
-- **自动提示词前缀与门禁**：有人物任务默认自动注入 `CHAR_STYLE_PREFIX` 并运行 `style-prompt --character` 与 `footwear` 校验，把最终提示词与参考哈希写入 `E/prompts/<name>.txt` 和 `.json`；**任何非试帧人物镜头在 `character-style --confirm-pilot` 完成前都会被硬拦截。**
+- **Reference checks.** The command rejects the retired 472 × 265 EP05 semi-realistic thumbnail, the EP05 1080p CG turnaround, the photorealistic rain-on-bamboo image, the review-only rejection board and character style references under 1024 px wide.
+- **Reference order.** `--kind sheet` puts `char_style_anchor` in slot 1. A character with `"gender": "female"` in `continuity_bible.json` uses `char_style_anchor_female`. Every occupied `--kind pilot` or `--kind frame` job includes the style reference and cast sheet, including ending frames. Above `--max-refs` (default 4), the command combines them into labeled boards in `refs/_cast_boards/`.
+- **Prompts and approval.** Character jobs add `CHAR_STYLE_PREFIX` and run `style-prompt --character` and `footwear`. The final prompt and reference hashes are saved in `E/prompts/<name>.txt` and `.json`. `character-style --confirm-pilot` unlocks subsequent character frames.
 
-### 人物试帧
+### Character pilot
 
-`init` 会从 `_channel_anchors/` 自动同步权威母图到 `refs/style_anchor.jpg`、`refs/char_style_anchor.jpg`（辛弃疾标准母版）与 `refs/char_style_anchor_female.jpg`（EP04 女性标准母版）。在 `keyframes_spec.json` 填好 `char_style_anchor`、`char_style_source`（有女性角色时一并填 `char_style_anchor_female` 并在 `continuity_bible.json` 为该角色加 `"gender": "female"`）。无人风景只供环境参考。本集刚生成的人物、被退回的预览和被拉黑的旧母图不能充当基准。
+`init` copies the approved references from `_channel_anchors/` to `refs/style_anchor.jpg`, `refs/char_style_anchor.jpg` (Xin Qiji) and `refs/char_style_anchor_female.jpg` (EP04 female reference). In `keyframes_spec.json`, set `char_style_anchor` and `char_style_source`. For a female character, also set `char_style_anchor_female` and mark her `"gender": "female"` in `continuity_bible.json`. Use the unoccupied landscape for setting only. Exclude newly generated episode characters, rejected previews and retired references from the benchmarks.
 
-用 `character_style_sample` 选定一镜，通过 `image-job --kind pilot` 在 `frames/<该镜>/first.png` 制作本集实际灯光下的近景或中近景。正面或四分之三侧面应能看清眼眶、鼻颊和发际。全片只有背影或手部时，可单列 `reference_only: true` 的人物试镜，沿用正片布光。在 `character_style_face_box` 填写这张 PNG 上的 `[左, 上, 右, 下]` 像素坐标，框住脸与发际。
+Select a shot in `character_style_sample`. Use `image-job --kind pilot` to generate `frames/<key>/first.png` in the episode’s lighting, in close-up or medium close-up. Show the eye sockets, nose, cheeks and hairline in front or three-quarter view. If the finished film shows only backs or hands, add a `reference_only: true` pilot under the same lighting. Set `character_style_face_box` to `[left, top, right, bottom]` in pixels on that PNG, enclosing the face and hairline.
 
 ```text
 python <K>/scripts/preprocess.py character-style <episode>
 python <K>/scripts/preprocess.py character-style <episode> --check
-# 向创作者展示三栏对照页与原像素脸裁切，收到明确画风确认后：
-python <K>/scripts/preprocess.py character-style <episode> --confirm-pilot --note "创作者确认人物3D动画画风"
+# After showing the three-panel comparison and native-resolution face crop and receiving explicit approval
+python <K>/scripts/preprocess.py character-style <episode> --confirm-pilot --note "Creator approved the 3D animated character style in the pilot"
 ```
 
-第一条命令生成 `qa/preprocess/character_style.json`、**三栏对照页（`频道真动画母图 | 本次生成图/原像素脸裁切 | 禁止的CG写实反例`）** 和原像素脸部裁切。打开原图逐个检查 `sheet/<角色>/<状态>` 和 `sample/<镜头>`：
-- 在 `shape` 记下眉眼大小与立体眼睑、鼻颊大面、头身剪影的可见特征，在 `surface` 记下脸颊哑光受光与发须成块分组的实际表现；
-- 在 `closer_to` 填写对照判断——只有明确更接近左侧真动画母图才填 `"channel_animation_anchor"`（若接近右侧 CG 反例必须返工）；
-- 对每个 `sheet/*` 角色设定页，实测全身站姿的像素高度并填写正整数 `head_height_px`（下巴至头顶，不含高冠发髻）和 `body_height_px`（头顶至鞋底），脚本自动校验头身比须在 **`4.8–6.6` 头身**（目标 `5.5–6.4` 头身；超过 `6.6` 头身视为写实 CG 漂移自动 `fail`）；
-- 自审与头身比检查通过后，`character-style --check` 会返回 `awaiting_creator_confirmation` 并暂停批量出图；向创作者展示对照页与原像素脸裁切，获明确确认后运行 `--confirm-pilot`（写入绑定当前设定图与试帧哈希的确认签章），`--check` 返回 `passed` 方可展开其余人物镜头批量生成。任何设定图或试帧改动都会自动令旧确认失效。
+The first command writes `qa/preprocess/character_style.json`, the native-resolution face crop and a three-panel sheet comparing the channel’s animation reference, the generated image or face crop, and the rejected realistic CG example. Open the originals for every `sheet/<character>/<state>` and `sample/<shot>`.
+- In `shape`, describe the brows and eyes, the volume of the eyelids, the nose and cheek planes, and the head and body silhouette. In `surface`, record how light falls on the matte cheek and how the hair and beard are grouped.
+- Set `closer_to` to `"channel_animation_anchor"` only when the result is visibly closer to the approved reference on the left. Rework a result that resembles the CG example on the right.
+- For each `sheet/*`, measure the standing figure. Enter positive integers for `head_height_px` (chin to crown, excluding tall headwear or a topknot) and `body_height_px` (crown to soles). The accepted body-to-head ratio is **4.8–6.6**, with a target of **5.5–6.4**. Values above 6.6 fail the proportion check.
+- After visual and proportion checks pass, `character-style --check` returns `awaiting_creator_confirmation`. Show the creator the board and face crop. Once they explicitly approve, `--confirm-pilot` records a receipt bound to the current sheet and pilot hashes. Batch generation starts when `--check` returns `passed`. Changing either image invalidates the confirmation.
 
 ### Closing card
 

@@ -19,7 +19,7 @@
     }
   },
   "status": "golden_master_locked",
-  "channel_aesthetic": "Light Chaser Theatrical 3D Guofeng Animation (追光院线级3D新国风动画 · 《长安三万里 / 白蛇：浮生》质感)",
+  "channel_aesthetic": "Light Chaser Theatrical 3D Guofeng Animation, drawing on 《长安三万里》 and 《白蛇：浮生》",
   "active_route": "colab_highspec_qwen21_ltx23_hyperframes",
   "character_consistency": {
     "character_free_style_anchor_required": true,

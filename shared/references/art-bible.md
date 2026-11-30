@@ -3,25 +3,25 @@
 Command examples use the repository root as their working directory.
 
 ## Core Visual Signature
-- **Style:** High-budget Chinese theatrical 3D animated feature film aesthetic (`追光院线级 3D 新国风动画风 · 《长安三万里 / 白蛇：浮生》电影质感`, with **EP04《青玉案·元夕》辛弃疾三视图** locked as the channel's official character sculpting benchmark).
+- **Style.** Use the channel’s Light Chaser theatrical 3D Guofeng look, with 《长安三万里》 and 《白蛇：浮生》 as film references. The approved character sculpt is the EP04 Xin Qiji turnaround from 《青玉案·元夕》.
 - **Look & Materials (Characters vs. Scenery separated cleanly):**
   - **Characters:** Pixar / Light Chaser theatrical 3D animated sculpting with clean warm matte porcelain-clay skin (continuous soft 3D volume, zero pores or plastic gloss), simplified broad cloth drapery with matte woven softness (never hyper-detailed realistic fabric noise), and hair/beard built from smooth solid grouped 3D locks.
   - **Scenery & Atmosphere:** Soft painterly-3D theatrical animated landscapes anchored on the channel's character-free Jiangnan mist & pavilion `style_anchor.jpg` — volumetric haze, layered mineral-jade mountains, soft overcast / twilight / golden-hour daylight, shallow cinema depth of field, and clean ivory-mineral color harmony. **Never** use photorealistic macro foliage or water-droplet close-ups as a channel style anchor, as they pull character skin and cloth toward UE5 game CG.
 - **Stylized 3D Character Sculpting Standard (Anti-CG & Anti-2D Lock):**
-  - 每位诗人、配角和群像中的人物都必须对齐频道权威母图库（`POETRY_VIDEO_ANCHOR_DIR` 或 `<POETRY_VIDEO_DELIVERY_ROOT>/_channel_anchors/`）中的**辛弃疾标准人物母版（`char_style_anchor.jpg`，2048×1152）**。模型提示词用可执行的 3D 雕刻造型语言描述可见形体与受光，同时锁住**既不滑向写实游戏 CG、也不塌缩成 2D 扁平插画**的中间甜点区：
+  - Match poets, supporting characters and figures in a crowd to the approved channel references in `POETRY_VIDEO_ANCHOR_DIR` or `<POETRY_VIDEO_DELIVERY_ROOT>/_channel_anchors/`. The general character benchmark is the Xin Qiji turnaround (`char_style_anchor.jpg`, 2048 × 1152). In model prompts, describe visible sculpted shapes and how light moves across them.
     - **Proportions:** **`5.8–6.3`-head** stylized animated feature silhouette (measured full-body ratio strictly **`<= 6.6` heads**; slightly larger head and expressive hands than human anatomy; never `7.0–8.0`-head realistic actor or Xianxia game proportions).
     - **Facial Planes & Eyes:** Smooth, simplified, softly rounded **3D sculptural volumes** with clean brow/cheek/nose geometry and **noticeably enlarged expressive animated eyes** whose thick sculpted eyelids wrap clearly around spherical eyeballs (never narrow live-action eye sockets, sharp cheekbone hollows, or realistic skin creases).
     - **Skin and Hair:** Clean warm matte porcelain-clay animated skin with continuous soft 3D tonal roll-off across cheeks and nose, and hair/beard constructed as **a few smooth, solid, grouped 3D sculpted locks/clumps**. A close-up fails immediately when pores, waxy specular glare, fine stubble, equally spaced hair grooves, or individual strands appear — even under warm candlelight or moonlight.
-    - **三维体积验收（防 2D 扁平化）：** 用角色侧面核对鼻尖、上唇和下颌的前后立体穿插，再看试帧中眼睑如何包住眼球、环境光如何连续转过颧颊并留下柔和接触阴影。若五官退化成硬边平涂色块或纸片插画感，同样退回重画。
+    - **Check depth in profile.** Look at how far the nose tip, upper lip and chin project. In the pilot, check that the eyelids wrap around the eyeballs and that light rolls across the cheeks into soft contact shadows. Redraw faces that break into hard-edged flat fills or look like paper cutouts.
   - **Hosted `image_gen` (Codex) & Qwen Positive Prompt Formula:**
     - At Qwen `cfg = 1.0` and in hosted `image_gen`, negated realism words can still bias the generation. Always use positive 3D animation maquette language, and keep strong 3D animated anchors (`Pixar / Light Chaser theatrical stylized 3D animated feature film character`, `5.8–6.3 head stylized animated proportions`, `noticeably enlarged expressive animated eyes with thick sculpted lids`, `hair and beard sculpted as smooth solid grouped 3D locks`, `clean warm matte porcelain-clay skin with continuous soft 3D volume`).
     - Run `python poetry-video-production/scripts/check_consistency.py style-prompt --character <prompt.txt>` (or prepare every job through `poetry-video-preprocessing/scripts/preprocess.py image-job`) on every cast sheet and every occupied frame.
 - **STRICTLY BANNED:**
-  - Live-action real-world photography (`不要实拍`).
-  - **Semi-realistic 3D video-game CG (`Unreal Engine / UE5 MetaHuman / 仙侠古装网游 CG 脸`), `7.0–8.0`-head realistic human anatomy, photorealistic skin pores/wrinkles, narrow live-action eyes, and realistic individual beard/hair strands (`坚决杜绝偏写实游戏 CG 人物画风漂移`).**
+  - Live-action photography.
+  - Semi-realistic game characters, including Unreal Engine / UE5 MetaHuman and xianxia game faces. Reject realistic 7–8-head anatomy, skin pores or wrinkles, narrow live-action eyes and individually rendered beard or hair strands.
   - Legacy poisoned anchors: the low-res `472×265` EP05 young Li Bai thumbnail, the `1920×1080` EP05 semi-realistic Li Bai sheet, and the photorealistic macro rainy bamboo close-up (`kf07a_rain_bamboo_leaves.jpg`) are permanently blacklisted in `_channel_anchors/anchors.json`.
-  - Greasy dark teal-and-orange RPG concept-art filters, glowing neon rim-light halos, over-saturated AI digital painting (`坚决杜绝油腻厚涂AI概念图味`).
-  - Flat 2D ink-line / flat-gouache / cel-shaded illustration (`扁平平涂插画 / 连环画线稿风`), dated yellowed dry parchment scrolls, or mixing 2D shots with 3D theatrical shots inside the same episode.
+  - Greasy, thickly painted RPG concept art, dark teal-and-orange filters, neon rim lighting and oversaturated digital painting.
+  - Flat ink-line, flat gouache and cel-shaded illustration, line-drawn comic panels, aged yellow parchment, and cuts that mix 2D illustration with the episode’s theatrical 3D imagery.
 
 ## High-Spec Cloud Compute Profile (`Colab Pro+ 96GB G4 / 80GB H100 / A100` — Primary Engine)
 When running on **Google Colab Pro+ high-VRAM GPUs (`G4 96GB` preferred, fallback `H100 80GB` / `A100 80GB`)**, ALWAYS exploit the full 80–96 GB VRAM headroom with **uncompressed full-precision models and studio sampling parameters** — NEVER use low-bit quantized local presets on cloud GPUs:

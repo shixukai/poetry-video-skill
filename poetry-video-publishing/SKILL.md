@@ -1,6 +1,6 @@
 ---
 name: poetry-video-publishing
-description: Prepare and submit authorized releases of finished classical Chinese poetry videos (古诗词赏析版与朗诵版, 16:9 native masters) to Douyin Creator Center (with native cross-posts to Xigua Video, Toutiao, and Fanqie Novel), standalone Toutiao backfills, and Xiaohongshu (16:9 video + 4:3 cover handoff), manage verified post-publish archival (待发布 → 已发布), and run post-publish platform data retrospectives. Excludes YouTube. Do not use for poem selection, scripting, voice synthesis, keyframe/I2V generation, or video rendering.
+description: Prepare and submit authorized releases of finished classical Chinese poetry videos (appreciation and recitation editions, native 16:9 masters) to Douyin Creator Center (with native cross-posts to Xigua Video, Toutiao, and Fanqie Novel), standalone Toutiao backfills, and Xiaohongshu (16:9 video + 4:3 cover handoff), manage verified archiving from the publish queue, and review post-publication performance. Excludes YouTube. Do not use for poem selection, scripting, voice synthesis, keyframe or I2V generation, or video rendering.
 ---
 
 # Classical Chinese Poetry Video Publishing
@@ -20,13 +20,13 @@ Before preparing a release, run `python -X utf8 "<skill_dir>/scripts/publishing_
 - **Explicit platform boundary:** Publish ONLY to authorized domestic destinations covered below (**Douyin Creator Center** with native cross-posts `西瓜视频` / `今日头条` / `番茄小说`, **standalone Toutiao backfill**, and **Xiaohongshu**). **Do NOT publish to YouTube** or prepare YouTube Studio submissions.
 - **Direct release of an existing finished file:** When the user names an existing finished `16:9` video file for authorized publication, apply Section 2 pre-publish checks and Section 3 submission rules directly without re-running production gates. For a destination-only backfill of an already-published edition, use Section 3.2.
 - **Production-managed release (`$POETRY_VIDEO_PUBLISH_DIR/<slug>/`):** Expect approved episode folders promoted via `poetry-video-production` containing `1920×1080` `30 fps` `16:9` masters (`<slug>_赏析版_master.mp4` and `<slug>_朗诵版_master.mp4`, or a single approved master), `publish_kit/` (`cover_16x9_A_*.jpg`, `cover_16x9_B_*.jpg`, `cover_4x3_xiaohongshu.jpg`, `cover_3x4_vertical.jpg`, `publish_copy.md`), and `delivery_receipt.json` with SHA-256. Do not publish directly from `$POETRY_VIDEO_REVIEW_DIR` (`待评审`) unless the creator explicitly authorizes overriding review.
-- **Authorization & duplicate guard:** Verify existing specific authorization covers the exact account, episode, edition (defaults to **`赏析版`** unless `朗诵版` is explicitly requested), file version, and destinations (reuse still-valid authorization). Check `$POETRY_VIDEO_ARCHIVE_DIR/已发布诗词索引.md` (via `scripts/archive_episode.py check-duplicate`), local release records, or user-supplied evidence for duplicate/pending submissions before uploading.
+- **Authorization & duplicate guard:** Verify existing specific authorization covers the exact account, episode, edition (defaults to the appreciation edition unless recitation is explicitly requested), file version, and destinations (reuse still-valid authorization). Check `$POETRY_VIDEO_ARCHIVE_DIR/已发布诗词索引.md` (via `scripts/archive_episode.py check-duplicate`), local release records, or user-supplied evidence for duplicate/pending submissions before uploading.
 - **Public copy hygiene, literary restraint & off-video engagement CTA (mandatory):**
   - Keep title (`<= 30` codepoints), description + tags (`<= 1000` codepoints, zero `@` friend mentions), and pinned comments strictly audience-focused and restrained in literary tone.
   - **Brand & technical hygiene:** Strip third-party animation studio or style-benchmark names (`追光`, `Light Chaser`, `Pixar`, `Ghibli`, `Disney`), software/model/render credits, and exam-style jargon (`诗眼`, `颈联`, `以动衬静`, `表现了作者`) from public copy; use platform AI disclosure controls instead.
   - **Resolution & script parity:** Never claim `4K` when the rendered master is `1080p`. Historical dates, place names, and poet age in public copy must match the narrated episode verbatim.
   - **Opening lines (lines 1–2):** Mobile players overlay the first two lines of the description over the playing video. Open with vivid poetic atmosphere or the poet's real human moment rather than dry textbook summaries or spoiling the closing emotional turn.
-  - **Off-video engagement CTA (`置顶评论`):** Because the video itself ends cleanly on the full-poem calligraphy closing card with zero verbal subscribe-begging or tail questions, **every public release MUST package one ready-to-use pinned comment (`置顶评论`)** (and optional closing line below line 2 of the description) using one natural move:
+  - **Off-video audience prompt:** Because the video itself ends cleanly on the full-poem calligraphy closing card with zero verbal subscribe-begging or tail questions, **every public release MUST package one ready-to-use pinned comment (`置顶评论`)** (and optional closing line below line 2 of the description) using one natural move:
     1. **Personal resonance prompt:** invite viewers to recall a lived moment tied to a key verse (`你是在哪一个瞬间，突然读懂了这句「……」？评论区聊聊`),
     2. **Next-poem request:** invite viewers to nominate the next poet or poem (`下一期想听哪一首古诗词，欢迎在评论区点题`), or
     3. **Full-poem closing card tip:** gently note that the full vertical poem card sits at the end for saving/screenshots (strictly in copy/pinned comment, never spoken over the ending).
@@ -35,9 +35,9 @@ Before preparing a release, run `python -X utf8 "<skill_dir>/scripts/publishing_
 ## 2. Video format routing, dual editions & pre-publish checks
 
 - **Native `16:9` everywhere (NO `9:16` repackaging):** Hand off the accepted **`1920×1080` `30 fps` `16:9` landscape master** directly across Douyin Creator Center (`抖音` / `西瓜视频` / `今日头条` / `番茄小说`), standalone Toutiao backfills, and **Xiaohongshu (`小红书`)**. Do NOT re-encode or wrap into a `9:16` dark-band video; the master's edge-to-edge 3D Guofeng framing, sky calligraphy, pinned-verse rail, and full-poem closing card are authored for native `16:9` playback.
-- **Dual-edition routing (default = `赏析版`):**
-  - **赏析版 (`<slug>_赏析版_master.mp4`, default primary release ~2–4 min):** Uninterrupted full-poem opening recitation + warm storytelling appreciation + closing full-poem card. **Default to `赏析版` whenever the creator authorizes publishing an episode without specifying an edition.**
-  - **朗诵版 (`<slug>_朗诵版_master.mp4`, optional pure poetic short ~30–60 s):** Pure full-poem recitation across iconic shots + closing full-poem card. Publish **only when explicitly requested** by the creator.
+- **Edition selection**
+  - **Appreciation edition** (`<slug>_赏析版_master.mp4`, typically 2–4 minutes). It opens with an uninterrupted reading of the complete poem, followed by commentary and the closing poem card. Use this edition when the creator authorizes publication without specifying a version.
+  - **Recitation edition** (`<slug>_朗诵版_master.mp4`, typically 30–60 seconds). It presents the full recitation across selected shots and the closing poem card. Publish this edition only when the creator explicitly requests it.
   - When both editions are authorized, publish each as its own distinct work with clearly differentiated title/copy (e.g. indicating `赏析` vs `纯享朗诵`) so neither viewers nor release records confuse them, and respect `publication_spacing.recommended_min_gap_hours` (`6 h`) between them unless the creator explicitly authorizes a closer schedule.
 - **Cover routing (`publish_kit/`):**
   - **Douyin / Xigua / Toutiao horizontal `16:9` cover slot:** Use `cover_16x9_A_*.jpg` (poetic vertical calligraphy + seal) or `cover_16x9_B_*.jpg` (high-CTR emotional portrait + bold two-line hook) per creator preference or edition fit.
@@ -45,16 +45,16 @@ Before preparing a release, run `python -X utf8 "<skill_dir>/scripts/publishing_
   - **Xiaohongshu (`小红书`) `4:3` landscape cover (mandatory):** Pair the `1920×1080` `16:9` landscape master with the independently composed **`4:3` landscape cover (`cover_4x3_xiaohongshu.jpg`, `1440×1080`)** — do NOT upload `cover_3x4_vertical.jpg` to Xiaohongshu. If an older episode's `publish_kit/` lacks a `4:3` cover, obtain the reviewed `cover_4x3_xiaohongshu.jpg` from [poetry-video-preprocessing](../poetry-video-preprocessing/SKILL.md#publishing-covers) and have production update the release kit before submission.
 - **Pre-publish checks (mandatory for first releases and revised editions):**
   1. Run `python -X utf8 "<skill_dir>/scripts/archive_episode.py" inspect --slug <slug>` (or compute SHA-256 directly for standalone files) to confirm exact master path(s), cover paths, and SHA-256 match `delivery_receipt.json`.
-  2. Verify exact **three-way alignment** across platform title, selected cover text, and the uploaded file's actual edition (`赏析版` vs `朗诵版`) and `0–10 s` opening.
+  2. Verify exact **three-way alignment** across platform title, selected cover text, and the uploaded file's actual edition (appreciation or recitation) and `0–10 s` opening.
   3. Confirm cover & copy safety: zero third-party studio names, zero `□` subset tofu glyphs, zero false `4K` claims, title `<= 30` codepoints, description + tags `<= 1000` codepoints, zero `@` mentions, and clean text/face margins inside platform crop previews.
 
 ## 3. Platform submission & handoff rules
 
 The [profile reader](scripts/publishing_profile.py) combines the [bundled defaults](config/publishing-profile.json) with the creator's local preferences. Empty destination and collection lists carry no account selections. Null settings leave optional controls untouched unless the creator supplies a preference. Read back actual toggle states before submitting. Keep account identifiers, private profiles, storage paths, release records and raw analytics outside this repository.
 
-### 3.1 Douyin Creator Center (single composer for 抖音 + 西瓜视频 + 今日头条 + 番茄小说)
+### 3.1 Douyin Creator Center for Douyin, Xigua Video, Toutiao and Fanqie Novel
 Use ONE authenticated Douyin Creator Center form for Douyin and all authorized native cross-posts:
-1. **Upload media & covers:** Upload the verified `1920×1080` `16:9` master (default **`赏析版`**, or `朗诵版` if explicitly requested) and current reviewed covers (`cover_16x9_A/B` for horizontal cover + `cover_3x4_vertical.jpg` for `3:4` vertical cover). Inspect both landscape and vertical crop previews before proceeding.
+1. **Upload media & covers:** Upload the verified `1920×1080` `16:9` master (the appreciation edition by default, or recitation if explicitly requested) and current reviewed covers (`cover_16x9_A/B` for horizontal cover + `cover_3x4_vertical.jpg` for `3:4` vertical cover). Inspect both landscape and vertical crop previews before proceeding.
 2. **Public copy, tags & pinned-comment draft:** Fill final title (`<= 30` codepoints) and restrained literary description (vivid opening in lines 1–2, optional full poem text within limit, zero studio names or exam jargon), select core poetry tags (`古诗词`, plus poem/poet/dynasty/form tags within platform limits), and deliver a copy-ready **pinned comment (`置顶评论`)** for the creator to post after publication.
 3. **Douyin collections.** Check the applicable profile for collection settings.
    - While `douyin_collections.enabled` is `false` (collection routing is disabled), do **not** require a collection; if the account already has an appropriate collection and the creator authorizes selecting it for this video, select it.
@@ -65,10 +65,10 @@ Use ONE authenticated Douyin Creator Center form for Douyin and all authorized n
 6. **Monetization and originality.** Apply the authorized revenue settings where available and select original-work status where provenance qualifies.
 7. **Download permissions.** Apply the authorized preference on each destination that exposes a save or download control.
 8. **AI-generated content declaration:** Enable **`内容由 AI 生成`** / **`AI 创作`** (or current equivalent). Use `optional_ai_creation` from the resolved settings for the separate optional creation category.
-9. **Release timing:** Apply the creator's authorized timing. Use `publication_spacing.recommended_min_gap_hours` (`6 h`) as editorial guidance (including spacing between `赏析版` and `朗诵版`). Create a scheduled post only when the creator explicitly authorizes the exact local date and time (`Asia/Shanghai`). Read back the exact local date and time before submitting a scheduled post once.
+9. **Release timing:** Apply the creator's authorized timing. Use `publication_spacing.recommended_min_gap_hours` (`6 h`) as editorial guidance (including spacing between the appreciation and recitation editions). Create a scheduled post only when the creator explicitly authorizes the exact local date and time (`Asia/Shanghai`). Read back the exact local date and time before submitting a scheduled post once.
 
 ### 3.2 Standalone Toutiao backfill
-- When the creator authorizes a standalone backfill, confirm the exact account, episode/edition (`赏析版` vs `朗诵版`), and destination. Check Toutiao's Works list (all statuses) and drafts for that work before uploading.
+- When the creator authorizes a standalone backfill, confirm the exact account, episode/edition (appreciation or recitation), and destination. Check Toutiao's Works list (all statuses) and drafts for that work before uploading.
 - Verify the original publication and match the local `16:9` master file to its release record / `delivery_receipt.json` by SHA-256. Upload that exact `16:9` edition with its reviewed covers (`16:9` landscape and `3:4` vertical where exposed), and check title and cover text in Toutiao's crop preview.
 - Reuse existing verification evidence for an exact-edition backfill. Apply Section 2 checks to any revised or previously unpublished file.
 - Use the Toutiao Creator Center video composer. Verify `今日头条` is the only destination, select `AI生成` when applicable, and leave `生成图文` off unless requested. Apply the authorized download and revenue preferences where the form exposes those controls. Record any unavailable controls and prepare the pinned-comment copy as a handoff.
@@ -79,7 +79,7 @@ Use ONE authenticated Douyin Creator Center form for Douyin and all authorized n
 - Deliver ONE combined handoff containing:
   1. Adapted title (concise and searchable, clearly distinguishing `赏析` vs `纯享朗诵`, zero studio names or false `4K` claims),
   2. Adapted restrained literary description including `#古诗词`, poem/poet/dynasty hashtags, and a personal resonance question or next-poem request below the opening lines (plus an optional pinned-comment draft), and
-  3. **Paste-ready native directory and file paths** (in separate code blocks, e.g. `\\...` or `C:\...`) for the accepted **`1920×1080` `16:9` landscape video master** (default **`赏析版`**, or `朗诵版` if explicitly requested) AND the finished **`4:3` landscape cover (`cover_4x3_xiaohongshu.jpg`, `1440×1080`)**.
+  3. **Paste-ready native directory and file paths** (in separate code blocks, e.g. `\\...` or `C:\...`) for the accepted **`1920×1080` `16:9` landscape video master** (the appreciation edition by default, or recitation if explicitly requested) AND the finished **`4:3` landscape cover (`cover_4x3_xiaohongshu.jpg`, `1440×1080`)**.
 - Paste plain text ONLY into a title or body field already focused by the creator, then wait. The creator operates upload, `4:3` cover selection, topic picker, declarations, save and download settings, and submission. Apply Section 3.5 HARD STOP immediately.
 
 ### 3.4 File chooser handoff & local review links
@@ -111,9 +111,9 @@ python -X utf8 "<skill_dir>/scripts/archive_episode.py" inspect --slug "<episode
 
 # Initialize or check the published poems index (`已发布诗词索引.md`) to prevent duplicates
 python -X utf8 "<skill_dir>/scripts/archive_episode.py" init-index
-python -X utf8 "<skill_dir>/scripts/archive_episode.py" check-duplicate --author "<作者>" --poem-title "<诗词题目>"
+python -X utf8 "<skill_dir>/scripts/archive_episode.py" check-duplicate --author "<author>" --poem-title "<poem_title>"
 
-# Archive the default confirmed Appreciation Edition (auto-updates 已发布诗词索引.md; leaves any pending 朗诵版 safely in 待发布)
+# Archive the default confirmed Appreciation Edition (auto-updates 已发布诗词索引.md; keeps any pending recitation edition in the publish queue)
 python -X utf8 "<skill_dir>/scripts/archive_episode.py" archive --slug "<episode_slug>"
 
 # Archive Recitation Edition when explicitly published, or archive the entire episode folder at once
@@ -121,7 +121,7 @@ python -X utf8 "<skill_dir>/scripts/archive_episode.py" archive --slug "<episode
 python -X utf8 "<skill_dir>/scripts/archive_episode.py" archive --slug "<episode_slug>" --edition all
 
 # Correct a historical published-poem index entry
-python -X utf8 "<skill_dir>/scripts/archive_episode.py" index-add --author "<作者>" --poem-title "<诗词题目>" --edition 赏析版 --platforms douyin xigua toutiao
+python -X utf8 "<skill_dir>/scripts/archive_episode.py" index-add --author "<author>" --poem-title "<poem_title>" --edition 赏析版 --platforms douyin xigua toutiao
 
 # Verify archived files offline against recorded SHA-256 hashes
 python -X utf8 "<skill_dir>/scripts/archive_episode.py" verify --slug "<episode_slug>" --source archive

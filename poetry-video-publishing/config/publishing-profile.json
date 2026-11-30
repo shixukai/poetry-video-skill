@@ -77,7 +77,7 @@
     "recommended_min_gap_hours": 6,
     "avoid_burst_posting": true,
     "applies_between_dual_editions": true,
-    "scope": "Editorial release-spacing guidance to avoid back-to-back self-competition in recommendation feeds (including between 赏析版 and 朗诵版 of the same poem); never overrides an explicit user schedule or creates an automated schedule."
+    "scope": "Editorial release-spacing guidance to avoid back-to-back self-competition in recommendation feeds (including between the appreciation and recitation editions of the same poem); never overrides an explicit user schedule or creates an automated schedule."
   },
   "optional_ai_creation": false,
   "recommended_core_tags": [

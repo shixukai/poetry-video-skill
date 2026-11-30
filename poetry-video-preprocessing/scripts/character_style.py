@@ -32,23 +32,23 @@ def check_anchor_hygiene(path, label, *, require_min_width=False, reject_board_h
     anchors = resolve_channel_anchors()
     hit = anchors["rejected_legacy_hashes"].get(digest)
     if hit:
-        raise ValueError(f"{label} 使用了已淘汰的旧母图 '{hit['name']}'：{hit['reason']}")
+        raise ValueError(f"{label} uses the retired reference '{hit['name']}'. {hit['reason']}")
     if reject_board_hash is None and anchors.get("review_reject_board"):
         reject_board_hash = hash_file(anchors["review_reject_board"])
     if reject_board_hash:
-        require(digest != reject_board_hash, f"{label} 不得使用审片专用反例板作为生图参考图。")
+        require(digest != reject_board_hash, f"{label} uses the review-only rejection board as a generation reference.")
     with Image.open(path) as im:
         width, height = im.size
     if require_min_width:
         require(width >= MIN_CHAR_ANCHOR_WIDTH,
-                f"{label} 分辨率过低（{width}x{height}，要求宽 >= {MIN_CHAR_ANCHOR_WIDTH}px）。"
-                "禁止使用缩略图或截屏充当人物画风母图，请使用频道 _channel_anchors/char_style_anchor.jpg。")
+                f"{label} is too small ({width}x{height}). The minimum width is {MIN_CHAR_ANCHOR_WIDTH} px. "
+                "Use _channel_anchors/char_style_anchor.jpg as the character reference. Thumbnails and screenshots are unsuitable.")
     return digest, (width, height)
 
 
 def require_reading(reading, label, *, is_sheet=False, require_closer_to=False):
     require(isinstance(reading, dict) and reading.get("result") == "pass",
-            f"{label}: 人物风格尚未通过。检查眉眼脸形、发须分组和皮肤受光，出现写实 CG 感即返工。")
+            f"{label} needs a character style review. Check facial shapes, grouped hair and beard, and skin lighting. Rework realistic CG features.")
     notes = []
     for field in ("shape", "surface"):
         value = reading.get(field)
@@ -60,18 +60,18 @@ def require_reading(reading, label, *, is_sheet=False, require_closer_to=False):
     if require_closer_to:
         closer = reading.get("closer_to")
         require(closer == CLOSER_TO_PASS,
-                f"{label}: closer_to 必须核实并填写 '{CLOSER_TO_PASS}'（若画风更接近 CG 反例板或尚未对照，必须返工）。")
+                f"Compare {label} with both references. Set closer_to to '{CLOSER_TO_PASS}' only when the animation reference is the closer match. Rework a CG match.")
     if is_sheet:
         head_px = reading.get("head_height_px")
         body_px = reading.get("body_height_px")
         require(type(head_px) is int and head_px > 0 and type(body_px) is int and body_px > 0,
-                f"{label}: 角色设定页须实测全身站姿像素高度，填写正整数 head_height_px（下巴至头顶，不含高冠发髻）和 body_height_px（头顶至鞋底）。")
+                f"Measure the standing figure in {label}. Enter positive integers for head_height_px (chin to crown, excluding headwear) and body_height_px (crown to soles).")
         ratio = body_px / head_px
         require(ratio <= MAX_HEAD_TO_BODY_RATIO,
-                f"{label}: 实测全身头身比 {ratio:.2f} 偏写实（超过 {MAX_HEAD_TO_BODY_RATIO} 头身上限，目标 5.5–6.4 头身），"
-                "存在 7–8 头身游戏 CG 漂移，请重画角色设定。")
+                f"{label} has a body-to-head ratio of {ratio:.2f}, above the maximum of {MAX_HEAD_TO_BODY_RATIO}. "
+                "Redraw the cast sheet with a target of 5.5–6.4 heads tall. A 7–8-head figure reads as realistic game CG.")
         require(ratio >= MIN_HEAD_TO_BODY_RATIO,
-                f"{label}: 实测全身头身比 {ratio:.2f} 过矮（低于 {MIN_HEAD_TO_BODY_RATIO} 头身），偏 Q 版而非院线 3D 国风动画。")
+                f"{label} has a body-to-head ratio of {ratio:.2f}, below the minimum of {MIN_HEAD_TO_BODY_RATIO}. The figure reads as chibi. Redraw the cast sheet.")
 
 
 def require_endpoints(readings, cast, shot):
@@ -138,17 +138,17 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
 
     anchor = continuity.resolve_path(spec_path.parent, spec.get("char_style_anchor"))
     source = spec.get("char_style_source")
-    require(anchor and anchor.is_file(), "人物集须提供 char_style_anchor，指向创作者已认可的频道人物标准母版。")
+    require(anchor and anchor.is_file(), "Set char_style_anchor to the channel character reference approved by the creator.")
     require(isinstance(source, str) and source.strip() and "<" not in source
             and source.strip() not in {"待定", "待补", "已认可", "已批准"},
-            "char_style_source 缺失。请写明创作者已认可的人物母图来自哪部作品、哪一镜或哪张定稿。")
+            "In char_style_source, identify the work, shot or approved sheet that supplied the character reference.")
     reject_board = resolve_reject_board(spec_path, spec)
     reject_hash = hash_file(reject_board) if reject_board else None
     scenic = spec_path.parent / spec["style_anchor"]
     scenic_hash, _ = check_anchor_hygiene(
         scenic, "style_anchor", require_min_width=False, reject_board_hash=reject_hash,
     )
-    require(hash_file(anchor) != scenic_hash, "人物母图须独立于无人场景母图。")
+    require(hash_file(anchor) != scenic_hash, "The character reference and the unoccupied scenery reference must be separate images.")
     anchor_hash, anchor_size = check_anchor_hygiene(
         anchor, "char_style_anchor", require_min_width=True, reject_board_hash=reject_hash,
     )
@@ -156,14 +156,14 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
     sample_shot = next((shot for shot in candidates if shot["key"] == sample), None)
     require(isinstance(sample, str) and sample_shot
             and Path(sample).name == sample and sample not in {".", ".."},
-            "character_style_sample 须指定一镜有角色的场景试帧，脸部清楚并采用本集实际布光。")
+            "Set character_style_sample to an occupied pilot shot with a clearly visible face in the episode's lighting.")
     sample_path = episode / "frames" / sample / "first.png"
-    require(sample_path.is_file(), f"先生成这一张场景试帧，再检查人物画风：{sample_path}")
+    require(sample_path.is_file(), f"Generate the character pilot before reviewing its style. Expected file: {sample_path}")
     box = spec.get("character_style_face_box")
     with Image.open(sample_path) as frame:
         require(isinstance(box, list) and len(box) == 4 and all(type(i) is int for i in box)
                 and 0 <= box[0] < box[2] <= frame.width and 0 <= box[1] < box[3] <= frame.height,
-                "character_style_face_box 须圈出试帧中的脸与发际，填写原图像素 [左, 上, 右, 下]。")
+                "Set character_style_face_box to [left, top, right, bottom] in original pixels around the face and hairline.")
         face = frame.crop(box).convert("RGB") if prepare else None
 
     fallback = continuity.resolve_path(spec_path.parent, spec.get("char_sheet"))
@@ -184,7 +184,7 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
                 h_val, _ = check_anchor_hygiene(
                     row_anchor, f"{cid} char_style_anchor", require_min_width=True, reject_board_hash=reject_hash,
                 )
-                require(h_val != scenic_hash, "人物母图须独立于无人场景母图。")
+                require(h_val != scenic_hash, "The character reference and the unoccupied scenery reference must be separate images.")
                 anchor_hashes[row_anchor] = h_val
     sample_cast = continuity.shot_characters(sample_shot, bible)
     sample_anchor = (
@@ -202,7 +202,7 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
     hashes = {key: hash_file(path) for key, path in inputs.items()}
     require(hashes[f"sample/{sample}"] not in {anchor_hash, scenic_hash, *anchor_hashes.values(),
             *(value for key, value in hashes.items() if key.startswith("sheet/"))},
-            "场景试帧须能看见角色在本集光线下的脸部，不能复用设定图或风景图。")
+            "Generate a pilot that shows the character's face under the episode lighting. A cast sheet or a landscape is insufficient.")
     # Changing a sheet or its benchmark also changes what the pilot was compared with.
     signatures = {key: fingerprint(source, anchor_hashes[row_anchors[key]], key, value) for key, value in hashes.items()}
     sample_scene = bible["scenes"][sample_shot["scene"]]
@@ -274,7 +274,7 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
     ratios = {}
     for key, signature in signatures.items():
         row = prior.get(key, {})
-        require(row.get("signature") == signature, f"{key}: 人物图或基准已变更，重新运行 character-style 并看图复核。")
+        require(row.get("signature") == signature, f"The image or reference for {key} changed. Run character-style again and review the new images.")
         is_sheet = key.startswith("sheet/")
         require_reading(row, key, is_sheet=is_sheet, require_closer_to=True)
         if is_sheet:
@@ -306,7 +306,7 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
             "signature": pilot_sig,
             "boards": saved_doc.get("boards", []),
             "face_crop": str(qa / "character-style-face.png"),
-            "detail": "人物自审与头身比检查已通过，但尚未记录创作者对试帧画风的确认。请向创作者展示 character-style 对照页与原像素脸裁切，获确认后运行 character-style <episode> --confirm-pilot，再批量生成其余人物镜头。",
+            "detail": "The visual and proportion checks passed. Show the creator the comparison board and native-resolution face crop. After explicit approval, run character-style <episode> --confirm-pilot to unlock batch character frames.",
         }
 
     return {

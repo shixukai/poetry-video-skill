@@ -1,6 +1,6 @@
 ---
 name: poetry-video-preprocessing
-description: Prepare storyboards, shot endpoints and publishing covers for classical Chinese poetry videos. Check for duplicates, plan the recitation as a continuous visual story, write 分镜说明, review both edit orders and create four covers that each feature a clearly visible person. Deliver the standard package after the creator confirms the local preview. Use for new episodes, cover requests and revisions.
+description: Prepare storyboards, shot endpoints and publishing covers for classical Chinese poetry videos. Check for duplicates, plan the recitation as a continuous visual story, write the creator’s Chinese storyboard, review both edit orders and create four covers that each feature a clearly visible person. Deliver the standard package after the creator confirms the local preview. Use for new episodes, cover requests and revisions.
 ---
 
 # Poetry Video Preprocessing
@@ -11,7 +11,7 @@ Read the [shared episode standards](../shared/references/episode-standards.md) b
 
 ## Nothing reaches the preprocessing folder before confirmation
 
-**所有制作都在本地工作区完成。创作者明确确认这一版最终效果之前，不得向预处理文件夹写入任何东西。确认后也只写入一个标准交付包。**
+**Prepare and review the episode in the local workspace. Write one standard package to the preprocessing delivery folder only after the creator explicitly confirms the final preview.**
 
 - Work in a local workspace under `POETRY_VIDEO_PREPROCESS_WORK_DIR`, never inside `POETRY_VIDEO_PREPROCESS_DIR`. Every command except `deliver` refuses a path inside the preprocessing folder. Read that folder only for duplicate checks or to look at an earlier delivery.
 - Duplicate-check receipts, locks, references, generations, plates, prompts, boards, previews and the overview stay local. This includes manual copies, mirrors and helper scripts.
@@ -20,7 +20,7 @@ Read the [shared episode standards](../shared/references/episode-standards.md) b
 
 ## Standard pipeline
 
-Run every step through [`scripts/preprocess.py`](scripts/preprocess.py) with the same `<episode>`: the standard name `<作者>_<诗题>[_<副题>]` (for example `李清照_渔家傲_天接云涛连晓雾`), which opens `<work root>/<episode>/`. Do not advance until a step's gate passes. Commands and fields are in the [workflow reference](references/workflow.md).
+Run every step through [`scripts/preprocess.py`](scripts/preprocess.py) with the same `<episode>`: the standard name `<author>_<poem_title>[_<subtitle>]` (for example `李清照_渔家傲_天接云涛连晓雾`), which opens `<work root>/<episode>/`. Do not advance until a step's gate passes. Commands and fields are in the [workflow reference](references/workflow.md).
 
 | Step | Command or action | Standard output (local unless stated) | Gate |
 | --- | --- | --- | --- |
@@ -28,7 +28,7 @@ Run every step through [`scripts/preprocess.py`](scripts/preprocess.py) with the
 | 2. Workspace | `init <episode>` | `preprocess.json` with standard input names; standard folders; auto-seeded channel anchors in `refs/` | `nonstandard_inputs` is empty |
 | 3. Scripts and shots | Finish the [production-standard appreciation narration](../shared/references/appreciation-script.md), then author shots from the [shared templates](../shared/assets) | `script/recitation.json`, `script/appreciation.json`, `cuts/recitation.json`, `cuts/appreciation.json`, `keyframes_spec.json`, `continuity_bible.json`, `recitation_arc` | Editorial read-through complete and `plan` passes the shared script, continuity and visual prompt checks |
 | 4. Storyboard | `plan <episode>` | `分镜说明.md` | Every beat covered in both editions; zero `missing_storyboard_fields` before confirmation (a storyboard-only request stops here and gets the local file) |
-| 5. References and frames | `image-job --kind sheet` / `--kind pilot` → `character-style` → 实测头身比与三栏审片 → **展示试帧待创作者确认** → `character-style --confirm-pilot` → `image-job --kind frame` 批量出其余帧 | `refs/`, `prompts/`, `originals/`, `frames/<key>/first.png` and `last.png`, clean finale plates | 有人物须经创作者确认试帧且 `character-style --check` 返回 `passed` 才能批量出图。纯风景返回 `not_required`。 |
+| 5. References and frames | `image-job --kind sheet` → `--kind pilot` → `character-style` → measure proportions and review the three panels with the creator → `character-style --confirm-pilot` → `image-job --kind frame` | `refs/`, `prompts/`, `originals/`, `frames/<key>/first.png` and `last.png`, clean finale plates | Batch character frames after creator confirmation and a `passed` result from `character-style --check`. An all-scenery episode returns `not_required`. |
 | 6. Closing card | `compose-finale <episode>` | `refs/lettering/<finale>/`, lettered `frames/<finale>/first.png` and `last.png` | Both endpoints show the full poem |
 | 7. Publishing covers | `covers <episode>` using the [cover template](assets/publish-covers-template.json) | Four JPEGs in `covers/` | Two 16:9 variants, one 4:3 and one 3:4, each featuring a person |
 | 8. Visual review | `review <episode>` | `qa/preprocess/review.json`, `qa/preprocess/*.jpg` boards | Every row passes, including a visible-person observation for each exported cover |
@@ -41,7 +41,7 @@ Run `audit` at any time to list everything in the preprocessing folder that is n
 ### Standard workspace
 
 ```text
-<work root>/<作者>_<诗题>/
+<work root>/<author>_<poem_title>/
   preprocess.json            keyframes_spec.json        continuity_bible.json
   script/recitation.json     script/appreciation.json
   cuts/recitation.json       cuts/appreciation.json
@@ -57,7 +57,7 @@ Run `audit` at any time to list everything in the preprocessing folder that is n
 
 ### Standard delivery package
 
-`deliver` copies the [shared package](../shared/references/episode-standards.md#standard-storyboard-handoff) to `<preprocessing folder>/<作者>_<诗题>/`. It includes two native PNGs per shot, four approved JPEGs in `covers/`, `分镜说明.md`, both edit lists and `qa/preprocess/handoff.json`. It re-verifies the local workspace without writing, checks the preview hash against the confirmed `preview_id`, refuses when the same poem already sits in another folder, assembles and verifies the copy in a temporary sibling, and exposes it with one rename.
+`deliver` copies the [shared package](../shared/references/episode-standards.md#standard-storyboard-handoff) to `<preprocessing folder>/<author>_<poem_title>/`. It includes two native PNGs per shot, four approved JPEGs in `covers/`, `分镜说明.md`, both edit lists and `qa/preprocess/handoff.json`. It re-verifies the local workspace without writing, checks the preview hash against the confirmed `preview_id`, refuses when the same poem already sits in another folder, assembles and verifies the copy in a temporary sibling, and exposes it with one rename.
 
 - A repeat with the same preview returns `already_delivered` and changes nothing.
 - A confirmed revision of a delivered poem keeps the folder name and needs `--replace`. Start it from the original local workspace, or run `dedup --revise` in a new one.
@@ -89,26 +89,26 @@ For a script-only request, run `python ../poetry-video-production/scripts/check_
 - Give each distinct framing and action a stable shot key. Reuse the same pair across editions when framing, action and both endpoints agree. Preserve each edition's cut order. The required inventory is the union of both edit lists.
 - Use the [keyframe specification](../shared/assets/keyframes-spec-template.json) and [continuity bible](../shared/assets/continuity-bible-template.json). Fix the character's age, face, headwear, clothing, footwear and carrying hand, recurring objects, set landmarks, weather, light and screen direction. Mark changes of place or time motivated by the commentary. Record continuing poses in `entry_state` and `exit_state`. Run `plan` to check coverage against the scripts before drawing.
 
-### 朗诵段按整首诗设计分镜
+### Storyboard the recitation as a whole poem
 
-朗诵版全篇和赏析版开头的朗诵都按同一原则设计。先用一句话写清观众从哪里进入、跟着什么变化、最后看见或领会什么。叙事诗可以跟随人物的行动与反应。写景、咏物和抒情诗可以沿视线、意象或情绪的变化展开，保留原诗的留白。
+Use the same approach for the recitation edition and the opening reading in the appreciation edition. In one sentence, describe where the viewer starts, which change they follow and what they see or understand at the end. A narrative poem can follow a character’s actions and reactions. A landscape poem, an ode or a lyric can follow a shifting gaze, image or mood and leave room for what the poem leaves unsaid.
 
-按可见的动作、视线转移或情绪转折决定切点。一镜可以跨过两句诗，一句之中也可因新的发现换镜。新排朗诵时，需要同镜呈现的相邻诗句可以编入同一个 `beat`，保留原文、顺序和停连。已有逐句音轨的项目，可以用上一镜的结束动作接续下一镜。
+Cut on a visible action, a shift of gaze or an emotional turn. A shot can span two lines, and a discovery can justify a cut within one line. In a new reading, adjacent lines that share a shot can share a `beat`. Preserve the original words, their order and phrasing. With an existing line-by-line voice track, carry the outgoing action into the next shot.
 
-例如《游园不值》，观众跟书生沿苔径走到柴门前。手指轻叩之后，镜头在合着的门前多留一拍，让观众和他一起等。他收回手、抬眼，镜头才顺着他的目光给墙头红杏一个特写。这样，“久不开”的等待引出了看见春色的瞬间。
+In 《游园不值》, for example, follow the scholar along the mossy path to the gate. Hold on the closed gate for a beat after his knock so the viewer waits with him. When he lowers his hand and looks up, follow his gaze to a close-up of the apricot blossom above the wall. The wait in “久不开” gives the glimpse of spring its timing.
 
-在 `preprocess.json` 写下朗诵主线 `recitation_arc`。为新分镜用中文说明景别、首帧、镜内动作和尾帧，并在各版剪辑清单写明从前一镜切入的理由。运行 `plan` 会在本集目录生成《分镜说明》，按两版各自的播放顺序列出原诗或旁白及对应镜头。字段与示例见[工作流程](references/workflow.md#分镜说明)。
+Record the recitation’s through-line in `preprocess.json` under `recitation_arc`. For the creator’s Chinese storyboard, describe each new shot’s framing, opening frame, action and ending frame in Chinese. In each edition’s edit list, explain the cut from the previous shot. `plan` writes `分镜说明.md` in episode order for each edition, pairing the verse or narration with its shots. See the [storyboard fields and example](references/workflow.md#4-creator-storyboard).
 
 ## Generate the first and last images
 
-**人物画风是一票否决项，主角、配角、群像、回忆镜头和两版剪辑同样执行。** 依[频道人物美术标准](../shared/references/art-bible.md#core-visual-signature)制作院线级 3D 国风动画（以频道权威母图库 `_channel_anchors/` 的 **EP04 辛弃疾三视图** 为通用/男性标准母版、**EP04 女性元素拼版** 为女性标准母版、**江南雾山亭台** 为无人场景母图；`init` 会自动同步到本集 `refs/`，严禁翻找历史集里的旧 472px 缩略图或写实雨竹图）。看正脸与侧脸时，眼形要明显放大且眼睑有立体厚度，眉弓与鼻颊用简洁柔和的 3D 雕塑大面转折，皮肤为无毛孔的哑光瓷泥质感，头发和胡须成整块光滑的立体发束。全身实测头身比须在 **4.8–6.6 头身**（目标 **5.5–6.4 头身**）。若出现 7–8 头身写实比例、毛孔/皱纹/单根发丝胡茬、上蜡游戏捏脸，或五官退化成 2D 扁平平涂色块，一律直接判 `fail` 重画。
+**Apply the channel’s character style to leads, supporting cast, crowds and flashbacks in both edits.** Follow the [character art standard](../shared/references/art-bible.md#core-visual-signature). `init` copies the approved originals from `_channel_anchors/` into the episode’s `refs/`. Use the EP04 Xin Qiji turnaround for the general or male character reference, the EP04 female reference board for women, and the Jiangnan mist and pavilion image for unoccupied settings. Exclude legacy 472 px thumbnails and photorealistic bamboo images. Inspect front and profile views for enlarged eyes with thick sculpted lids, broad brow, nose and cheek planes, matte poreless skin and solid groups of hair and beard. A full standing figure must measure **4.8–6.6 heads tall**, with a target of **5.5–6.4**. Mark `fail` and redraw realistic 7–8-head figures, pores or wrinkles, individual hairs or stubble, waxy game faces, or facial features that flatten into 2D color blocks.
 
-**强制使用 `preprocess.py image-job` 准备每次出图任务（托管 `image_gen`、Qwen 和手工出图均走此入口，禁止手写一次性脚本跳过母图挂载或批量门禁）。** 详见[统一出图作业打包与人物试帧工作流程](references/workflow.md#人物试帧)。
+**Prepare every image job with `preprocess.py image-job`**, including hosted `image_gen`, Qwen and manual generation. Its reference assembly and batch checks apply to all three routes. See the [image job workflow](references/workflow.md#image-jobs) and [character pilot](references/workflow.md#character-pilot).
 
-1. **先建权威参考与角色定稿：** 依[分场服饰标准](../shared/references/continuity-bible.md#dress-for-the-passage)定装。`init` 自动同步 `refs/style_anchor.jpg`、`refs/char_style_anchor.jpg` 和 `refs/char_style_anchor_female.jpg`（女性角色在 `continuity_bible.json` 标 `"gender": "female"` 即可自动挂载女性母版）。用 `image-job --kind sheet` 生成各角色三视图时，系统强制把人物画风母版放在 **第 1 参考槽位**，不被风景图稀释。同时用 `image-job --kind scene-master` 完成无人物场景母图和固定道具表。
-2. **单张灯光试帧 + 创作者强制确认点：** 角色三视图齐全后，**只生成一张**实际正片布光、脸部清晰的人物试帧（`image-job --kind pilot`）。运行 `character-style <episode>` 生成 **三栏对照板（`频道真动画母图 | 本次生成图与原像素脸裁切 | 禁止的CG写实反例`）**。逐一实测角色全身 `head_height_px` 与 `body_height_px`（头身比超过 `6.6` 自动拦截），对照反例板填写 `shape`、`surface` 与 `closer_to: "channel_animation_anchor"`。**然后向创作者展示三栏对照板与原像素脸裁切，停下等待创作者明确认可人物画风；获确认后运行 `character-style <episode> --confirm-pilot`，再批量生成其余人物首尾帧。** `image-job --kind frame` 会在确认前硬拦截所有后续人物帧。
-3. **每张人物首尾帧全程携带人物画风母版：** 用 `image-job --kind frame --shot <key> --side first|last` 准备每一帧。系统对所有有人物帧（含尾帧）自动绑定人物风格母版与角色设定表（槽位紧张时自动拼成带标签的人物风格板 `refs/_cast_boards/`），并自动执行 `style-prompt --character` 与 `footwear` 检查，将最终正向提示词与参考哈希写入 `prompts/`；未裁切原图保留在 `originals/`。生成首帧并核查后，再用 `--side last` 生成尾帧，明确写出动作终点。纯风景空镜严禁混入人物母图或角色表。
-4. **成图规格与全诗片尾：** 在 `frames/<key>/` 保存满画幅 16:9 的 1920 × 1080 PNG，前段镜头为字幕和竖排诗句留出空间。两版最后一镜在 `frames/<finale>/first.png` 和 `last.png` 均显示完整标题、朝代作者与全诗；干净无字底图保存在 `refs/plates/<finale>/`。
+1. **Prepare the references and cast sheets.** Choose costumes for [the passage](../shared/references/continuity-bible.md#dress-for-the-passage). `init` stages `refs/style_anchor.jpg`, `refs/char_style_anchor.jpg` and `refs/char_style_anchor_female.jpg`. Set `"gender": "female"` in `continuity_bible.json` for the female reference. Generate each three-view cast sheet with `image-job --kind sheet`, which places the character style reference in slot 1. Use `image-job --kind scene-master` for unoccupied sets and recurring prop sheets.
+2. **Confirm one pilot in the episode’s lighting.** Once the cast sheets are ready, use `image-job --kind pilot` for a single shot with a clearly visible face. `character-style <episode>` creates a three-panel comparison of the approved animation reference, the generated image with its native-resolution face crop, and the rejected realistic CG reference. Measure `head_height_px` and `body_height_px` for each standing character. A ratio above `6.6` fails. Record `shape`, `surface` and the observed `closer_to` decision. Show the board and face crop to the creator. After explicit approval, run `character-style <episode> --confirm-pilot` to unlock the remaining character frames.
+3. **Use the style reference for both endpoints.** Prepare each endpoint with `image-job --kind frame --shot <key> --side first|last`. For occupied shots it attaches the character style reference and cast sheets, combining them into labeled boards in `refs/_cast_boards/` when slots are limited. It runs `style-prompt --character` and `footwear`, then saves the final positive prompt and reference hashes in `prompts/`. Keep uncropped originals in `originals/`. Inspect the first frame before generating `--side last`, and specify where the action ends. Use scenery references alone for unoccupied shots.
+4. **Save the frames and closing card.** Write full-frame 1920 × 1080 PNGs at 16:9 to `frames/<key>/`. Leave room for subtitles and vertical verse in earlier shots. For each edition, `frames/<finale>/first.png` and `last.png` must show the complete title, dynasty, author and poem. Keep the clean unlettered plates in `refs/plates/<finale>/`.
 
 Apply all other [shared visual invariants](../shared/references/episode-standards.md#shared-visual-invariants) to every image and inspect every visible sole.
 
@@ -120,7 +120,7 @@ Both editions use the same lettering, seal, stanza breaks and light or dark them
 
 ## Lock the approved background
 
-**背景一旦确认就锁定。只调人物时，只改指定的人物区域。** Save the exact approved image as the background plate and record its path with the shot references. Keep its framing, scenery, color grade and lighting, including highlights, cast shadows and reflections. Revise the plate only when the creator explicitly requests a background or lighting change.
+**Lock the background after approval.** For a character-only revision, edit the specified character region. Save the exact approved image as the background plate and record its path with the shot references. Keep its framing, scenery, color grade and lighting, including highlights, cast shadows and reflections. Revise the plate only when the creator explicitly requests a background or lighting change.
 
 For a character revision, use the corresponding approved opening or closing frame as the base. Mask only the requested area, such as the face for a facial adjustment. Match the character to the light already in the scene. If the engine returns a full image, composite only the masked region onto the approved frame at its original size and position.
 
@@ -140,7 +140,7 @@ Look at each pair with the captions covered, then read the assigned passage. Rec
 
 When posture carries the meaning of a line, read the silhouette at preview size. Check where the hands, waist and supporting surface meet and which parts a foreground object hides. Record the posture visible to the viewer and revise an ambiguous pose before presenting it.
 
-把两版的朗诵段分别按播放顺序连看一遍，暂时遮住字幕。检查上一镜的哪个动作、视线或意象引出了下一镜，并把看得见的衔接依据写入对应切点的审片记录。若某次切换的唯一理由是诗句换行，合并镜头或延续前一个动作，再看一遍。
+Play each edition’s recitation in order with subtitles hidden. For every cut, record the outgoing action, gaze or image that leads into the next shot. If a line break is the only reason for a cut, merge the shots or carry the action through it and review the sequence again.
 
 Before showing a character-edit preview, compare its decoded PNG pixels against the approved frame on the same pixel grid. Include the feathered edge in the edit mask. Require zero changed pixels outside it and record the count in the pair's review reason.
 
@@ -148,7 +148,7 @@ In `review.json`, record a decision and an observable reason for each pair and c
 
 Read the pairs board from the channel reference to each opening and closing frame. Record the visible comparison in `style_observation`, citing a material, depth cue or character detail. For example, compare the wet stone's broad, soft reflection across a cut from moonlight to dawn. Compare the last scenic shot with the finale's clean plate for each edition. Rework a failed image or layer and review the affected cuts again.
 
-人物镜头还要打开 `character-frames` 对照页和两张原图。按首帧、尾帧逐人填写 `character_style` 的造型与表面观察。背影看发髻、肩颈、衣褶和剪影，只露手时看手指造型与受光。有人物画风跑偏就重画该帧，并复核使用它的切点。
+For occupied shots, open the `character-frames` comparison and both original images. Record each character’s shape and surface in `character_style` at each endpoint. For rear views, inspect the hair knot, shoulders, neck, folds and silhouette. For a hand-only shot, inspect the fingers and the light on them. Redraw any frame that departs from the character style and recheck the cuts that use it.
 
 Open both lettered finale PNGs at reading size and in a phone-size preview. Check the title, attribution, seal, stanza order, punctuation, rare characters and last line. Mark each endpoint in `full_text_readable` after reading it.
 

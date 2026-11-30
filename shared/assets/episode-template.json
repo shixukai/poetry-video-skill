@@ -1,8 +1,9 @@
 {
   "_notes": [
     "Input for poetry-video-production/scripts/build_episode_master.py --manifest. Keys starting with _ are ignored.",
+    "Use the actual Chinese title, attribution, seal text and verse in on-screen fields before rendering.",
     "When importing a verified storyboard outside this episode tree, set preprocess_handoff to its qa/preprocess/handoff.json. Matching shot order, native canvas, poem text and closing typography are checked before building.",
-    "delivery_slug: the shared episode name <作者>_<诗题>[_<副题>] (poem_index.episode_slug), identical to the preprocessing package folder.",
+    "delivery_slug: the shared episode name <author>_<poem_title>[_<subtitle>] (poem_index.episode_slug), identical to the preprocessing package folder.",
     "shots: unique clip files in play order; group by beat, optional weight splits a long beat; exactly one span=finale shot for the closing full-poem card.",
     "ambience: rain | midnight_river | frontier_wind | null; ambience_fade_out_beat fades it out at that beat.",
     "bgm_volume sets the music level under speech. The builder raises it automatically in each edition's pauses. A value of zero mutes the music throughout.",
@@ -17,7 +18,7 @@
     "allow_fps_conversion=true is ONLY for rebuilding legacy 24 fps episodes; it blends frames (judder) and turns the motion gate into a report."
   ],
   "schema_version": "2.2.0",
-  "title": "<朝代>·<作者>《<诗题>》",
+  "title": "<dynasty>·<author>《<poem_title>》",
   "delivery_slug": "<episode_slug>",
   "work_dir": "<episode_dir>/work",
   "project_dir": "<episode_dir>/hyperframes",
@@ -91,46 +92,46 @@
       "side": "right",
       "offset_x": 68,
       "offset_y": 82,
-      "title": "<诗题>",
-      "author": "<朝代>·<作者>",
-      "seal": "<雅号>",
-      "columns": ["<首句>", "<次句>"],
-      "accents": ["<诗眼词>"]
+      "title": "<poem_title>",
+      "author": "<dynasty>·<author>",
+      "seal": "<pen_name>",
+      "columns": ["<first line>", "<second line>"],
+      "accents": ["<key word from the verse>"]
     },
     {
       "beat": 2,
       "side": "right",
       "offset_x": 68,
       "offset_y": 82,
-      "columns": ["<第三句>", "<第四句>"],
-      "accents": ["<诗眼词>"]
+      "columns": ["<third line>", "<fourth line>"],
+      "accents": ["<key word from the verse>"]
     },
     {
       "beat": 3,
       "pin_only": true,
       "pin_side": "right",
-      "columns": ["<本段赏析对应原句>"],
-      "accents": ["<关键词>"]
+      "columns": ["<original line discussed in this passage>"],
+      "accents": ["<key word from the verse>"]
     },
     {
       "beat": 4,
       "pin_only": true,
       "pin_side": "right",
-      "columns": ["<后段赏析对应原句>"],
-      "accents": ["<关键词>"]
+      "columns": ["<original line discussed in the later passage>"],
+      "accents": ["<key word from the verse>"]
     }
   ],
   "full_poem_finale": {
-    "title": "<诗题>",
-    "author": "<朝代>·<作者>",
-    "seal": "<雅号>",
+    "title": "<poem_title>",
+    "author": "<dynasty>·<author>",
+    "seal": "<pen_name>",
     "dark_theme": false,
     "stanza_break_after": -1,
     "columns": [
-      "<全诗第一句>",
-      "<全诗第二句>",
-      "<全诗第三句>",
-      "<全诗第四句>"
+      "<first line of the poem>",
+      "<second line of the poem>",
+      "<third line of the poem>",
+      "<fourth line of the poem>"
     ]
   }
 }

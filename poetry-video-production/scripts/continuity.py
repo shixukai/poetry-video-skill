@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared continuity-bible logic (场记 / 连戏锁) for keyframes, I2V prompts and QA.
+"""Shared continuity-bible logic for keyframes, I2V prompts and QA.
 
 One episode-level `continuity_bible.json` (template: shared/assets/continuity-bible-template.json) is the single
 source of truth for everything that must not change at a cut: characters (+ costume states), props,

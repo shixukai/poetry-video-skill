@@ -1,6 +1,6 @@
 # poetry-video-production
 
-A reusable Agent Skill (`poetry-video-production`, **v2.4.0**) for planning, animating, narrating, compositing, and delivering serialized `16:9` (`1920×1080`) classical Chinese poetry appreciation videos (both **赏析版** and **朗诵版**) in a locked **Light Chaser Theatrical 3D Guofeng Animation (追光院线级 3D 新国风动画 · 《长安三万里 / 白蛇：浮生》质感)** aesthetic for adult domestic video audiences (Douyin / Xigua / Toutiao / Bilibili) — powered primarily by **Google Colab Pro+ full-precision cloud GPUs** (`Qwen-Image-2.1 Full BF16 2K` + `LTX-2.3 22B BF16 1080p` / `Wan 2.2 A14B FP16`).
+A reusable Agent Skill (`poetry-video-production`, **v2.4.0**) for planning, animating, narrating, compositing, and delivering serialized `16:9` (`1920×1080`) classical Chinese poetry appreciation videos in both appreciation and recitation editions in a locked **Light Chaser theatrical 3D Guofeng animation** (visual references include 《长安三万里》 and 《白蛇：浮生》) aesthetic for adult domestic video audiences (Douyin / Xigua / Toutiao / Bilibili) — powered primarily by **Google Colab Pro+ full-precision cloud GPUs** (`Qwen-Image-2.1 Full BF16 2K` + `LTX-2.3 22B BF16 1080p` / `Wan 2.2 A14B FP16`).
 
 Start at [SKILL.md](SKILL.md) for the complete 10-law production specification and workflow.
 
@@ -59,7 +59,7 @@ All external paths and tool locations are configurable via environment variables
 ```bash
 # Check published index (已发布诗词索引.md) & queued folders before planning a new poem
 python scripts/deliver_episode.py status
-python scripts/deliver_episode.py check-duplicate --author "<作者>" --poem-title "<诗词题目>"
+python scripts/deliver_episode.py check-duplicate --author "<author>" --poem-title "<poem_title>"
 
 # Validate narration script (blocks textbook & exam-style jargon), polyphones, and SIL OFL fonts
 python scripts/check_consistency.py script <script.txt>
