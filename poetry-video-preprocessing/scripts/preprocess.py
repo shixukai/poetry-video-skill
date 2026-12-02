@@ -400,14 +400,18 @@ def load_plan(episode, check_files, *, config=None):
     # interpret an unused reference as part of the edition's action timeline.
     facts = sorted({fact for shot in shots.values() for side in ("entry_state", "exit_state")
                     if isinstance(shot.get(side), dict) for fact in shot[side]})
+    continuity_warnings = []
     for edition, order in orders.items():
         keys = [r["key"] for r in order]
         context = [shots[k] for k in keys]
         for key, shot in shots.items():
             if key not in keys:
                 context.append({**shot, "continuity_break": "Reference outside this edit", "reset_facts": facts})
-        report = continuity.lint({**spec, "shots": context}, bible, bible_path=bible_path, check_files=check_files)
+        report = continuity.lint({**spec, "shots": context}, bible, bible_path=bible_path, spec_path=spec_path, check_files=check_files)
         require(not report["issues"], f"{edition}: " + " | ".join(report["issues"]))
+        for w in report.get("warnings") or []:
+            if w not in continuity_warnings:
+                continuity_warnings.append(w)
     width, height = config.get("size", MASTER_SIZE)
     require(all(type(n) is int and n > 0 for n in (width, height)) and width * 9 == height * 16,
             "Use a positive 16:9 delivery size")
@@ -431,7 +435,7 @@ def load_plan(episode, check_files, *, config=None):
             refs.add(episode / "frames" / master / "first.png")
         elif master:
             refs.add(spec_path.parent / spec.get("out_dir", "keyframes") / f"{master}.jpg")
-    return {k: shot for k, shot in shots.items() if k in used}, orders, (width, height), bible, refs
+    return {k: shot for k, shot in shots.items() if k in used}, orders, (width, height), bible, refs, continuity_warnings
 
 
 def process_project(command, episode, root, *, read_only=False, requested_master=None):
@@ -445,7 +449,9 @@ def process_project(command, episode, root, *, read_only=False, requested_master
         # Any later stage makes the earlier local preview stale until verify runs again.
         write_json(receipt, {"status": "requires_verification"})
     project = read_json(episode / "preprocess.json")
-    shots, orders, size, bible, refs = load_plan(episode, command not in ("plan", "compose-finale"), config=project)
+    shots, orders, size, bible, refs, continuity_warnings = load_plan(
+        episode, command not in ("plan", "compose-finale"), config=project,
+    )
     reference = project.get("finale_reference")
     card = next(iter(orders.values()))[-1]["finale_card"]
     try:
@@ -463,17 +469,16 @@ def process_project(command, episode, root, *, read_only=False, requested_master
         frames = compose(episode, shots, orders, size, fonts)
         return {"status": "composed", "frames": frames, "finale_typography": assessment}
     storyboard = storyboard_path(episode)
-    rendered = render_storyboard(episode, project, shots, orders)
+    rendered = render_storyboard(episode, project, shots, orders, bible=bible)
     missing_fields = missing_storyboard_fields(project, shots, orders)
-    if read_only:
-        require(storyboard.read_text(encoding="utf-8-sig") == rendered, "Run review to refresh the storyboard")
-    else:
+    if not read_only:
         write_text(storyboard, rendered)
     if command == "plan":
         return {"status": "planned", "unique_shots": len(shots), "required_images": 2 * len(shots),
                 "orders": {e: [{"key": r["key"], "beat": r["beat"]} for r in rows] for e, rows in orders.items()},
                 "storyboard": storyboard.name, "nonstandard_inputs": nonstandard_inputs(project),
                 "finale_typography": assessment,
+                "continuity_warnings": continuity_warnings,
                 "missing_storyboard_fields": missing_fields}
     from frame_review import make_overview, review_frames
 
@@ -481,6 +486,8 @@ def process_project(command, episode, root, *, read_only=False, requested_master
     character_lock = character_style(episode, episode / project["keyframes_spec"], root)
     require(character_lock["status"] in ("passed", "not_required"),
             character_lock.get("detail") or "Character style pilot requires creator confirmation before review or verify.")
+    if read_only:
+        require(storyboard.read_text(encoding="utf-8-sig") == rendered, "Run review to refresh the storyboard")
     report = review_frames(command, episode, qa, root, shots, orders, size, bible, refs,
                            storyboard_name=storyboard.name, character_lock=character_lock)
     report["storyboard"] = storyboard.name

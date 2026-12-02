@@ -32,7 +32,8 @@ class StoryboardTests(unittest.TestCase):
         self.delivery = Path(delivery.name)
         self.work = e / "work" / "poetry-previews"
         base_env = {k: v for k, v in os.environ.items() if not k.startswith("POETRY_VIDEO_")}
-        self.env = {**base_env, "POETRY_VIDEO_PREPROCESS_DIR": str(self.delivery),
+        self.env = {**base_env, "POETRY_VIDEO_ANCHOR_DIR": str(e / "_channel_anchors"),
+                    "POETRY_VIDEO_PREPROCESS_DIR": str(self.delivery),
                     "POETRY_VIDEO_PREPROCESS_WORK_DIR": str(self.work)}
         self.qa = e / "qa" / "preprocess"
         self.editions = {name: {"manifest": f"{name}.json", "voice_plan": f"{name}-text.json"}
@@ -274,6 +275,157 @@ class StoryboardTests(unittest.TestCase):
         put(e / "spec.json", spec)
         return spec
 
+    def returning_cast_fixture(self):
+        spec = self.add_cast()
+        e = self.episode
+        pic = e / "earlier-face.png"
+        Image.new("RGB", (180, 156), "#957050").save(pic)
+        Image.new("RGB", (520, 300), "#314553").save(e / "rejected.png")
+        spec["char_style_reject_board"] = "rejected.png"
+        put(e / "spec.json", spec)
+        sample = e / "frames/look up/first.png"
+        sample.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (128, 96), "#234524").save(sample)
+        bible = json.loads((e / "bible.json").read_text("utf-8"))
+        bible["characters"]["poet"]["identity_reference"] = {
+            "source_episode": "前作游园", "source_shots": ["s02", "00:07.5"], "images": [pic.name],
+            "carry_over": "Preserve the broad cheek and soft chin.",
+            "shift": "The older poet looks quietly toward the gate."}
+        put(e / "bible.json", bible)
+        return bible, pic
+
+    def prepare_cast_readings(self):
+        path = Path(self.cli("character-style")["record"])
+        proof = json.loads(path.read_text("utf-8"))
+        for key, row in proof["rows"].items():
+            row.update(result="pass", shape="上睑围住虹膜，颊面收向圆下巴。",
+                       surface="颊面有柔光，宽发束沿鬓边转弯。", closer_to="channel_animation_anchor",
+                       wardrobe_fit="衣领交叠，低髻右后方露出一枚银簪。")
+            if key.startswith("sheet/"):
+                row.update(head_height_px=110, body_height_px=660,
+                           face_distinctiveness="同一人的鼻尖与下巴在两幅图里相接，另一角色的颌面较宽。")
+        put(path, proof)
+        return path, proof
+
+    def test_named_prior_face_leads_sheet_and_is_credited_in_storyboard(self):
+        bible, pic = self.returning_cast_fixture()
+        job = self.cli("image-job", extra=("--kind", "sheet", "--character", "poet", "--prompt", "在书房里的诗人。"))
+        self.assertEqual([Path(p).name for p in job["refs"][:2]], [pic.name, "benchmark.png"])
+        self.assertIn("PRIMARY FACIAL IDENTITY", job["prompt"])
+        self.assertNotIn("COMPLETELY NEW, UNRELATED INDIVIDUAL", job["prompt"])
+        self.assertIn(bible["characters"]["poet"]["identity_reference"]["shift"], job["prompt"])
+        self.assertEqual(job["identity_reference"]["source_shots"], ["s02", "00:07.5"])
+        self.cli("plan")
+        self.assertIn("前作游园 · s02、00:07.5", (self.episode / "分镜说明.md").read_text("utf-8"))
+
+    def test_aesthetic_reference_keeps_independent_casting(self):
+        bible, pic = self.returning_cast_fixture()
+        ch = bible["characters"]["poet"]
+        ch.pop("identity_reference")
+        ch["design_note"] = "借鉴前作领袖暗织纹在窗光下的层次。"
+        put(self.episode / "bible.json", bible)
+        job = self.cli("image-job", extra=("--kind", "sheet", "--character", "poet", "--prompt", "新角色的三视图。"))
+        self.assertEqual(Path(job["refs"][0]).name, "benchmark.png")
+        self.assertIn("COMPLETELY NEW, UNRELATED INDIVIDUAL", job["prompt"])
+        self.assertNotIn(str(pic), job["refs"])
+        self.assertNotIn("identity_reference", job)
+
+    def test_returning_scene_jobs_use_the_current_costume_sheet(self):
+        _, pic = self.returning_cast_fixture()
+        self.prepare_cast_readings()
+        self.cli("character-style", extra=("--confirm-pilot",))
+        for kind, key in (("pilot", "look up"), ("frame", "detail")):
+            job = self.cli("image-job", extra=("--kind", kind, "--shot", key, "--max-refs", "12",
+                                               "--prompt", "诗人垂眸看门槛。"))
+            self.assertEqual(Path(job["refs"][0]).name, "poet.png")
+            self.assertNotIn(str(pic), job["refs"])
+
+    def test_prior_face_hygiene_and_approval_follow_actual_sources(self):
+        import hashlib
+        bible, pic = self.returning_cast_fixture()
+        e = self.episode
+        anchors = e / "channel-identity-fixture"
+        anchors.mkdir()
+        legacy = e / "retired.png"
+        Image.new("RGB", (472, 265), "brown").save(legacy)
+        put(anchors / "anchors.json", {"rejected_legacy_anchors": [
+            {"name": "old face", "sha256": hashlib.sha256(legacy.read_bytes()).hexdigest(), "reason": "retired"}]})
+        self.env["POETRY_VIDEO_ANCHOR_DIR"] = str(anchors)
+        ref = bible["characters"]["poet"]["identity_reference"]
+        (e / "unreadable.png").write_bytes(b"not an image")
+        for bad, reason in (("missing.png", "Missing"), ("retired.png", "retired reference"),
+                            ("rejected.png", "review-only"), ("unreadable.png", "Unreadable")):
+            ref["images"] = [bad]
+            put(e / "bible.json", bible)
+            problem = self.cli("image-job", expected=2, extra=("--kind", "sheet", "--character", "poet", "--prompt", "人物。"))
+            self.assertIn(reason, problem["detail"])
+            lint = subprocess.run([sys.executable, str(CHECK), "continuity-lint", str(e / "spec.json"), "--check-files"],
+                                  cwd=e, env=self.env, capture_output=True, text=True, encoding="utf-8")
+            self.assertNotEqual(lint.returncode, 0)
+            self.assertIn(reason, lint.stdout + lint.stderr)
+        ref["images"] = [pic.name]
+        put(e / "bible.json", bible)
+        record, original = self.prepare_cast_readings()
+        self.cli("character-style", extra=("--confirm-pilot",))
+        Image.new("RGB", (180, 156), "coral").save(pic)
+        self.assertIn("changed", self.cli("character-style", expected=2, extra=("--check",))["detail"])
+        self.cli("character-style")
+        fresh = json.loads(record.read_text("utf-8"))
+        for key in ("sheet/poet/default", "sample/look up"):
+            self.assertNotEqual(original["rows"][key]["signature"], fresh["rows"][key]["signature"])
+        self.assertEqual(original["rows"]["sheet/friend/default"]["signature"], fresh["rows"]["sheet/friend/default"]["signature"])
+        self.assertIsNone(fresh["creator_confirmed_signature"])
+        ref["source_shots"] = ["s03"]
+        put(e / "bible.json", bible)
+        self.assertIn("changed", self.cli("character-style", expected=2, extra=("--check",))["detail"])
+
+    def test_visible_pilot_wardrobe_and_legacy_confirmed_reading(self):
+        self.add_cast()
+        sample = self.episode / "frames/look up/first.png"
+        sample.parent.mkdir(parents=True)
+        Image.new("RGB", (128, 96), "seagreen").save(sample)
+        record, proof = self.prepare_cast_readings()
+        row = proof["rows"]["sample/look up"]
+        note = row["wardrobe_fit"]
+        for value in ("", "符合"):
+            row["wardrobe_fit"] = value
+            put(record, proof)
+            self.assertIn("wardrobe_fit", self.cli("character-style", expected=2, extra=("--check",))["detail"])
+        row["wardrobe_fit"] = note
+        put(record, proof)
+        self.cli("character-style", extra=("--confirm-pilot",))
+        old = json.loads(record.read_text("utf-8"))
+        old.pop("pilot_wardrobe_required")
+        old["rows"]["sample/look up"].pop("wardrobe_fit")
+        for key, old_sheet in old["rows"].items():
+            if key.startswith("sheet/"):
+                old_sheet.pop("face_distinctiveness")
+                old_sheet.pop("wardrobe_fit")
+        put(record, old)
+        self.assertEqual(self.cli("character-style", extra=("--check",))["status"], "passed")
+        self.cli("character-style")
+        self.assertEqual(self.cli("character-style", extra=("--check",))["status"], "passed")
+
+    def test_owned_ornament_state_and_motivated_change(self):
+        spec = self.add_cast()
+        e = self.episode
+        bible = json.loads((e / "bible.json").read_text("utf-8"))
+        outfit = "Muted silk jacket, pleated skirt and celadon continuous-sole embroidered silk slippers."
+        bible["characters"]["friend"].update(gender="female", role="Song scholar",
+            states={"default": outfit, "indoors": {"text": outfit, "removes": ["silver_pin"]}})
+        bible["items"] = {"silver_pin": {"kind":"costume", "owner":"friend", "persistent":True,
+            "lock":"A slender silver hairpin curves along the right side of the low bun."}}
+        bible["scenes"]["garden"]["allowed_items"] = ["silver_pin"]
+        put(e / "bible.json", bible)
+        self.assertFalse(any("names no hair ornaments" in warn for warn in self.cli("plan")["continuity_warnings"]))
+        spec["shots"][2]["char_state"] = {"friend":"indoors"}
+        put(e / "spec.json", spec)
+        self.assertIn("without continuity_break", self.cli("plan", expected=2)["detail"])
+        spec["shots"][2]["continuity_break"] = "入室后摘簪，发髻轻拢在肩后。"
+        put(e / "spec.json", spec)
+        self.assertFalse(any("names no hair ornaments" in warn for warn in self.cli("plan")["continuity_warnings"]))
+
+
     def test_character_pilot_blocks_batch_before_submission(self):
         spec = self.add_cast()
         sample = self.episode / "frames/look up/first.png"
@@ -321,8 +473,11 @@ class StoryboardTests(unittest.TestCase):
         proof = json.loads(record.read_text("utf-8"))
         reading = {"result": "pass", "shape": "眉外侧一弯接入轮廓。", "surface": "侧光在颊部形成一块柔和亮面。"}
         sheet_reading = {**reading, "closer_to": "channel_animation_anchor",
-                         "head_height_px": 120, "body_height_px": 720}
-        sample_reading = {**reading, "closer_to": "channel_animation_anchor"}
+                         "head_height_px": 120, "body_height_px": 720,
+                         "face_distinctiveness": "相比左图方颌浓眉的辛弃疾母版，本角色为清癯窄颌长脸、疏眉细眼、微须无方腮，绝非换装撞脸。",
+                         "wardrobe_fit": "宋代士人青衫与软巾形制贴合诗境，非通用粗布农夫装。"}
+        sample_reading = {**reading, "closer_to": "channel_animation_anchor",
+                          "wardrobe_fit": "抬头时可见领口叠合和软巾下沿。"}
         for key, row in proof["rows"].items():
             if key != "sheet/friend/default":
                 row.update(sheet_reading if key.startswith("sheet/") else sample_reading)
@@ -332,6 +487,14 @@ class StoryboardTests(unittest.TestCase):
         proof["rows"]["sheet/friend/default"]["shape"] = "通过"
         put(record, proof)
         self.assertIn("shape", self.cli("character-style", expected=2, extra=("--check",))["detail"])
+        # Rubber-stamp or blank face_distinctiveness is blocked on cast sheets.
+        proof["rows"]["sheet/friend/default"].update(sheet_reading, face_distinctiveness="不撞脸")
+        put(record, proof)
+        self.assertIn("face_distinctiveness", self.cli("character-style", expected=2, extra=("--check",))["detail"])
+        # Rubber-stamp or blank wardrobe_fit is blocked on cast sheets.
+        proof["rows"]["sheet/friend/default"].update(sheet_reading, wardrobe_fit="符合")
+        put(record, proof)
+        self.assertIn("wardrobe_fit", self.cli("character-style", expected=2, extra=("--check",))["detail"])
         # Over-realistic 7.5-head body ratio is blocked mathematically even with pass prose.
         proof["rows"]["sheet/friend/default"].update(sheet_reading, body_height_px=900)
         put(record, proof)
@@ -410,7 +573,13 @@ class StoryboardTests(unittest.TestCase):
         spec = self.add_cast()
         bible = json.loads((self.episode / "bible.json").read_text("utf-8"))
         bible["characters"]["friend"]["gender"] = "female"
+        everyday = "Low coiled hair with a bone pin and a narrow-sleeved travel robe."
+        on_stage = "A high double-loop coiffure with gilt pins and a pleated silk stage skirt."
+        scholar = "A soft black cap, a round-collar blue robe and a narrow leather belt."
+        bible["characters"]["poet"]["states"] = {"default": scholar}
+        bible["characters"]["friend"]["states"] = {"default": everyday, "performance": {"text": on_stage}}
         put(self.episode / "bible.json", bible)
+        spec["shots"][1]["char_state"] = {"friend": "performance"}
         spec["char_style_anchor_female"] = str(anchors_dir / "char_style_anchor_female.jpg")
         put(self.episode / "spec.json", spec)
 
@@ -438,10 +607,13 @@ class StoryboardTests(unittest.TestCase):
         ))
         self.assertTrue(male_job["refs"][0].endswith("benchmark.png"))
         self.assertTrue(male_job["char_style_anchor_included"])
+        self.assertIn(scholar, male_job["prompt"])
         female_job = self.cli("image-job", extra=(
-            "--kind", "sheet", "--character", "friend", "--prompt", "南宋女子三视图，素色交领长裙，平底布鞋。",
+            "--kind", "sheet", "--character", "friend", "--char-state", "performance", "--prompt", "女子三视图，平底布鞋。",
         ))
         self.assertTrue(female_job["refs"][0].endswith("char_style_anchor_female.jpg"))
+        self.assertIn(on_stage, female_job["prompt"])
+        self.assertNotIn(everyday, female_job["prompt"])
 
         # Occupied batch frame is blocked before pilot confirmation
         self.assertIn("character-style", self.cli("image-job", expected=2, extra=(
@@ -455,6 +627,9 @@ class StoryboardTests(unittest.TestCase):
         ))
         self.assertTrue(pilot_job["char_style_anchor_included"])
         self.assertTrue(any("_cast_boards" in r for r in pilot_job["refs"]))
+        self.assertIn(scholar, pilot_job["prompt"])
+        self.assertIn(on_stage, pilot_job["prompt"])
+        self.assertNotIn(everyday, pilot_job["prompt"])
 
         # Create pilot image, verify 3-column board with reject_cg_examples, confirm pilot, then batch frame passes
         sample = self.episode / "frames/look up/first.png"
@@ -470,15 +645,26 @@ class StoryboardTests(unittest.TestCase):
             row.update(result="pass", shape="眉眼放大且眼睑立体。", surface="颊面温润哑光，发束整块分组。",
                        closer_to="channel_animation_anchor")
             if key.startswith("sheet/"):
-                row.update(head_height_px=120, body_height_px=720)
+                row.update(head_height_px=120, body_height_px=720,
+                           face_distinctiveness="相比左图辛弃疾方颌短须母版，本角色为瓜子鹅蛋脸/清瘦长脸，眉眼鼻颌完全独立，无撞脸。",
+                           wardrobe_fit="唐代圆领青袍配软脚幞头与丝绸裙饰贴合角色身份，无母图串衣或粗布农夫化。")
+            else:
+                row["wardrobe_fit"] = "试帧可见男子圆领和女子绣边领口，发饰贴着发髻。"
         put(record, proof)
         self.cli("character-style", extra=("--confirm-pilot",))
         batch_job = self.cli("image-job", extra=(
-            "--kind", "frame", "--shot", "detail", "--side", "first",
+            "--kind", "frame", "--shot", "detail", "--side", "first", "--max-refs", "8",
             "--prompt", "两人在墙边停留，柔和天光照亮面颊。",
         ))
         self.assertEqual(batch_job["status"], "ready")
         self.assertTrue(batch_job["char_style_anchor_included"])
+        # On occupied scene frames, each character's own approved cast sheet precedes the shader-only benchmark.
+        poet_idx = next(i for i, r in enumerate(batch_job["refs"]) if r.endswith("poet.png"))
+        bench_idx = next(i for i, r in enumerate(batch_job["refs"]) if r.endswith("benchmark.png"))
+        self.assertLess(poet_idx, bench_idx)
+        self.assertIn("NEVER COPY THIS PERSON'S FACE", batch_job["prompt"])
+        self.assertIn(everyday, batch_job["prompt"])
+        self.assertNotIn(on_stage, batch_job["prompt"])
         # Pure scenic frame omits character style anchors completely
         scenic_job = self.cli("image-job", extra=(
             "--kind", "frame", "--shot", "path", "--side", "first",
@@ -486,6 +672,92 @@ class StoryboardTests(unittest.TestCase):
         ))
         self.assertFalse(scenic_job["char_style_anchor_included"])
         self.assertFalse(any("benchmark" in r for r in scenic_job["refs"]))
+        self.assertNotIn(scholar, scenic_job["prompt"])
+        self.assertNotIn(everyday, scenic_job["prompt"])
+
+    def test_cast_wardrobe_diversity_storyboard_display_and_peasant_warnings(self):
+        self.add_cast()
+        bible = json.loads((self.episode / "bible.json").read_text("utf-8"))
+        # 1. Vague & duplicate facial locks + generic coarse hemp + duplicate default wardrobe + female plain cloth shoes & bare hair trigger plan warnings.
+        vague_lock = "A handsome middle-aged Tang person standing calmly in ancient attire."
+        peasant_robe = "Plain grey-brown coarse hemp peasant tunic, unadorned hair knot, plain black cloth shoes."
+        bible["characters"]["poet"].update(
+            role="Mid-Tang demoted court official (江州司马)",
+            design_note="据诗文背景设定为中唐江州司马。",
+            lock=vague_lock,
+            states={"default": peasant_robe},
+        )
+        bible["characters"]["friend"].update(
+            gender="female",
+            role="Chang'an pipa musician",
+            design_note="据诗文设定为长安琵琶女，非农妇。",
+            lock=vague_lock,
+            states={"default": peasant_robe},
+        )
+        put(self.episode / "bible.json", bible)
+        warned = self.cli("plan")
+        joined_warnings = " | ".join(warned["continuity_warnings"])
+        self.assertIn("lacks concrete facial bone-structure geometry", joined_warnings)
+        self.assertIn("share identical facial lock text", joined_warnings)
+        self.assertIn("rustic/peasant attire", joined_warnings)
+        self.assertIn("share identical states.default wardrobe", joined_warnings)
+        self.assertIn("female role uses generic/men's footwear", joined_warnings)
+        self.assertIn("female state names no hair ornaments/headpieces", joined_warnings)
+
+        # 2. Distinct 7-axis facial locks + tailored dynasty attire, gender-differentiated footwear & scene-rich female ornaments clears warnings and renders in 分镜说明.md.
+        official_lock = (
+            "Lean 44-year-old scholar-official with elongated gaunt face, high cheekbones, "
+            "gentle downward-slanted brows, straight slender nose bridge, and sparse greying goatee."
+        )
+        musician_lock = (
+            "Graceful 29-year-old woman with refined slender oval face, delicate pointed chin, "
+            "thin arched willow-leaf brows, luminous almond eyes, and petite straight nose."
+        )
+        official_attire = (
+            "Mid-Tang blue round-collar yuanlingpao of fine dyed silk, black soft-winged futou cap, "
+            "black leather official belt with gilt clasp and fish pouch, black soft-shaft leather court boots with continuous thin sole."
+        )
+        musician_attire = (
+            "Mid-Tang crimson pleated silk ruqun skirt with embroidered ivory collar and sheer pibo shawl, "
+            "high coiled bun accented with a chased silver comb, pearl hairpin and swaying gold buyao, "
+            "slender embroidered ivory-and-crimson silk cloud-toe slippers with thin continuous sole."
+        )
+        bible["characters"]["poet"]["lock"] = official_lock
+        bible["characters"]["poet"]["states"] = {"default": official_attire}
+        bible["characters"]["friend"]["lock"] = musician_lock
+        bible["characters"]["friend"]["states"] = {"default": musician_attire}
+        put(self.episode / "bible.json", bible)
+        clean = self.cli("plan")
+        self.assertEqual(clean["continuity_warnings"], [])
+        md = (self.episode / "分镜说明.md").read_text("utf-8")
+        self.assertIn("## 人物造型与服饰设定", md)
+        self.assertIn("Mid-Tang demoted court official (江州司马)", md)
+        self.assertIn("据诗文设定为长安琵琶女，非农妇。", md)
+        self.assertIn(official_attire, md)
+        self.assertIn(musician_attire, md)
+
+        # 3. Sheet image-job explicitly rejects face cloning, injects role + face lock + state wardrobe, and reinforces female footwear/ornaments.
+        sheet_job = self.cli("image-job", extra=(
+            "--kind", "sheet", "--character", "poet", "--prompt", "中唐江州司马三视图，平底官靴。",
+        ))
+        self.assertIn("NEVER COPY THIS PERSON'S FACE", sheet_job["prompt"])
+        self.assertIn("Mid-Tang demoted court official", sheet_job["prompt"])
+        self.assertIn(official_lock, sheet_job["prompt"])
+        self.assertIn(official_attire, sheet_job["prompt"])
+        female_sheet_job = self.cli("image-job", extra=(
+            "--kind", "sheet", "--character", "friend", "--prompt", "中唐琵琶女三视图，绣花云头丝履。",
+        ))
+        self.assertIn("feminine continuous-sole silk/embroidered footwear", female_sheet_job["prompt"])
+        self.assertIn(musician_attire, female_sheet_job["prompt"])
+
+        # 4. Genuine rural labor role (e.g. boatman/farmer) wearing coarse hemp emits zero peasant-default warning.
+        bible["characters"]["poet"].update(
+            role="Tang river boatman (船夫)",
+            states={"default": "Dark coarse hemp short tunic, woven bamboo hat, rolled cuffs, straw sandals replaced by soft cloth shoes."},
+        )
+        put(self.episode / "bible.json", bible)
+        rural_plan = self.cli("plan")
+        self.assertEqual(rural_plan["continuity_warnings"], [])
 
     def test_named_master_rejects_another_typography_tier_in_both_workflows(self):
         sys.path.insert(0, str(CLI.parents[2] / "shared/scripts"))

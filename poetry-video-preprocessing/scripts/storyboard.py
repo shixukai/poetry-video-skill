@@ -66,7 +66,50 @@ def frame_line(episode, key, side, label, description):
     return line
 
 
-def render_storyboard(episode, project, shots, orders):
+def _render_cast_section(bible):
+    """Render creator-facing cast & wardrobe design summary before the shot tables."""
+    characters = (bible or {}).get("characters") or {}
+    if not characters:
+        return []
+    from continuity import _state_def
+
+    lines = ["", "## 人物造型与服饰设定", ""]
+    for cid, ch in characters.items():
+        if not isinstance(ch, dict):
+            continue
+        label = str(ch.get("label") or cid).strip()
+        lines.extend([f"### {label}", ""])
+        note = str(ch.get("design_note") or "").strip()
+        if note:
+            lines.extend([note, "", "<details>", "<summary>查看造型制作细节</summary>", ""])
+        meta = []
+        if ch.get("gender"):
+            meta.append(str(ch["gender"]).strip())
+        if ch.get("role"):
+            meta.append(str(ch["role"]).strip())
+        if meta:
+            lines.append(f"- **角色**　{' / '.join(meta)}")
+        if ch.get("identity_reference"):
+            from character_reference import read_identity_reference
+
+            ref = read_identity_reference(cid, ch, None, check_files=False)
+            lines.append(f"- **跨集人物延续**　{ref.source_episode} · {'、'.join(ref.source_shots)}")
+        if ch.get("lock"):
+            lines.append(f"- **面容与体态锁定**　{str(ch['lock']).strip()}")
+        states = ch.get("states") or {}
+        if isinstance(states, dict) and states:
+            for sid, _raw in states.items():
+                text = _state_def(states, sid)["text"].strip()
+                if text:
+                    state_label = "默认服饰与配饰" if sid == "default" else f"状态 `{sid}` 服饰与配饰"
+                    lines.append(f"- **{state_label}**　{text}")
+        if note:
+            lines.extend(["", "</details>"])
+        lines.append("")
+    return lines
+
+
+def render_storyboard(episode, project, shots, orders, bible=None):
     from continuity import state_description
 
     arc = project.get("recitation_arc")
@@ -82,6 +125,7 @@ def render_storyboard(episode, project, shots, orders):
                 shot = shots[row["key"]]
                 action = shot_notes(shot).get("action") or shot.get("action") or shot.get("framing")
                 lines.append(f"- {action or shot['key']}")
+    lines.extend(_render_cast_section(bible))
 
     for edition, label in EDITION_NAMES.items():
         lines.extend(["", f"## {label}", ""])

@@ -14,6 +14,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageOps
 
 import continuity
+from character_reference import read_identity_reference
 from character_style import character_anchor_for, check_anchor_hygiene, character_style, is_female_character, resolve_reject_board
 from episode_standards import hash_file
 from frame_review import board_font
@@ -121,28 +122,53 @@ def prepare_image_job(
     refs: list[tuple[Path, str]] = []
     is_character_job = False
     char_anchor_included = False
+    cast_states: list[tuple[str, str]] = []
+    identity = None
     resolved_target: Path
 
     if kind == "sheet":
         require(character and character in (bible.get("characters") or {}),
                 f"--character must name a character declared in continuity_bible.json (got {character!r})")
         selected_anchor = character_anchor_for(character, spec_path, spec, bible, bible_path, char_anchor)
-        check_anchor_hygiene(selected_anchor, "char_style_anchor", require_min_width=True, reject_board_hash=reject_hash)
+        style_hash, _ = check_anchor_hygiene(selected_anchor, "char_style_anchor", require_min_width=True, reject_board_hash=reject_hash)
         is_character_job = True
         char_anchor_included = True
-        # Highest-weight slot 1 MUST be the channel's stylized 3D animated character benchmark.
+        cast_states.append((character, char_state))
+        identity = read_identity_reference(character, bible["characters"][character], bible_path, reject_board_hash=reject_hash)
         female_note = "female " if is_female_character(character, bible) else ""
-        refs.append((
-            selected_anchor.resolve(),
-            f"the channel's official 3D Guofeng animation {female_note}character sculpting benchmark - match ONLY its "
-            "5.5-6.3 head animated proportions, simplified smooth 3D facial planes, noticeably enlarged "
-            "expressive eyes with sculpted eyelids, smooth solid grouped hair/beard locks and warm matte "
-            "porcelain-clay skin; design the requested character's own identity, age and dynasty costume",
-        ))
+        if identity:
+            same_person = (f"the creator-named earlier portrayal of this SAME PERSON in {identity.source_episode} "
+                           f"({', '.join(identity.source_shots)}). PRIMARY FACIAL IDENTITY: preserve recognizable facial "
+                           "landmarks. Apply the current episode's age, expression, coiffure and clothing.")
+            images = identity.images
+            if len(images) > 1 and len(images) + 1 + len(extras) + int(include_scenic_light) > max(2, max_refs):
+                board = episode / "refs" / "_cast_boards" / f"{name or character}_identity.png"
+                _labeled_cast_board([(p, f"{identity.source_episode} · {i}") for i, p in enumerate(images, 1)], board, root)
+                images = (board.resolve(),)
+            refs.append((images[0], same_person))
+            shader = "the channel's 3D rendering reference for sculpted lids, grouped hair and warm matte materials"
+            if len(images) == len(identity.images) and identity.hashes[0] == style_hash:
+                refs[0] = (images[0], same_person + " This image also supplies the channel rendering reference.")
+            else:
+                refs.append((selected_anchor.resolve(), shader))
+            refs.extend((p, "another view of the same earlier facial identity") for p in images[1:]
+                        if p != selected_anchor.resolve())
+        else:
+            refs.append((
+                selected_anchor.resolve(),
+                f"the channel's official 3D Guofeng animation {female_note}character sculpting benchmark - "
+                "3D RENDERING SHADER & PROPORTION STYLE ONLY (UNRELATED PERSON - NEVER COPY THIS PERSON'S FACE, JAW, "
+                "EYES, BROWS, NOSE, MOUTH, BEARD, EXPRESSION, AGE OR CLOTHES): match ONLY its 5.5-6.4 head stylized "
+                "animated craft, simplified smooth 3D facial planes, noticeably enlarged expressive eyes with sculpted "
+                "eyelids, smooth solid grouped hair locks and warm matte porcelain-clay shading; sculpt a COMPLETELY "
+                "DIFFERENT, UNRELATED INDIVIDUAL's face, bone structure, age, build, hairstyle, headwear, dynasty "
+                "garments, gender-appropriate footwear and ornaments strictly from the character brief",
+            ))
         if include_scenic_light:
             refs.append((scenic.resolve(), "soft ambient channel lighting harmony only (never override character sculpting)"))
         for p in extras:
-            refs.append((p, "supplementary approved costume or color reference only"))
+            if not identity or p not in identity.images:
+                refs.append((p, "supplementary visual detail as specified in the brief, with the outfit and headwear from the selected character state"))
         fallback = continuity.resolve_path(spec_path.parent, spec.get("char_sheet"))
         sheet_target = Path(target) if target else continuity.character_sheet_for(
             character, bible, bible_path, fallback, char_state,
@@ -216,6 +242,9 @@ def prepare_image_job(
                 char_anchor_included = True
                 fallback = continuity.resolve_path(spec_path.parent, spec.get("char_sheet"))
                 # Select the appropriate character style benchmark(s) for this shot's cast (male/female/mixed).
+                # On occupied scene frames (pilot & frame), place the episode's own cast sheet(s) FIRST so the
+                # protagonist's unique facial identity dominates, and place the channel benchmark AFTER strictly
+                # as a 3D shader-style safeguard (never copying the benchmark character's face).
                 style_benchmarks: list[tuple[Path, str]] = []
                 seen_bench: set[Path] = set()
                 for cid in characters:
@@ -223,15 +252,22 @@ def prepare_image_job(
                     if bench not in seen_bench:
                         check_anchor_hygiene(bench, f"{cid} char_style_anchor", require_min_width=True, reject_board_hash=reject_hash)
                         seen_bench.add(bench)
-                        title = "Female 3D animation benchmark" if is_female_character(cid, bible) and bench != char_anchor.resolve() else "Channel 3D animation benchmark"
+                        title = (
+                            "FEMALE 3D SHADER STYLE ONLY (DO NOT COPY FACE)"
+                            if is_female_character(cid, bible) and bench != char_anchor.resolve()
+                            else "3D SHADER STYLE ONLY (DO NOT COPY FACE)"
+                        )
                         style_benchmarks.append((bench, title))
-                cast_entries: list[tuple[Path, str]] = list(style_benchmarks)
+                sheet_entries: list[tuple[Path, str]] = []
                 for cid in characters:
                     state = continuity.char_state_id(shot, cid)
+                    cast_states.append((cid, state))
                     sheet = continuity.character_sheet_for(cid, bible, bible_path, fallback, state)
                     require(sheet and sheet.is_file(), f"{shot_key}: missing approved character sheet for {cid}/{state}")
                     label = (bible["characters"].get(cid) or {}).get("label", cid)
-                    cast_entries.append((sheet.resolve(), f"Cast sheet {cid} ({label})"))
+                    sheet_entries.append((sheet.resolve(), f"EXACT FACE & COSTUME: {cid} ({label})"))
+                cast_entries: list[tuple[Path, str]] = [*sheet_entries, *style_benchmarks]
+                scene_slots = len(refs)
 
                 item_refs = [
                     (p.resolve(), "the approved recurring object sheet")
@@ -241,19 +277,24 @@ def prepare_image_job(
                 extra_pairs = [(p, "supplementary approved visual reference") for p in extras]
                 scenic_pair = (scenic.resolve(), "the channel's 3D Guofeng animation lighting and color harmony reference")
 
-                # Always keep char_style_anchor(s) + every depicted cast sheet in the reference list.
-                # If total slots would exceed max_refs, tile benchmarks + cast sheets into one labeled board.
+                # Always keep every depicted cast sheet FIRST, followed by char_style_anchor(s) as shader-only guard.
+                # If total slots would exceed max_refs, tile cast sheets (left) + shader benchmark (right) into one board.
                 needed_unpacked = len(refs) + len(cast_entries) + 1 + len(item_refs) + len(extra_pairs)
                 if needed_unpacked <= max(2, max_refs):
+                    for sheet_path, title in sheet_entries:
+                        refs.append((
+                            sheet_path,
+                            f"{title} - PRIMARY IDENTITY REFERENCE: match 100% of this person's exact face, bone "
+                            "structure, eyes, brows, nose, jaw, age, hairstyle, headwear, footwear, costume cut and colors",
+                        ))
                     for bench_path, bench_title in style_benchmarks:
                         refs.append((
                             bench_path,
-                            f"{bench_title} - preserve its 5.5-6.3 head animated proportions, simplified smooth 3D facial "
-                            "planes, enlarged expressive eyes, solid grouped hair/beard locks and clean matte "
-                            "porcelain-clay skin under this scene's lighting",
+                            f"{bench_title} - 3D RENDERING SHADER & PROPORTION STYLE ONLY (UNRELATED CHARACTER, "
+                            "NEVER COPY THIS PERSON'S FACE, JAW, EYES, BROWS, NOSE OR BEARD): preserve ONLY its "
+                            "stylized 3D animated shader, grouped hair sculpting and clean matte porcelain-clay skin "
+                            "finish under this scene's lighting",
                         ))
-                    for sheet_path, title in cast_entries[len(style_benchmarks):]:
-                        refs.append((sheet_path, f"{title} - match exact face, hairstyle, headwear, costume cut and colors"))
                     refs.append(scenic_pair)
                     refs.extend(item_refs)
                     refs.extend(extra_pairs)
@@ -267,13 +308,20 @@ def prepare_image_job(
                     refs.append((
                         board_path.resolve(),
                         "a labeled character reference board combining left-to-right: "
-                        "the channel's official 3D Guofeng animation character sculpting benchmark (match its 5.8-6.3 head "
-                        "proportions, simplified smooth 3D planes, enlarged expressive eyes, grouped solid hair/beard locks "
-                        "and matte porcelain-clay skin), followed by each depicted character's exact identity and costume sheet",
+                        "FIRST on the left, each depicted character's EXACT identity and costume sheet (PRIMARY IDENTITY - "
+                        "match 100% of their unique face, bone structure, age, hairstyle, headwear and costume); "
+                        "followed on the right by the channel's 3D shader-style benchmark (RENDERING SHADER ONLY - "
+                        "UNRELATED PERSON, NEVER COPY THIS BENCHMARK'S FACE, JAW, EYES OR BEARD; match only its stylized "
+                        "3D animation shading, grouped hair sculpting and matte porcelain-clay skin finish)",
                     ))
                     for candidate in [*item_refs, *extra_pairs, scenic_pair]:
                         if len(refs) < max(2, max_refs):
                             refs.append(candidate)
+                if scene_slots and any(bible["characters"][cid].get("identity_reference") for cid in characters):
+                    # The current cast sheet carries age and costume into the scene.
+                    # Keep the opening plate and set references for pose and composition.
+                    n_cast = len(sheet_entries) if needed_unpacked <= max(2, max_refs) else 1
+                    refs = refs[scene_slots:scene_slots + n_cast] + refs[:scene_slots] + refs[scene_slots + n_cast:]
             else:
                 refs.append((scenic.resolve(), "the channel's character-free 3D Guofeng animation scenic style and lighting reference"))
                 for item_sheet in continuity.item_sheets_for(shot, bible, bible_path):
@@ -290,6 +338,43 @@ def prepare_image_job(
             job_name = name or f"{shot_key}_{side}"
 
     body = prompt_text.strip()
+    wardrobe = []
+    for cid, state in cast_states:
+        ch = (bible.get("characters") or {}).get(cid) or {}
+        label = ch.get("label") or cid
+        details = []
+        if kind == "sheet":
+            role = str(ch.get("role") or "").strip()
+            if role and role not in body:
+                details.append(f"social role/era: {role}")
+            face_lock = str(ch.get("lock") or "").strip()
+            if face_lock and face_lock not in body:
+                details.append(face_lock)
+            if identity:
+                details.extend(text for text in (identity.carry_over, identity.shift) if text and text not in body)
+        outfit = continuity.costume_for_state(bible, cid, state)
+        if outfit and outfit not in body:
+            details.append(outfit)
+        if details:
+            wardrobe.append(f"{label} ({cid}): {'; '.join(details)}")
+    if wardrobe:
+        if kind == "sheet":
+            female_sheet = bool(character and is_female_character(character, bible))
+            extra_cue = (
+                "For feminine continuous-sole silk/embroidered footwear and head ornaments, follow the role and active outfit, including the specified count, material and wearer's side. "
+                if female_sheet
+                else "Include gender- and role-appropriate continuous-sole period footwear and headwear. "
+            )
+            lead = ("Retain the facial identity in the named earlier portrayal. Use the active episode brief for age, "
+                    "performance, garment layers and ornament placement. " + extra_cue) if identity else (
+                "Sculpt a COMPLETELY NEW, UNRELATED INDIVIDUAL's face, bone structure, age and expression "
+                "(strictly distinct from the benchmark reference's face - never a same-face costume swap), "
+                "paired with dynasty garments, textiles, footwear, hairstyle, headwear and ornaments from these specifications "
+                "(never default to generic peasant clothes or copy the benchmark's robe). " + extra_cue
+            )
+        else:
+            lead = "Follow these wardrobe details wherever visible in the requested framing. "
+        body = body.rstrip(". ") + ". " + lead + " ".join(wardrobe)
     if is_character_job and auto_prefix:
         body = continuity.animated_character_prompt(body)
     final_prompt = f"{body.rstrip('. ')}. {continuity.roles_sentence([role for _, role in refs])}"
@@ -321,5 +406,7 @@ def prepare_image_job(
         "prompt": final_prompt,
         "prepared_at": now(),
     }
+    if identity:
+        payload["identity_reference"] = identity.evidence()
     write_json(job_file, payload)
     return payload

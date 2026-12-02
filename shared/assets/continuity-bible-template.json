@@ -4,6 +4,8 @@
     "Write every lock ONCE, in English, as concrete visible facts: shape, material, color, size, wear marks, and which hand/side. Each lock is pasted verbatim into every shot that shows it, so never re-describe these things in a shot's action text.",
     "Locks also go into LTX I2V prompts: no 'text/calligraphy/title/seal/margin/camera/tripod/watermark' and no negations ('no X', 'without X').",
     "persistent=true + owner: the item is auto-added whenever its owner is in frame (worn costume pieces, carried props) unless the owner's current state lists it in removes.",
+    "Character design: derive the role and the creator-facing Chinese design_note from the poem and commentary. Describe a newly cast person's face, build and distinguishing features in lock. Select period garments, footwear and headwear for the role, activity and scene. State any visible ornament's count, material, fastening and side.",
+    "When the creator specifies the SAME person in an earlier work, set characters.<id>.identity_reference with source_episode, source_shots and local images. Optional carry_over and shift describe recognizable features and episode-specific changes. For aesthetic borrowing, describe the relevant qualities in design_note, lock or states. See Returning characters in shared/references/continuity-bible.md.",
     "Character states: default plus named variants; a state change between shots must carry continuity_break in the keyframe spec. removes/adds name item ids.",
     "Scenes: one per physical set. master = the shot key of the approved wide establishing frame; every other shot of the scene references it. states override time_of_day/weather/light/palette and also need continuity_break.",
     "When the same set supplies several empty inserts, choose an unoccupied master. Describe landmarks and the physical source of light. Put character travel, gaze and changing prop positions in the relevant shot. Reuse an approved sheet for this poet at the depicted age; include a full-length rear view if back shots recur.",
@@ -14,27 +16,29 @@
     "poet": {
       "label": "the poet",
       "gender": "male",
+      "role": "<dynasty + social status/occupation from poem & commentary, e.g. Mid-Tang demoted court official (江州司马) or Southern Song literatus>",
+      "design_note": "<Chinese rationale for 分镜说明.md: 交代朝代、身份、衣料形制、发髻/头冠与配饰依据，避免流于通用农夫农妇粗布装>",
       "sheet": "char_sheet_<poet>.jpg",
-      "lock": "<depicted age, build, face shape, eyebrows, eyes, hair and beard shared across this character's appearances>",
+      "lock": "<facial identity: depicted age and build, face and jaw silhouette, brow and eye shape, nose, cheekbones, lips, facial hair or hairline and skin tone; preserve the specified landmarks for a returning character>",
       "states": {
-        "default": "<period clothing for the depicted role and activity, with headwear, collar, shoulders, waist and footwear>",
-        "<state_id e.g. cape_off>": {
-          "text": "<the complete outfit for this state, including visible layers and footwear>",
+        "default": "<period garments and layers, overlap and sleeve cut, textiles and trim, belt, footwear and headwear for the role and occasion; for a distinctive ornament, describe its number, material, attachment and side>",
+        "<state_id e.g. banquet_or_travel>": {
+          "text": "<complete outfit for the new occasion or life stage: hairstyle, headwear/ornaments, garment cut, textiles, colors, waist accessories and footwear>",
           "sheet": "<approved sheet for this outfit, relative to this bible>",
-          "removes": ["<item id e.g. straw_cape>"],
+          "removes": ["<item id e.g. travel_cloak>"],
           "adds": []
         }
       }
     }
   },
   "items": {
-    "<costume_piece e.g. straw_cape>": {
+    "<costume_piece e.g. travel_cloak>": {
       "kind": "costume",
       "owner": "poet",
       "persistent": true,
-      "lock": "<e.g. knee-length layered golden-brown straw rain cape tied at the throat with a hemp cord>",
-      "aliases": ["<nouns that would mean this item in shot text, e.g. cape, 蓑衣>"],
-      "forbid": ["<wrong variants the model tends to draw, e.g. cloak, fur coat>"]
+      "lock": "<e.g. knee-length indigo wool-silk scholar travel cloak with dark-brocade collar trim tied at the throat with a braided silk cord (use straw_cape only for actual rural rain-labor scenes)>",
+      "aliases": ["<nouns that would mean this item in shot text, e.g. cloak, 斗篷>"],
+      "forbid": ["<wrong variants the model tends to draw, e.g. hooded robe, fur coat>"]
     },
     "<carried_prop e.g. staff>": {
       "kind": "prop",

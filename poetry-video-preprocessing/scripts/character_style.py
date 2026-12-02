@@ -5,13 +5,16 @@ from PIL import Image
 
 import continuity
 from channel_storage import resolve_channel_anchors
-from episode_standards import fingerprint, hash_file
+from character_reference import MIN_CHAR_ANCHOR_WIDTH, check_anchor_hygiene, read_identity_reference
+from episode_standards import BRAND, fingerprint, hash_file
 from preprocess import QA_DIR, now, read_json, require, write_json
 
 
-MIN_CHAR_ANCHOR_WIDTH = 1024
-MIN_HEAD_TO_BODY_RATIO = 4.8
-MAX_HEAD_TO_BODY_RATIO = 6.6
+_CHAR_CFG = BRAND.get("character_consistency") or {}
+MIN_HEAD_TO_BODY_RATIO = float(_CHAR_CFG.get("min_head_to_body_ratio", 4.8))
+MAX_HEAD_TO_BODY_RATIO = float(_CHAR_CFG.get("max_head_to_body_ratio", 6.6))
+_TARGET_RATIO = _CHAR_CFG.get("target_head_to_body_ratio", [5.5, 6.4])
+TARGET_HEAD_TO_BODY_LABEL = f"{_TARGET_RATIO[0]:g}–{_TARGET_RATIO[1]:g}"
 CLOSER_TO_PASS = "channel_animation_anchor"
 
 
@@ -22,31 +25,13 @@ def pending_reading(*, is_sheet=False, include_closer_to=False):
     if is_sheet:
         row["head_height_px"] = None
         row["body_height_px"] = None
+        row["face_distinctiveness"] = ""
+        row["wardrobe_fit"] = ""
     return row
 
 
-def check_anchor_hygiene(path, label, *, require_min_width=False, reject_board_hash=None):
-    """Reject blacklisted legacy CG/macro anchors, review-only reject boards, and low-res thumbnails."""
-    require(path and path.is_file(), f"Missing {label}: {path}")
-    digest = hash_file(path)
-    anchors = resolve_channel_anchors()
-    hit = anchors["rejected_legacy_hashes"].get(digest)
-    if hit:
-        raise ValueError(f"{label} uses the retired reference '{hit['name']}'. {hit['reason']}")
-    if reject_board_hash is None and anchors.get("review_reject_board"):
-        reject_board_hash = hash_file(anchors["review_reject_board"])
-    if reject_board_hash:
-        require(digest != reject_board_hash, f"{label} uses the review-only rejection board as a generation reference.")
-    with Image.open(path) as im:
-        width, height = im.size
-    if require_min_width:
-        require(width >= MIN_CHAR_ANCHOR_WIDTH,
-                f"{label} is too small ({width}x{height}). The minimum width is {MIN_CHAR_ANCHOR_WIDTH} px. "
-                "Use _channel_anchors/char_style_anchor.jpg as the character reference. Thumbnails and screenshots are unsuitable.")
-    return digest, (width, height)
-
-
-def require_reading(reading, label, *, is_sheet=False, require_closer_to=False):
+def require_reading(reading, label, *, is_sheet=False, require_closer_to=False, pilot_wardrobe=False,
+                    returning=False, legacy_sheet=False):
     require(isinstance(reading, dict) and reading.get("result") == "pass",
             f"{label} needs a character style review. Check facial shapes, grouped hair and beard, and skin lighting. Rework realistic CG features.")
     notes = []
@@ -61,6 +46,7 @@ def require_reading(reading, label, *, is_sheet=False, require_closer_to=False):
         closer = reading.get("closer_to")
         require(closer == CLOSER_TO_PASS,
                 f"Compare {label} with both references. Set closer_to to '{CLOSER_TO_PASS}' only when the animation reference is the closer match. Rework a CG match.")
+    rubber_stamp = {"", "ok", "pass", "同上", "通过", "符合", "国风动画", "符合要求", "一致", "不撞脸", "无撞脸", "不同"}
     if is_sheet:
         head_px = reading.get("head_height_px")
         body_px = reading.get("body_height_px")
@@ -69,9 +55,29 @@ def require_reading(reading, label, *, is_sheet=False, require_closer_to=False):
         ratio = body_px / head_px
         require(ratio <= MAX_HEAD_TO_BODY_RATIO,
                 f"{label} has a body-to-head ratio of {ratio:.2f}, above the maximum of {MAX_HEAD_TO_BODY_RATIO}. "
-                "Redraw the cast sheet with a target of 5.5–6.4 heads tall. A 7–8-head figure reads as realistic game CG.")
+                f"Redraw the cast sheet with a target of {TARGET_HEAD_TO_BODY_LABEL} heads tall. A 7–8-head figure reads as realistic game CG.")
         require(ratio >= MIN_HEAD_TO_BODY_RATIO,
                 f"{label} has a body-to-head ratio of {ratio:.2f}, below the minimum of {MIN_HEAD_TO_BODY_RATIO}. The figure reads as chibi. Redraw the cast sheet.")
+        if legacy_sheet:
+            return
+        fd = reading.get("face_distinctiveness")
+        fd_note = fd.strip().casefold().strip("。.!！") if isinstance(fd, str) else ""
+        require(
+            fd_note not in rubber_stamp,
+            (f"{label}: in face_distinctiveness, identify the facial landmarks shared with the named earlier portrayal "
+             "and any change for this episode, comparing other cast members separately.") if returning else
+            f"{label}: compare the cast sheet against the channel style anchor and sibling cast in face_distinctiveness, recording concrete facial differences.",
+        )
+        require(fd_note not in notes, f"{label}: describe face_distinctiveness separately from shape and surface.")
+        notes.append(fd_note)
+    if is_sheet or pilot_wardrobe:
+        wf = reading.get("wardrobe_fit")
+        wf_note = wf.strip().casefold().strip("。.!！") if isinstance(wf, str) else ""
+        require(
+            wf_note not in rubber_stamp,
+            f"{label}: record the visible wardrobe in wardrobe_fit. Check the primary ornament and its wearer-relative side, garment layers, trim or footwear according to the framing.",
+        )
+        require(wf_note not in notes, f"{label}: describe wardrobe_fit separately from the facial and surface observations.")
 
 
 def require_endpoints(readings, cast, shot):
@@ -170,11 +176,15 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
     inputs = {}
     row_anchors = {}
     anchor_hashes = {}
+    identities = {}
     for cid, state in sorted(cast):
         sheet = continuity.character_sheet_for(cid, bible, bible_path, fallback, state)
         require(sheet and sheet.is_file(), f"{cid}/{state}: missing cast sheet for character-style review")
         row_key = f"sheet/{cid}/{state}"
         inputs[row_key] = sheet
+        identity = read_identity_reference(cid, bible["characters"][cid], bible_path, reject_board_hash=reject_hash)
+        if identity:
+            identities[row_key] = identity
         row_anchor = character_anchor_for(cid, spec_path, spec, bible, bible_path, anchor)
         row_anchors[row_key] = row_anchor
         if row_anchor not in anchor_hashes:
@@ -189,7 +199,7 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
     sample_cast = continuity.shot_characters(sample_shot, bible)
     sample_anchor = (
         character_anchor_for(sample_cast[0], spec_path, spec, bible, bible_path, anchor)
-        if sample_cast and all(is_female_character(c, bible) for c in sample_cast)
+        if sample_cast and (len(sample_cast) == 1 or all(is_female_character(c, bible) for c in sample_cast))
         else anchor
     )
     inputs[f"sample/{sample}"] = sample_path
@@ -209,11 +219,20 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
     signatures[f"sample/{sample}"] = fingerprint(
         source, anchor_hashes[sample_anchor], sample_shot, sample_scene, box, hashes,
     )
+    for key, identity in identities.items():
+        signatures[key] = fingerprint(signatures[key], identity.evidence())
+    sample_keys = [f"sheet/{cid}/{continuity.char_state_id(sample_shot, cid)}" for cid in sample_cast]
+    sample_sources = {key: identities[key].evidence() for key in sample_keys if key in identities}
+    if sample_sources:
+        signatures[f"sample/{sample}"] = fingerprint(signatures[f"sample/{sample}"], sample_sources)
     pilot_sig = fingerprint(signatures)
     qa = episode / QA_DIR
     record = qa / "character_style.json"
     saved_doc = read_json(record) if record.is_file() else {}
     prior = saved_doc.get("rows", {})
+    legacy_confirmed = (not sample_sources and saved_doc.get("creator_confirmed_signature") == pilot_sig
+                        and not saved_doc.get("pilot_wardrobe_required")
+                        and "wardrobe_fit" not in prior.get(f"sample/{sample}", {}))
     if prepare:
         from frame_review import make_boards
 
@@ -233,6 +252,13 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
         if reject_board:
             face_panel["third"] = ("禁止的CG写实反例", reject_board)
         panels.append(face_panel)
+        for key, identity in identities.items():
+            for index, image in enumerate(identity.images, 1):
+                panel = {"left": (f"前作同一人物 {index} · {identity.source_episode}", image),
+                         "right": (key, inputs[key])}
+                if sample_keys == [key]:
+                    panel["third"] = ("本集试帧 · 脸部", face_path)
+                panels.append(panel)
         pages = make_boards("character-style", panels, qa, root, width=640 if reject_board else 704)
         rows = {}
         for key, path in inputs.items():
@@ -244,7 +270,12 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
             if is_sheet:
                 reading.setdefault("head_height_px", None)
                 reading.setdefault("body_height_px", None)
+                if not legacy_confirmed or "face_distinctiveness" in reading or "wardrobe_fit" in reading:
+                    reading.setdefault("face_distinctiveness", "")
+                    reading.setdefault("wardrobe_fit", "")
             reading.setdefault("closer_to", "")
+            if not is_sheet and not legacy_confirmed:
+                reading.setdefault("wardrobe_fit", "")
             rows[key] = {**reading, "image": str(path), "signature": signatures[key]}
         confirmed_sig = saved_doc.get("creator_confirmed_signature")
         confirmed_valid = confirmed_sig == pilot_sig
@@ -256,6 +287,8 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
             "reject_board": str(reject_board) if reject_board else None,
             "face_box": box,
             "pilot_signature": pilot_sig,
+            "pilot_wardrobe_required": not legacy_confirmed,
+            "identity_references": {key: ref.evidence() for key, ref in identities.items()},
             "creator_confirmed_signature": confirmed_sig if confirmed_valid else None,
             "creator_confirmed_at": saved_doc.get("creator_confirmed_at") if confirmed_valid else None,
             "creator_note": saved_doc.get("creator_note", "") if confirmed_valid else "",
@@ -276,7 +309,10 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
         row = prior.get(key, {})
         require(row.get("signature") == signature, f"The image or reference for {key} changed. Run character-style again and review the new images.")
         is_sheet = key.startswith("sheet/")
-        require_reading(row, key, is_sheet=is_sheet, require_closer_to=True)
+        legacy_sheet = legacy_confirmed and is_sheet and "face_distinctiveness" not in row and "wardrobe_fit" not in row
+        require_reading(row, key, is_sheet=is_sheet, require_closer_to=True,
+                        pilot_wardrobe=not is_sheet and not legacy_confirmed, returning=key in identities,
+                        legacy_sheet=legacy_sheet)
         if is_sheet:
             ratios[key] = round(row["body_height_px"] / row["head_height_px"], 2)
 

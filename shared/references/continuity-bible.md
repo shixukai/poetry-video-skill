@@ -26,9 +26,103 @@ A cut may change the **camera**, never the **world**. If the boat changes shape,
 
 ## Dress for the passage
 
-Choose each visible person's clothes from the depicted period, role and activity. Include the supporting cast and people seen from behind. For a camp, distinguish the assembled troops, people on camp duties and a mounted officer using visible features such as a laced vest, shoulder guards or a belted service coat. A return home or a transition into memory can motivate another outfit. Record the choice and its cue in the storyboard.
+### Distinct facial identity and cast diversity (anti-clone)
 
-Keep facial identity in the character lock. Put clothing that changes in the corresponding `states` entry. Give a visibly different outfit an approved `states.<id>.sheet` and select it with the shot's `char_state`. Compare the actual opening and ending frames with that sheet, including the identifiable figures in the background. At each return to a setting, check the collar, shoulders and belt against the last appearance there. Use the same comparison on animated cuts and cover images.
+Give different people distinct faces. The channel benchmarks define sculpting, proportion and shader craft. A creator may explicitly identify a character in an earlier work as the same person to portray again. Use the [returning character reference](#returning-characters) for that case. Specify concrete facial geometry in the character's `lock`.
+
+1. **Age & build:** Exact age band and frame (e.g., slender 20-year-old youth, lean gaunt 58-year-old poet, warm sturdy 42-year-old official, petite 18-year-old maiden, poised 45-year-old noblewoman) — never default every poet to a 38-year-old stern bearded man.
+2. **Skull & jaw silhouette:** Contrasting face shape (elongated gaunt face with narrow pointed chin, slender oval, fuller warm round cheeks, strong square jaw, high prominent cheekbones, delicate heart-shaped face).
+3. **Brows & eyes:** Distinct brow arch/thickness and eye geometry (slender phoenix-tilted eyes, wide bright round eyes, gentle drooping outer corners, sharp slanted sword brows, thin arched willow-leaf brows, weathered heavy brows).
+4. **Nose & lips:** Distinct bridge and profile (high aquiline bridge, straight slender bridge, petite gently upturned tip, broad warm rounded nose; composed thin lips vs. fuller warm smile).
+5. **Facial hair & hairline:** Distinct per age and character (clean-shaven youth, wispy long scholar goatee, neat trimmed mustache-and-chin beard, full martial beard, frost-streaked temples, high hairline, soft side locks).
+6. **Skin tone & life wear:** Varied natural matte tones (fair ivory, warm cream, light olive, sun-weathered frontier bronze) and age-appropriate stylized crease cues (smooth youthful vs. subtle eye-corner character lines on elders — still matte animated, never realistic pores).
+7. **Recognizable identity.** For a newly cast person, compare the shape of the face, eyes, brows, nose and jaw with the channel model and the other people in the scene. For a returning person, compare these landmarks with the named earlier portrayal and record how age, lighting or performance changes their appearance.
+
+| Archetype example | Distinct 7-axis facial geometry (all within Light Chaser 3D Guofeng style) |
+| --- | --- |
+| **Youthful romantic poet / young nobleman (20–26)** | Lean tapered oval face, clean-shaven jaw, bright lively upturned eyes, crisp arching brows, straight slender nose, fair warm ivory tone, agile `6.2`-head slender build |
+| **Warm genial middle-aged literatus (38–48)** | Softer fuller oval face, kind slightly curved eyes with gentle outer corners, rounded warm cheeks, medium rounded nose bridge, sparse neat mustache & chin tuft, warm easy expression |
+| **Gaunt weary exiled / elder poet (52–65)** | Narrow elongated face with sculpted high cheekbones and hollow lower cheeks, deep-set compassionate eyes with slightly downward-slanted brows, slender prominent aquiline nose, frost-streaked temples, long wispy silver-black beard, lean slightly stooped shoulders |
+| **Heroic frontier general / chivalric knight (28–40)** | Strong angular cheekbones and square jaw, fierce slanted sword brows, focused bold eyes, high straight bridge, sun-weathered warm bronze skin, crisp short martial beard or clean-shaven jaw, broad shoulders (`5.9`-head sturdy build) |
+| **Serene scholarly lady / literati woman (24–36)** | Refined slender oval face with delicate chin, long thin arched willow-leaf brows, calm luminous almond eyes, petite straight nose, gentle composed lips, translucent warm ivory skin (`5.6–6.0`-head graceful build) |
+| **Vivacious festive maiden / young dancer (16–22)** | Soft heart-shaped face with youthful fullness, large sparkling rounded eyes, softly arched brows, small delicate nose, bright expressive smile (`5.3–5.6`-head lively build) |
+| **Dignified mature noblewoman / elder matron (42–58)** | Balanced mature oval face with serene poise, steady warm eyes with subtle stylized laughter lines, refined bridge, calm maternal dignity |
+| **Weathered boatman / mountain elder (50–65+)** | Broad sun-tanned warm face, thick expressive bushy brows, crinkled laughing/squinting eyes, broader rounded nose, stubby grey-white beard or hearty weathered chin |
+
+### Returning characters
+
+When the creator names the same person in an earlier work, inspect recognizable source frames. A quiet three-quarter view often identifies the person. A profile or a moment from the finished film can clarify a silhouette or show how the lids and mouth move. Record the episode and shot or timecode, and stage the original frame or a readable native face crop under the local episode's `refs/`.
+
+Set `characters.<id>.identity_reference` for that person. For a request about another character's elegance, materials or acting, describe the particular quality to borrow in `design_note`, `lock` or the outfit state. The source character's facial identity stays with its own casting.
+
+```json
+{
+  "source_episode": "《如梦令·常记溪亭日暮》",
+  "source_shots": ["s02", "s13", "朗诵版 00:07.5"],
+  "images": ["refs/prior_three_quarter.png", "refs/prior_front.png"],
+  "carry_over": "Small rounded nose tip, soft chin and brown irises enclosed by curved lids.",
+  "shift": "Mature cheek planes and a quieter gaze in the window light."
+}
+```
+
+`source_episode`, `source_shots` and `images` identify the source. Use `carry_over` and `shift` when naming a particular feature or change helps. The current episode's state supplies its clothing, hair and props. The prior face leads the turnaround job. Scene images use the resulting current cast sheet.
+
+### Choose dynasty garments, textiles and status from the passage
+
+**Never default characters to generic peasant/farmer attire (农夫/农妇 — drab grey-brown coarse hemp tunics, burlap wraps, unadorned peasant buns, or straw hats).** Reserve rustic field clothes strictly for people whose occupation in the poem or commentary is genuinely agricultural labor, fishing, woodcutting, ferrying, or rural poverty. A riverside, autumn wind, mountain path, courtyard, exile, nostalgia, or melancholic mood is NOT evidence of peasant status — a demoted Tang official is still a Tang official, a Song noblewoman in solitude still wears Song silk and proper hairpins, and a Chang'an musician still carries her urban craft and taste.
+
+In the creator-facing `design_note`, quote the words that identify the person or the occasion. When the work leaves their occupation open, label your casting as an interpretation and name the visible detail that carries it. In 《蜀道难》, “问君西游何时还” gives the direction of travel and a relationship. A manuscript case can make this episode’s choice of a traveling scholar legible. The addressee's historical identity remains open. Apply the same distinction to women, including anonymous speakers. Let the work and the scene determine whether someone dresses for fieldwork, a journey, a performance or a private visit.
+
+Design every cast member's appearance, clothing, hairstyle, headwear, and ornaments directly from **four cues in the poem and appreciation script**:
+
+1. **Dynasty & era:** Match historical cuts and proportions (e.g., High/Mid/Late Tang round-collar *yuanlingpao* & *futou*, high-waisted *qixiong* / *qiyao* *ruqun* & flowing *pibo* shawl; Song *lanshan* / *zhiduo* / *daopao* & *dongpojin* / *fujin* caps, long slender *beizi* & pleated *baidiequn*; Wei-Jin wide robes; Han *quju* / *zhiju*).
+2. **Social identity & occupation:** Declare `"role"` (English dynasty + social identity) and `"design_note"` (Chinese creator-facing rationale, rendered into `分镜说明.md` under `## 人物造型与服饰设定` before any image is generated) on every character in `continuity_bible.json`.
+3. **Occasion & life stage:** Differentiate court audience, banquet, Lantern Festival, travel/exile, study, boudoir/garden, temple/seclusion, and frontier military watch — plus youth vs prime vs elder.
+4. **Textiles, silhouette, headwear & ornaments:** Specify fabric grade (fine dyed silk, damask, brocade trim, gauze, wool/felt travel cloak, lacquered leather armor — vs coarse linen ONLY for manual labor), color harmony, waist fastening (leather/jade/gilded belt, silk ribbon, jade pendant, purse/fan/sword), and complete head styling (coiffure, *futou* / *jin* / *guan* / *zanhua* / gold, silver, pearl, jade, or tortoiseshell hairpins, combs, ear drops). Keep hands, playing sleeves, and sightlines clear; consult dated artifacts or period paintings when a distinctive form is uncertain.
+
+| Poem / commentary archetype | Garment cut, layers & textiles | Headwear, coiffure & ornaments |
+| --- | --- | --- |
+| **Court / local official** (e.g. 江州司马、朝臣) | Dynasty-accurate round-collar *yuanlingpao* (Tang: scarlet/crimson/blue-green by rank; Song: long *gongfu* or *lanshan* over inner robe), crisp pleated hem, fine matte silk or woven damask | *Futou* (soft-winged Tang or straight-winged Song) or scholar *jin*; leather/jade/gilded official belt (*diexie* / *gedai*), fish-tally pouch or waist jade |
+| **Literatus / scholar / traveling poet** | Layered *daopao* / *zhiduo* / wide-sleeved *shenyi* in refined mineral hues (celadon, indigo, moon-white, ink-teal, warm ochre), fine dyed silk or combed cotton-silk; felt/silk travel cloak (*dapeng* / *hechang*) in cold/rain | Neat topknot with *dongpojin*, *fujin*, *wushamao*, or jade/horn hairpin (*fazan*); silk waist sash with jade pendant, folding fan, scroll, or wine gourd (never default burlap) |
+| **Noblewoman / palace or literati lady** (e.g. 李清照、闺阁/贵妇) | High-waisted Tang *ruqun* with translucent *pibo* shawl, or Song layered *beizi* over patterned *moxiong* and pleated silk skirt; soft woven silk/gauze with embroidered collar/cuff borders | Period-specific bun (Tang high *jiji* / *duomaji* / *shuanghuan*; Song *gaoji* / crown comb), pearl, jade, gold or silver hairpins, floral ornaments (*zanhua*), delicate ear drops, silk ribbon |
+| **Musician / courtesan / festive maiden** (e.g. 琵琶女、元夕游女) | Expressive dyed silk stage or festival attire (cinnabar red, apricot, kingfisher blue, ivory brocade trim); on quieter river/later-life passages, refined faded silk with clear playing sleeves rather than peasant rags | Signature silver/gold comb (*yinbi*), *buyao* / butterfly or willow-blossom ornaments (*xue-liu*), neat braided/coiled bun with a smaller silver or jade pin when off-stage |
+| **Young nobleman / chivalric knight** (游侠、少年公子) | Fitted narrow-sleeved riding robe (*quelingpao* / *hufu*), contrasting embroidered collar/cuffs, brocade sash, riding boots | Jade or silver crown (*shufaguan*), braided hair ribbon, gilded belt clasp, sword/dagger with lacquered scabbard |
+| **Frontier general / soldier** (边塞将士) | Lacquered lamellar armor (*mingguangjia* / *buyanjia*) over dyed battle tunic, layered shoulder guards, leather/silk war cloak | Period helmet (*doumou*) or tied battle headscarf/crown, armored waist belt, bowcase/quiver/spear/blade |
+| **Daoist / Buddhist monastic / mountain hermit** | Clean crane-robe (*hechang*) / *daopao* with contrasting dark edge trim, or *jiasha* / monk robe — serene and neat, not dirty rags | Lotus crown (*lianhuaguan*), wood/jade hairpin, or clean tonsured head;拂尘, prayer beads, or lacquer qin |
+| **Actual rural worker** (农夫、渔翁、艄公、樵夫 — **ONLY when poem/script depicts rural labor**) | Practical short jacket (*duanhe*), coarse linen/hemp tunic, rolled cuffs, straw rain cape (*suoyi*) / woven bamboo hat (*douli*) when working in fields, boats, or rain | Simple cloth head-wrap, woven bamboo hat, or neat village bun with dyed cloth ribbon / wood pin / wildflower |
+
+### Differentiate men's and women's period footwear
+
+Never put male and female characters in the same generic plain black cloth shoes. Lock exact gender-, dynasty-, and role-appropriate footwear on every cast sheet while strictly preserving a thin, continuous stitched cloth or low leather sole (zero wooden clogs, geta, or raised wooden teeth; keep natural healthy proportions — never bound feet):
+
+| Gender & role | Period footwear silhouette, textile & color |
+| --- | --- |
+| **Men — scholar / literatus / quiet travel** | Black, deep-indigo, or slate stitched cloth *lü* / square-toe (*fangtou*) or gently upturned cloud-toe (*qiaotou*) cloth shoes with crisp cotton-cloth binding and continuous thin stitched sole |
+| **Men — court official / imperial audience** | Black satin or matte soft-shaft court boots (*wupíxué* / *liuhéxué*) paired with round-collar *yuanlingpao* / *gongfu*, smooth continuous low sole |
+| **Men — frontier general / young nobleman / rider** | Fitted dark-brown or black leather riding boots with stitched cuff trim and continuous low leather sole |
+| **Men — monastic / actual rural worker** | Grey-indigo monastic cloth shoes (*sengxie* / *shifangxie*) or practical flat woven hemp/cloth work shoes (only when poem depicts rural labor) |
+| **Women — noblewoman / literati lady / palace or festival scene** | Slender dyed-silk or brocade **embroidered shoes (*xiuhuaxie*)** or upturned **cloud-toe / ruyi-toe silk slippers (*qiaotoulü* / *yuntoulü*)** harmonized with the skirt/sash (ivory, blush-apricot, cinnabar, celadon, mist-blue, plum with gold/silk floral or cloud embroidery), slim continuous stitched cloth/silk sole |
+| **Women — quiet courtyard / autumn river / travel** | Feminine tapered dyed-silk or fine woven cloth flat shoes with delicate embroidered piping or subtle woven motif (still clearly slimmer and more refined than men's shoes) |
+| **Women — equestrian / chivalric heroine** | Trim fitted soft leather riding boots paired with narrow-sleeved riding attire (only when the passage depicts riding or martial action) |
+
+### Scene-rich women's coiffure and head ornaments
+
+Choose headwear for the passage, its social occasion and the wearer's approved appearance. Specify the count, material, fastening, shape and anatomical side of a distinctive piece. On a turn, its visible face foreshortens or disappears behind the hair. A single well-crafted ornament can carry a quiet indoor scene. Contrasting occasions can use separate states and a motivated `continuity_break`.
+
+| Scene & occasion | Dynasty coiffure silhouette | Head ornaments, textiles & placement |
+| --- | --- | --- |
+| **Lantern Festival / Chang'an streets / Spring outing** (元夕灯会、春游赏花) | Lush Tang twin-loop (*shuanghuanji*) / high *duomaji* / *feixianji*, or Song festive *gaoji* | Seasonal *zanhua* silk/fresh blossoms (peony, apricot, snow-willow *xueliu* & gilt moth *e'er* ornaments), swaying gold-pearl *buyao* (步摇), paired floral combs (*huashu*), braided silk ribbons (*fadaì*), delicate pearl/jade ear drops |
+| **Palace banquet / Court & stage performance** (宫宴、教坊乐舞、酒楼奏乐) | Sculpted high Tang *jiji* / *baoji* or Song *chaotianji* crown bun | Chased silver or gold crescent comb (*yinbi* / *jinshu*) at the crown, gilt filigree *huasheng* / paired *chaidui* pins, pearl strands (*zhulian*), kingfisher-blue enamel floral pins (点翠风), optional subtle Tang forehead *huadian* (花钿) |
+| **Boudoir / Garden / Study & reading** (闺阁书房、庭院品茶、题词赏花) | Graceful Song *tongxinji* / low-side *woji* or Tang *banduoji* | White-jade or tortoiseshell crescent comb tucked on one side, matched twin pearl/jade hairpins (*zhuchai* / *yuzan*), a small seasonal flower sprig (osmanthus, plum, crabapple), slender teardrop jade/pearl ear drops |
+| **Autumn river / Parting / Moonlit boat / Travel** (秋江别离、舟行羁旅、月夜怀人) | Neatly dressed low coiled bun or soft side-swept chignon | Chased silver or celadon-jade hairpin, small carved comb at the temple/crown, narrow silk hair ribbon, or sheer gauze travel veil (*weimao* / *fujin*) in wind/rain — restrained elegance, never rustic rags |
+| **Winter snow / Hearth / Cold-weather outing** (雪夜围炉、冬日出行) | Soft low chignon or wrapped crown bun | Warm red-plum branch, amber/coral, or pearl hairpin, plus an embroidered silk forehead band (*mò'é* / 抹额) with a centered jade/pearl clasp when Song/Ming winter chill applies |
+| **Fresh village / lotus-picking / silk-reeling** (采莲、采桑、浣纱 — ONLY when poem depicts it) | Clean lively twin buns or neat low braid/coil | Dyed indigo or peach patterned cloth hair-tie, simple smooth silver/bamboo/wood pin, or a single freshly plucked lotus bud / wildflower |
+
+In 《琵琶行》 the performer's account names a silver comb and a red silk skirt. Use the garment and her rehearsed ease on the Chang’an stage. In the tapping scene the comb is in her hand. On the river, a smaller pin in a neatly dressed bun and sleeves that clear the strings can carry her history into her present life. The host's blue official robe, *futou* cap, and black court boots/cloth *lü*, the departing friend's refined travelling robe, and the performer's slender silk embroidered slippers should all read separately. Distinguish every recurring cast member through silhouette, textile grade, footwear, headwear, and ornament placement — not merely by recoloring the same generic tunic.
+
+Keep facial identity in the character's `lock`. Describe the cut, overlap and layers of the garments, the main ornament and the placement of woven or embroidered details in the appropriate outfit state. Judge the work in the framing it will occupy. A close-up reveals a pin and its fastening, a raised arm may reveal a cuff and its lining, and a seated or standing full figure shows how the skirt meets the shoe and the sole meets the floor. Record the visible details in the existing `wardrobe_fit` observations for the sheet and scene-lit pilot. Use the existing shot observation for details visible in subsequent endpoints.
+
+For an on-screen action such as lifting a comb from the hair into a hand, carry its position through `entry_state` and `exit_state`. For a motivated single-piece change between scenes, use an owned item and the outfit state's `adds` or `removes`. A different outfit can have its own `states.<id>.sheet`. Select the state with `char_state` and describe the transition in `continuity_break`.
 
 ## Writing locks
 

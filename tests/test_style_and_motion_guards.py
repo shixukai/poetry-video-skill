@@ -122,7 +122,7 @@ class StyleAndMotionGuardTests(unittest.TestCase):
 
         self.assertNotIn("character sculpting", scenic_prompt)
         self.assertIn("hair grouped into broad sculpted masses", char_prompt)
-        self.assertIn("6.2-head animated proportions", char_prompt)
+        self.assertIn("stylized 5.5-6.4 head animated proportions", char_prompt)
         custom = cont.compose_keyframe_prompt({**char_shot, "prompt": "The poet raises a cup."}, bible, [])
         self.assertIn("The poet raises a cup", custom)
         self.assertIn(cont.CHAR_STYLE_PREFIX, custom)

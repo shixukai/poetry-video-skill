@@ -925,8 +925,9 @@ def cmd_style_prompt(args: argparse.Namespace) -> int:
 
 def cmd_continuity_lint(args: argparse.Namespace) -> int:
     c = _cont()
-    spec, bible, bible_path = c.load_spec_and_bible(args.spec, args.bible)
-    report = c.lint(spec, bible, bible_path=bible_path, check_files=args.check_files)
+    spec_path = Path(args.spec)
+    spec, bible, bible_path = c.load_spec_and_bible(spec_path, args.bible)
+    report = c.lint(spec, bible, bible_path=bible_path, spec_path=spec_path, check_files=args.check_files)
     report["spec"] = str(args.spec)
     report["bible"] = str(bible_path) if bible_path else None
     print(json.dumps(report, ensure_ascii=False, indent=2))

@@ -26,6 +26,7 @@
     "character_style_anchor_required": true,
     "canonical_anchor_dir_name": "_channel_anchors",
     "min_char_anchor_width_px": 1024,
+    "min_head_to_body_ratio": 4.8,
     "target_head_to_body_ratio": [5.5, 6.4],
     "max_head_to_body_ratio": 6.6,
     "creator_pilot_confirmation_required": true,
@@ -35,7 +36,7 @@
     "face_likeness_qa_sheet_required": true,
     "whole_episode_style_qa_sheet_required": true,
     "text_only_character_shots_banned": true,
-    "stylized_3d_proportions": "5.8-6.3 heads theatrical animated feature silhouette (EP04 Xin Qiji benchmark), simplified smooth sculpted 3D facial planes, noticeably enlarged expressive animated eyes with thick sculpted eyelids, hair and beard sculpted as smooth solid grouped 3D locks, clean warm matte porcelain-clay SSS skin",
+    "stylized_3d_proportions": "5.5-6.4 heads target (4.8-6.6 allowed; EP04 Xin Qiji male benchmark ~5.8-6.3 heads, EP04 female benchmark ~5.2-6.2 heads), simplified smooth sculpted 3D facial planes, noticeably enlarged expressive animated eyes with thick sculpted eyelids, hair and beard sculpted as smooth solid grouped 3D locks, clean warm matte porcelain-clay SSS skin",
     "banned_character_styles": [
       "live_action_photography",
       "ue5_metahuman_semirealistic_game_cg",

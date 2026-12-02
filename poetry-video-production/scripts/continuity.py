@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -28,9 +29,10 @@ SCENE_STATE_FIELDS = SCENE_ENV_FIELDS + ("palette",)
 STYLE_PREFIX = "Light Chaser theatrical stylized 3D Guofeng animated feature film still"
 CHAR_STYLE_PREFIX = (
     "Pixar / Light Chaser theatrical stylized 3D Guofeng animated feature film still, "
-    "6.2-head animated proportions, simplified smooth sculpted 3D facial planes, "
+    "stylized 5.5-6.4 head animated proportions tailored to the character's age and build, "
+    "simplified smooth sculpted 3D facial planes, "
     "noticeably enlarged expressive animated eyes with thick sculpted eyelids, "
-    "hair grouped into broad sculpted masses, warm matte porcelain-clay skin with continuous soft 3D volume wrapping around rounded cheeks"
+    "hair grouped into broad sculpted masses, warm matte porcelain-clay skin with continuous soft 3D volume wrapping across the character's distinct sculpted facial structure"
 )
 # Locks are injected verbatim into LTX I2V prompts, so they must obey the I2V prompt discipline
 # (motion-and-layout.md): no overlay/hardware words and no negated nouns (they bleed in at CFG 1.0).
@@ -73,12 +75,57 @@ VEHICLE_OCCUPANT_RE = re.compile(
     re.IGNORECASE,
 )
 MULTI_PERSON_NEG_RE = re.compile(r"\b(?:two\s+people|multiple\s+characters|extra\s+people|crowd)\b", re.IGNORECASE)
+PEASANT_ATTIRE_RE = re.compile(
+    r"农夫|农妇|村妇|庄稼[汉人]|粗麻|粗布衣|麻布衣|补丁衣|破旧(?:粗布|麻衣)"
+    r"|\b(?:peasant|farmer|farmhand|villager|burlap|homespun|coarse[ -]+(?:hemp|linen)"
+    r"|rough[ -]+(?:hemp|linen)|ragged|tattered[ -]+(?:tunic|robe|clothes))\b",
+    re.IGNORECASE,
+)
+RURAL_ROLE_RE = re.compile(
+    r"农|渔|樵|耕|牧|舟子|艄公|船夫|田园|村|贫|隐士|劳作"
+    r"|\b(?:farmer|peasant|villager|fisherman|fisher|boatman|oarsman|ferryman"
+    r"|woodcutter|shepherd|herdboy|plou?ghman|labou?rer|rural|agrarian|rustic|beggar|hermit)\b",
+    re.IGNORECASE,
+)
+PLAIN_MENS_FOOTWEAR_RE = re.compile(
+    r"男(?:鞋|履|式布鞋|靴)|(?:素|普通)?黑(?:色)?布鞋"
+    r"|\b(?:men'?s[ -]+(?:cloth[ -]+)?(?:shoes?|boots?|footwear)"
+    r"|(?:plain|simple)[ -]+(?:black[ -]+)?cloth[ -]+shoes?|black[ -]+cloth[ -]+shoes?)\b",
+    re.IGNORECASE,
+)
+FEMALE_HAIR_ORNAMENT_RE = re.compile(
+    r"簪|钗|篦|梳|步摇|珠翠|珍珠|珠花|簪花|花钿|发带|抹额|帷帽|耳坠|耳饰|头饰|玉钗|银梳|金钗|点翠|冠"
+    r"|\b(?:hairpin|hair[ -]?pin|pins?|comb|combs|buyao|zanhua|huadian|mo'?e|weimao|fujin"
+    r"|flower|flowers|floral|blossom|blossoms|peony|plum|osmanthus|lotus|willow"
+    r"|ribbon|ribbons|ornament|ornaments|pearl|pearls|jade|silver|gold|gilt|coral|amber|tortoiseshell"
+    r"|crown|diadem|headpiece|headwear|earring|earrings|ear[ -]?drops?|veil)\b",
+    re.IGNORECASE,
+)
+UNADORNED_FEMALE_OK_RE = re.compile(
+    r"丧|孝|病|寝|睡|尼|姑|道姑|女冠|出家|农|村|渔|樵|贫"
+    r"|\b(?:mourning|bereaved|sleeping|bedside|ill|sick|nun|monastic|daoist|buddhist|farmer|peasant|villager|laborer|labourer|beggar)\b",
+    re.IGNORECASE,
+)
+UNADORNED_STATE_RE = re.compile(
+    r"丧|孝|病|寝|睡|\b(?:mourning|bereaved|sleeping|bedside|ill|sick|undressed)\b",
+    re.IGNORECASE,
+)
+FACIAL_GEOMETRY_RE = re.compile(
+    r"方颌|方脸|长脸|瘦削|清癯|瓜子脸|鹅蛋脸|圆脸|尖下巴|下颌|高颧|颧骨|眉弓|剑眉|柳叶眉|浓眉|细眉|丹凤眼|杏眼|圆眼|眼尾|鹰钩鼻|直鼻|挺鼻|鼻梁|鼻尖|薄唇|厚唇|胡须|长须|短须|无须|山羊须|络腮|霜白"
+    r"|\b(?:oval|round(?:ed)?|gaunt|elongated|narrow|square|angular|heart[- ]shaped|pointed|tapered|slender|broad|fuller)[ -]+(?:face|jaw|chin|cheeks?|cheekbones?|brow|nose)"
+    r"|\b(?:jawline|cheekbones?|brow[ -]?ridge|eyebrows?|brows?|almond[ -]?eyes?|phoenix[ -]?eyes?|upturned[ -]?eyes?|drooping[ -]?eyes?|aquiline|nose[ -]?bridge|clean[- ]shaven|goatee|mustache|moustache|beard|frost[- ]streaked)\b",
+    re.IGNORECASE,
+)
 
 
 def footwear_issues(where: str, positive_visual_text: str) -> list[str]:
     match = WOODEN_FOOTWEAR.search(positive_visual_text)
     if match:
-        return [f"{where}: prohibited footwear '{match.group()}'; describe a period cloth shoe with a continuous sole"]
+        return [
+            f"{where}: prohibited footwear '{match.group()}'; describe gender- and role-appropriate continuous-sole "
+            "period footwear (e.g. men's stitched cloth lü or soft leather boots; women's slender embroidered silk "
+            "slippers or upturned cloud-toe shoes)"
+        ]
     return []
 
 
@@ -87,7 +134,7 @@ def character_style_issues(where: str, positive_visual_text: str, *, character: 
     if match:
         return [
             f"{where}: realism/game-CG trigger '{match.group()}' (even negated words bleed in at CFG 1.0); "
-            "describe positive stylized 3D animated film sculpting instead (6.0-6.5 head proportions, "
+            "describe positive stylized 3D animated film sculpting instead (5.5-6.4 head proportions, "
             "simplified smooth facial planes, softly enlarged animated eyes, matte porcelain-clay skin)"
         ]
     if character:
@@ -202,12 +249,17 @@ def effective_items(shot: dict, bible: dict) -> list[str]:
     return out  # an explicitly declared item always stays (e.g. the removed hat lying on the table)
 
 
+def costume_for_state(bible: dict, cid: str, state_id: str) -> str:
+    """Visible outfit and headwear selected for this character and occasion."""
+    return _state_def(bible["characters"][cid].get("states"), state_id)["text"].strip()
+
+
 def _char_text(bible: dict, cid: str, state_id: str) -> str:
     ch = bible["characters"][cid]
-    st = _state_def(ch.get("states"), state_id)
+    costume = costume_for_state(bible, cid, state_id)
     label = ch.get("label", cid)
     txt = f"{label}: {ch.get('lock', '').strip()}"
-    return f"{txt}; {st['text'].strip()}" if st["text"].strip() else txt
+    return f"{txt}; {costume}" if costume else txt
 
 
 def continuity_clause(shot: dict, bible: dict) -> str:
@@ -271,6 +323,12 @@ def scene_master_key(shot: dict, bible: dict) -> str | None:
     return (bible["scenes"].get(shot["scene"]) or {}).get("master")
 
 
+def is_female_character(cid: str, bible: dict) -> bool:
+    entry = (bible.get("characters") or {}).get(cid) or {}
+    gender = str(entry.get("gender") or "").strip().casefold()
+    return gender in {"female", "woman", "f", "女", "女性"}
+
+
 def shot_reference_plan(
     shot: dict,
     bible: dict,
@@ -280,6 +338,7 @@ def shot_reference_plan(
     spec_char_sheet: Path | None,
     keyframes_dir: Path,
     char_style_anchor: Path | None = None,
+    char_style_anchor_female: Path | None = None,
 ) -> list[tuple[Path, str]]:
     """Ordered (path, role) references for one continuity shot.
 
@@ -306,11 +365,34 @@ def shot_reference_plan(
         if sheet is None:
             raise ValueError(f"{shot['key']}: character {cid} needs an approved sheet")
         label = (bible["characters"].get(cid) or {}).get("label", cid)
-        refs.append((sheet, f"the character sheet of {label} - same face, hair, beard, headwear, costume "
+        refs.append((sheet, f"the character sheet of {label} - PRIMARY IDENTITY REFERENCE: match 100% of this person's "
+                            f"exact facial bone structure, eyes, brows, nose, jaw, age, hair, beard, headwear, costume "
                             f"cut and colors"))
-    if characters and char_style_anchor and all(p.resolve() != char_style_anchor.resolve() for p, _ in refs):
-        refs.append((char_style_anchor, "the approved Guofeng animation character style: match its simplified "
-                                        "facial planes, grouped hair and matte shading; keep each cast member's identity"))
+    if characters:
+        selected_anchors: list[tuple[Path, str]] = []
+        for cid in characters:
+            entry = (bible.get("characters") or {}).get(cid) or {}
+            custom = bible_file(bible, bible_path, entry.get("style_anchor"))
+            if custom and custom.is_file():
+                anchor_p = custom
+                anchor_note = "the approved Guofeng animation character style"
+            elif is_female_character(cid, bible) and char_style_anchor_female and char_style_anchor_female.is_file():
+                anchor_p = char_style_anchor_female
+                anchor_note = "the approved female Guofeng animation character style"
+            elif char_style_anchor:
+                anchor_p = char_style_anchor
+                anchor_note = "the approved Guofeng animation character style"
+            else:
+                continue
+            if all(p.resolve() != anchor_p.resolve() for p, _ in refs) and all(
+                p.resolve() != anchor_p.resolve() for p, _ in selected_anchors
+            ):
+                selected_anchors.append((anchor_p, anchor_note))
+        for anchor_p, anchor_note in selected_anchors:
+            refs.append((anchor_p, f"{anchor_note} (3D RENDERING SHADER & PROPORTION STYLE ONLY - UNRELATED PERSON, "
+                                   "NEVER COPY THIS BENCHMARK'S FACE, JAW, EYES, BROWS, NOSE OR BEARD): match ONLY "
+                                   "its simplified 3D planes, grouped hair sculpting and matte shading; preserve 100% "
+                                   "of each cast member's distinct facial identity from their own character sheet"))
     if master_path is not None and not is_master and not derive:
         refs.append((master_path, "the approved master frame of this scene - keep the identical set geography, "
                                   "background landmarks, objects and lighting direction"))
@@ -425,7 +507,14 @@ def _lock_problems(where: str, lock: str) -> list[str]:
     return out
 
 
-def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, check_files: bool = False) -> dict:
+def lint(
+    spec: dict,
+    bible: dict | None,
+    *,
+    bible_path: Path | None = None,
+    spec_path: Path | None = None,
+    check_files: bool = False,
+) -> dict:
     issues: list[str] = []
     warnings: list[str] = []
     if bible is None:
@@ -438,17 +527,104 @@ def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, chec
     if not scenes:
         issues.append("bible defines no scenes")
 
+    default_wardrobes: dict[str, list[str]] = {}
+    face_locks: dict[str, list[str]] = {}
+    returning_cast = {cid: ch for cid, ch in chars.items() if ch.get("identity_reference") is not None}
+    if returning_cast:
+        shared = str(Path(__file__).resolve().parents[2] / "shared" / "scripts")
+        if shared not in sys.path:
+            sys.path.insert(0, shared)
+        from character_reference import read_identity_reference
+        from episode_standards import hash_file
+
+        base = spec_path.parent if spec_path else (bible_path.parent if bible_path else Path("."))
+        rejected = resolve_path(base, spec.get("char_style_reject_board"))
+        reject_hash = hash_file(rejected) if check_files and rejected and rejected.is_file() else None
+        for cid, ch in returning_cast.items():
+            try:
+                read_identity_reference(cid, ch, bible_path, check_files=check_files, reject_board_hash=reject_hash)
+            except (ValueError, OSError) as exc:
+                issues.append(str(exc))
     for cid, ch in chars.items():
-        if len(ch.get("lock", "").strip()) < MIN_LOCK_CHARS:
+        face_lock = ch.get("lock", "").strip()
+        if len(face_lock) < MIN_LOCK_CHARS:
             issues.append(f"character {cid}: lock missing/too vague (age, face, hair/beard, headwear, robe cut, "
                           f"colors, material, belt, shoes)")
-        issues += _lock_problems(f"character {cid}", ch.get("lock", ""))
-        for sid in (ch.get("states") or {}):
-            st = _state_def(ch.get("states"), sid)
-            issues += _lock_problems(f"character {cid} state {sid}", st["text"])
+        else:
+            if not FACIAL_GEOMETRY_RE.search(face_lock):
+                warnings.append(
+                    f"character {cid}: lock lacks concrete facial bone-structure geometry (face/jaw shape, brows, "
+                    "eyes, nose, cheekbones, or beard/clean-shaven); vague locks cause the generator to clone "
+                    "char_style_anchor's face (see continuity-bible.md#distinct-facial-identity-and-cast-diversity-anti-clone)"
+                )
+            if not ch.get("identical_twin"):
+                norm_lock = " ".join(face_lock.split()).casefold()
+                face_locks.setdefault(norm_lock, []).append(cid)
+        issues += _lock_problems(f"character {cid}", face_lock)
+        states = ch.get("states") or {}
+        default_outfit = _state_def(states, "default")["text"].strip()
+        if not default_outfit:
+            warnings.append(
+                f"character {cid}: states.default is empty; declare dynasty- and role-accurate garment cut, "
+                "textiles, hairstyle/headwear and ornaments so generation does not default to generic peasant attire"
+            )
+        elif not ch.get("shared_uniform"):
+            norm_outfit = " ".join(default_outfit.split()).casefold()
+            default_wardrobes.setdefault(norm_outfit, []).append(cid)
+        role_context = " ".join(
+            str(ch.get(k) or "") for k in ("role", "label")
+        )
+        wardrobe_blob = " ".join([
+            str(ch.get("lock") or ""),
+            *(_state_def(states, sid)["text"] for sid in states),
+        ])
+        peasant_hit = PEASANT_ATTIRE_RE.search(wardrobe_blob)
+        if peasant_hit and not RURAL_ROLE_RE.search(role_context):
+            warnings.append(
+                f"character {cid}: wardrobe mentions rustic/peasant attire ('{peasant_hit.group()}') without a "
+                "declared rural/labor role; verify whether the poem/commentary depicts rural labor rather than "
+                "a scholar, official, noblewoman, musician, traveler or warrior (see continuity-bible.md#dress-for-the-passage)"
+            )
+        female = is_female_character(cid, bible)
+        unadorned_ok = bool(UNADORNED_FEMALE_OK_RE.search(role_context))
+        for sid in states:
+            st = _state_def(states, sid)
+            st_text = st["text"].strip()
+            issues += _lock_problems(f"character {cid} state {sid}", st_text)
+            if female and st_text and not unadorned_ok and not UNADORNED_STATE_RE.search(sid):
+                mens_shoe_hit = PLAIN_MENS_FOOTWEAR_RE.search(st_text)
+                if mens_shoe_hit:
+                    warnings.append(
+                        f"character {cid} state {sid}: female role uses generic/men's footwear ('{mens_shoe_hit.group()}'); "
+                        "differentiate women's footwear (e.g. slender embroidered silk slippers, upturned cloud-toe shoes, "
+                        "or piped dyed-silk flat shoes with continuous soles) from men's footwear"
+                    )
+                worn = effective_items({"use_char": True, "characters": [cid], "char_state": sid}, bible)
+                active_ornaments = " ".join(items[i].get("lock", "") for i in worn if i in items
+                                            and items[i].get("owner", cid) == cid)
+                removed_ornament = any(FEMALE_HAIR_ORNAMENT_RE.search(items[i].get("lock", ""))
+                                       for i in st["removes"] if i in items and items[i].get("owner") == cid)
+                if not FEMALE_HAIR_ORNAMENT_RE.search(st_text + " " + active_ornaments) and not removed_ornament:
+                    warnings.append(
+                        f"character {cid} state {sid}: female state names no hair ornaments/headpieces; "
+                        "describe the chosen coiffure and its visible ornaments for this occasion "
+                        "(see continuity-bible.md#scene-rich-womens-coiffure-and-head-ornaments)"
+                    )
             for iid in st["removes"] + st["adds"]:
                 if iid not in items:
                     issues.append(f"character {cid} state {sid}: unknown item '{iid}'")
+    for cids in face_locks.values():
+        if len(cids) > 1:
+            warnings.append(
+                f"characters {cids}: share identical facial lock text; differentiate skull/jaw shape, age, brows, "
+                "eyes, nose and facial hair so cast members do not clone faces (set identical_twin=true only for actual twins)"
+            )
+    for cids in default_wardrobes.values():
+        if len(cids) > 1:
+            warnings.append(
+                f"characters {cids}: share identical states.default wardrobe text; differentiate silhouette, "
+                "garment cut, textiles, headwear and ornaments across distinct roles (set shared_uniform=true if intentional)"
+            )
     for iid, it in items.items():
         if it.get("kind") not in ITEM_KINDS:
             issues.append(f"item {iid}: kind must be one of {sorted(ITEM_KINDS)}")
@@ -634,7 +810,7 @@ def lint(spec: dict, bible: dict | None, *, bible_path: Path | None = None, chec
         for iid, it in items.items():
             if it.get("sheet"):
                 files[f"item_sheet:{iid}"] = bool(bible_file(bible, bible_path, it["sheet"]).is_file())
-        base_dir = bible_path.parent if bible_path else Path(".")
+        base_dir = spec_path.parent if spec_path else (bible_path.parent if bible_path else Path("."))
         for name in ("style_anchor", "char_style_anchor", "char_style_anchor_female", "char_sheet"):
             if spec.get(name):
                 resolved = resolve_path(base_dir, str(spec[name]))

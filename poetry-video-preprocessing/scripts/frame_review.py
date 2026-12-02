@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 import continuity
 from build_publish_covers import checked_cover_reviews, cover_decision, cover_review_rows
-from character_style import pending_reading, require_endpoints
+from character_style import character_anchor_for, is_female_character, pending_reading, require_endpoints
 from episode_standards import fingerprint, hash_file as file_hash
 
 from finale_card import cached_layer, plate_path
@@ -42,8 +42,9 @@ def make_boards(group, rows, qa, root, anchor=None, *, width=448, anchor_label="
     height, heading, rows_per_page = width * 9 // 16, 32, 4
     pages = []
     font = board_font(root)
+    has_row_anchor = any("anchor" in row for row in rows)
     has_third = any("third" in row for row in rows)
-    columns = 3 if (anchor or has_third) else 2
+    columns = 3 if (anchor or has_row_anchor or has_third) else 2
     for start in range(0, len(rows), rows_per_page):
         batch = rows[start:start + rows_per_page]
         page = Image.new("RGB", (columns * width, (height + heading) * len(batch)), "#20252a")
@@ -51,7 +52,9 @@ def make_boards(group, rows, qa, root, anchor=None, *, width=448, anchor_label="
         for pos, row in enumerate(batch):
             top = pos * (height + heading)
             images = [row["left"], row["right"]]
-            if anchor:
+            if "anchor" in row:
+                images.insert(0, row["anchor"])
+            elif anchor:
                 images.insert(0, (anchor_label, anchor))
             elif "third" in row:
                 images.append(row["third"])
@@ -209,8 +212,19 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
         decisions, pages = [], {}
         occupied = [row for row in groups["pairs"] if row["context"].get("characters")]
         if occupied:
-            pages["character-frames"] = make_boards("character-frames", occupied, qa, root,
-                        spec_path.parent / spec["char_style_anchor"], width=640, anchor_label="频道人物母图")
+            default_char_anchor = spec_path.parent / spec["char_style_anchor"]
+            bible_path = continuity.resolve_path(spec_path.parent, spec.get("continuity_bible"))
+            occupied_rows = []
+            for row in occupied:
+                cast = row["context"]["characters"]
+                row_anchor = (
+                    character_anchor_for(cast[0], spec_path, spec, bible, bible_path, default_char_anchor)
+                    if len(cast) == 1 or all(is_female_character(c, bible) for c in cast)
+                    else default_char_anchor
+                )
+                ref_label = "频道女性人物母版" if row_anchor.resolve() != default_char_anchor.resolve() else "频道人物母图"
+                occupied_rows.append({**row, "anchor": (ref_label, row_anchor)})
+            pages["character-frames"] = make_boards("character-frames", occupied_rows, qa, root, width=640)
         for group, rows in groups.items():
             pages[group] = make_boards(group, rows, qa, root, anchor if group == "pairs" else None)
             for row in rows:
