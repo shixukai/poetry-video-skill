@@ -157,7 +157,7 @@ def animated_character_prompt(body: str) -> str:
 # ---------------------------------------------------------------- loading
 
 def load_json(path: str | Path) -> dict[str, Any]:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
 def resolve_path(base: Path, value: str | None) -> Path | None:

@@ -1,6 +1,6 @@
 ---
 name: poetry-video-preprocessing
-description: Prepare storyboards, shot endpoints and publishing covers for classical Chinese poetry videos. Check for duplicates, plan the recitation as a continuous visual story, write the creator’s Chinese storyboard, review both edit orders and create four covers that each feature a clearly visible person. Deliver the standard package after the creator confirms the local preview. Use for new episodes, cover requests and revisions.
+description: Prepare storyboards, shot endpoints and publishing covers for classical Chinese poetry videos. Check for duplicates, plan the recitation as a continuous visual story, write the creator’s Chinese storyboard, review both edit orders and create four covers that each feature a clearly visible person. Deliver the standard package after the creator confirms the local preview. Use for new episodes, cover requests and revisions. Do not use for voice synthesis, I2V animation, HyperFrames compositing (use poetry-video-production), or platform publishing and archival (use poetry-video-publishing).
 ---
 
 # Poetry Video Preprocessing
@@ -14,7 +14,7 @@ Read the [shared episode standards](../shared/references/episode-standards.md) b
 **Prepare and review the episode in the local workspace. Write one standard package to the preprocessing delivery folder only after the creator explicitly confirms the final preview.**
 
 - Work in a local workspace under `POETRY_VIDEO_PREPROCESS_WORK_DIR`, never inside `POETRY_VIDEO_PREPROCESS_DIR`. Every command except `deliver` refuses a path inside the preprocessing folder. Read that folder only for duplicate checks or to look at an earlier delivery.
-- Duplicate-check receipts, locks, references, generations, plates, prompts, boards, previews and the overview stay local. This includes manual copies, mirrors and helper scripts.
+- Duplicate-check receipts, locks, references, generations, lettering layers, prompts, boards, previews and the overview stay local (only the final approved clean closing plates `refs/plates/<finale>/{first,last}.png` travel inside the confirmed delivery package). This includes manual copies, mirrors and helper scripts.
 - A start request, a revision request, silence, approval of a single sample, visual QA or a passing local `verify` is not confirmation. If a cover, frame, text, edit list or the overview changes after the creator looked at it, verify again, show the new preview and wait for fresh confirmation.
 - A natural-language confirmation of the preview just shown is enough. The creator need not supply a code; pass the saved `preview_id` on their behalf.
 
@@ -34,7 +34,7 @@ Run every step through [`scripts/preprocess.py`](scripts/preprocess.py) with the
 | 8. Visual review | `review <episode>` | `qa/preprocess/review.json`, `qa/preprocess/*.jpg` boards | Every row passes, including a visible-person observation for each exported cover |
 | 9. Local preview | `verify <episode>` | `qa/preprocess/handoff.json` (`verified_local`, `preview_id`), `分镜总览.jpg` | `status: verified_local` |
 | 10. Creator confirmation | Show all four JPEGs, `分镜说明.md`, `分镜总览.jpg`, `frames/<finale>/last.png` and any changed shots at reading size | — | Explicit confirmation of this preview |
-| 11. Delivery | `deliver <episode> --approved-preview <preview_id>` | One package of 2N + 8 files in the preprocessing folder and a local delivery receipt | `status: delivered` |
+| 11. Delivery | `deliver <episode> --approved-preview <preview_id>` | One `poetry-preprocessing/3` package (`2N + 2F + 8` files, typically `2N + 10`) in the preprocessing folder and a local delivery receipt | `status: delivered` |
 
 Run `audit` at any time to list everything in the preprocessing folder that is not a valid standard package. It only reads.
 
@@ -57,7 +57,7 @@ Run `audit` at any time to list everything in the preprocessing folder that is n
 
 ### Standard delivery package
 
-`deliver` copies the [shared package](../shared/references/episode-standards.md#standard-storyboard-handoff) to `<preprocessing folder>/<author>_<poem_title>/`. It includes two native PNGs per shot, four approved JPEGs in `covers/`, `分镜说明.md`, both edit lists and `qa/preprocess/handoff.json`. It re-verifies the local workspace without writing, checks the preview hash against the confirmed `preview_id`, refuses when the same poem already sits in another folder, assembles and verifies the copy in a temporary sibling, and exposes it with one rename.
+`deliver` copies the [shared package](../shared/references/episode-standards.md#standard-storyboard-handoff) to `<preprocessing folder>/<author>_<poem_title>/`. It includes two native PNGs per shot, two clean unlettered closing plates per distinct finale shot under `refs/plates/<finale>/`, four approved JPEGs in `covers/`, `分镜说明.md`, both edit lists and `qa/preprocess/handoff.json`. It re-verifies the local workspace without writing, checks the preview hash against the confirmed `preview_id`, refuses when the same poem already sits in another folder, assembles and verifies the copy in a temporary sibling, and exposes it with one rename.
 
 - A repeat with the same preview returns `already_delivered` and changes nothing.
 - A confirmed revision of a delivered poem keeps the folder name and needs `--replace`. Start it from the original local workspace, or run `dedup --revise` in a new one.
@@ -72,7 +72,7 @@ When the creator asks for a match to a finished film, identify and record its [m
 
 ## Check the poem before generating assets
 
-`dedup` queries the production status and duplicate checker for the published index, archive, publish queue and review queue. It also checks local workspaces and every package in the preprocessing folder. It writes only the local receipt.
+`dedup` queries the production status and duplicate checker for the published index, archive, publish queue and review queue. It also checks local workspaces, every active package in the preprocessing folder (`预处理`), and any archived preprocessing packages (`预处理归档`). It writes only the local receipt.
 
 Start storyboarding and image generation after a `clear` result. Report the title and source of an existing match so the creator can resume that episode. For a shared ci tune with different subtitles, compare first lines or the original poems and repeat with `--distinction`. Restore access and repeat the check if any required source is unavailable.
 
@@ -80,12 +80,12 @@ For an existing queued or archived film with no original local workspace, `dedup
 
 ## Storyboard the appreciation as well as the recitation
 
-Write and read through the complete recordable narration using the [shared appreciation standard](../shared/references/appreciation-script.md) before choosing shots. Use its passage-by-passage review to catch a missing interpretation while it is still a script edit. The creator approves those spoken words with the frames, and production carries them into the voice plan.
+Write and read through the complete recordable narration using the [shared appreciation standard](../shared/references/appreciation-script.md) before choosing shots. Make the appreciation **concrete and complete in poetic conception (*意境*)** — paint each movement's sensory world (light, color, sound, distance, gesture), unpack specific words and turns without falling back on hollow mood labels, and do not truncate middle or closing imagery for fear of length (production adapts narration pace smoothly for longer commentary). Use its passage-by-passage review to catch a thin gloss or missing interpretation while it is still a script edit. The creator approves those spoken words with the frames, and production carries them into the voice plan.
 
 For a script-only request, run `python ../poetry-video-production/scripts/check_consistency.py appreciation <voice-plan.json> --manifest <appreciation-edit.json>` as soon as the narration and its review excerpts are ready. Shots, images and audio can come later.
 
 - Work from the script and edit list of each edition. Cover the full poem and finale in the recitation edition. The appreciation edition also needs the transition into commentary and every explanatory beat. A change in an image's meaning, a historical recollection or a contrast between two lines may need its own shot.
-- Choose the opening shot in each edition’s own playback order. In `storyboard.first`, describe the figure, the setting and what connects them at first glance. Record the visible change in the first two seconds in `storyboard.action`. Inspect the actual `first.png` at phone-feed width and record the gesture or gaze you can see in `text_image_observation`. Follow the [opening shot standard](../shared/references/art-bible.md#opening-shot).
+- Choose the opening shot in each edition’s own playback order. In `storyboard.first`, describe the figure, the setting and what connects them at first glance. In `storyboard.action`, describe what the viewer can follow within two seconds, such as a hand pausing at a closed gate. Each opening shot needs a written action. Inspect the actual `first.png` at phone-feed width and record the gesture or gaze you can see in `text_image_observation`. Follow the [opening shot standard](../shared/references/art-bible.md#opening-shot).
 - Read each passage before locking its setting. Mark who speaks to whom, the time and place, and the image or action that carries the line. When a dream, recollection, change of speaker or change of scale moves the poem elsewhere, give that passage a suitable setting and explain the cut. In each playable shot's `storyboard`, pair a short verbatim `text_cue` from its script with `visual_evidence` describing what the viewer can see. A metaphor can be staged through action, distance, light or gesture.
 - Give each distinct framing and action a stable shot key. Reuse the same pair across editions when framing, action and both endpoints agree. Preserve each edition's cut order. The required inventory is the union of both edit lists.
 - Use the [keyframe specification](../shared/assets/keyframes-spec-template.json) and [continuity bible](../shared/assets/continuity-bible-template.json). Fix the character's age, face, headwear, clothing, footwear and carrying hand, recurring objects, set landmarks, weather, light and screen direction. Mark changes of place or time motivated by the commentary. Record continuing poses in `entry_state` and `exit_state`. Run `plan` to check coverage against the scripts before drawing.
@@ -103,6 +103,8 @@ Record the recitation’s through-line in `preprocess.json` under `recitation_ar
 ## Generate the first and last images
 
 **Apply the channel’s character style to leads, supporting cast, crowds and flashbacks in both edits.** Follow the [character art standard](../shared/references/art-bible.md#core-visual-signature). `init` copies the approved originals from `_channel_anchors/` into the episode’s `refs/`. Use the EP04 Xin Qiji turnaround for the general or male character reference, the EP04 female reference board for women, and the Jiangnan mist and pavilion image for unoccupied settings. Exclude legacy 472 px thumbnails and photorealistic bamboo images. Inspect front and profile views for enlarged eyes with thick sculpted lids, broad brow, nose and cheek planes, matte poreless skin and solid groups of hair and beard. A full standing figure must measure **4.8–6.6 heads tall**, with a target of **5.5–6.4**. Mark `fail` and redraw realistic 7–8-head figures, pores or wrinkles, individual hairs or stubble, waxy game faces, or facial features that flatten into 2D color blocks.
+
+When a passage calls for gray hair, apply the [natural graying standard](../shared/references/art-bible.md#natural-graying) to the cast state and prompts. Inspect the temples on the cast sheet and scene-lit pilot at native and phone size. A solid white streak that reads as dye needs correction before pilot approval.
 
 **Prepare every image job with `preprocess.py image-job`**, including hosted `image_gen`, Qwen and manual generation. Its reference assembly and batch checks apply to all three routes. See the [image job workflow](references/workflow.md#image-jobs) and [character pilot](references/workflow.md#character-pilot).
 
@@ -141,7 +143,7 @@ Look at each pair with the captions covered, then read the assigned passage. Rec
 
 When posture carries the meaning of a line, read the silhouette at preview size. Check where the hands, waist and supporting surface meet and which parts a foreground object hides. Record the posture visible to the viewer and revise an ambiguous pose before presenting it.
 
-Play each edition’s recitation in order with subtitles hidden. For every cut, record the outgoing action, gaze or image that leads into the next shot. If a line break is the only reason for a cut, merge the shots or carry the action through it and review the sequence again.
+Play each edition’s recitation in order with subtitles hidden. For each cut, record the action, gaze, sound or paired image that leads into the next shot. When the verse changes line in the middle of one action, carry the action through the break and watch the sequence again. If an early object or gesture returns, check that the later shot gives it meaning.
 
 Before showing a character-edit preview, compare its decoded PNG pixels against the approved frame on the same pixel grid. Include the feathered edge in the edit mask. Require zero changed pixels outside it and record the count in the pair's review reason.
 
@@ -157,4 +159,4 @@ Open both lettered finale PNGs at reading size and in a phone-size preview. Chec
 
 Run `verify` after all rows pass. It checks file format, dimensions, hashes and current decisions, writes the local `handoff.json` with its `preview_id`, and renders the standard overview `分镜总览.jpg` (both editions in playback order, opening and closing frame per shot). Show the creator all four final covers, the local `分镜说明.md`, `分镜总览.jpg` and the lettered `frames/<finale>/last.png`. Include the changed shots at reading size on a revision. Wait for confirmation of this version.
 
-After explicit confirmation of that preview, run `deliver <episode> --approved-preview <preview_id>` (add `--replace` for a confirmed revision of an already delivered poem). Confirm `status: delivered`, `format: poetry-preprocessing/2` and the 2N + 8 files under the returned `episode_dir`, and link the creator there. Keep local-only requests local.
+After explicit confirmation of that preview, run `deliver <episode> --approved-preview <preview_id>` (add `--replace` for a confirmed revision of an already delivered poem). Confirm `status: delivered`, `format: poetry-preprocessing/3` and the `2N + 2F + 8` files (typically `2N + 10`) under the returned `episode_dir`, and link the creator there. Keep local-only requests local.

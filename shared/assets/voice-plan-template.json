@@ -2,7 +2,8 @@
   "_notes": [
     "Every episode requires TWO voice plans run through poetry-video-production/scripts/synthesize_cctv_dual_register.py --plan:",
     "  1) Recitation Edition: role=poem ONLY, clause-breathed slow cadence (1.45-1.95 chars/s), generous 1.2-1.9s inter-beat gaps.",
-    "  2) Appreciation Edition: Act I full-poem role=poem beats + 1.3-1.6s gap_after + Act II complete recordable narration. Follow shared/references/appreciation-script.md and put its review excerpts in the appreciation edit manifest.",
+    "  2) Appreciation Edition: Act I full-poem role=poem beats + 1.3-1.6s gap_after + Act II complete concrete recordable narration expressing the poem's full poetic conception (意境). Follow shared/references/appreciation-script.md and put its review excerpts in the appreciation edit manifest.",
+    "Adaptive narration pace: role=poem always stays 1.45-1.95 chars/s; role=narration defaults to 3.30 chars/s [3.15-3.50] and automatically speeds up to 3.55 [3.35-3.75] at >=260 narration Hanzi and 3.75 [3.50-3.95] at >=420 Hanzi. Optional job fields narration_pace ('auto'|'standard'|'medium_long'|'long'|'brisk') or narration_target_cps ([lo, hi], <=4.00) can override the automatic tier.",
     "One job per plan file so build_episode_master.py reads jobs[0] and summary_out[0] cleanly. Beats must be contiguous 1..N.",
     "Replace the directions in text and tts_text with the original Chinese verse or finished Mandarin narration before synthesis.",
     "For an audio preview, set bgm_wav and the job's out_mix_wav. Optional top-level bgm_volume sets the same under-speech level as the edition manifest.",

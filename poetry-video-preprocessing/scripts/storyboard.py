@@ -33,6 +33,13 @@ def shot_notes(shot):
     return notes
 
 
+def opening_action(notes, shot):
+    for action in (notes.get("action"), shot.get("action")):
+        if isinstance(action, str) and action.strip():
+            return action
+    return None
+
+
 def missing_storyboard_fields(project, shots, orders):
     """Identify creator-facing storyboard fields that would otherwise render as placeholders."""
     from continuity import state_description
@@ -52,6 +59,8 @@ def missing_storyboard_fields(project, shots, orders):
                     missing.append(f"shot/{key}:first")
                 if not (notes.get("last") or state_description(shot, "exit_state") or shot.get("hold_reason")):
                     missing.append(f"shot/{key}:last")
+            if index == 0 and not opening_action(notes, shot):
+                missing.append(f"{edition}/{key}:action")
             if index > 0 and not (row.get("cut_reason") or shot.get("continuity_break")):
                 missing.append(f"{edition}/{key}:cut_reason")
     return missing
@@ -109,7 +118,7 @@ def _render_cast_section(bible):
     return lines
 
 
-def render_storyboard(episode, project, shots, orders, bible=None):
+def render_storyboard(episode, project, shots, orders, bible=None, *, legacy_opening=False):
     from continuity import state_description
 
     arc = project.get("recitation_arc")
@@ -165,7 +174,10 @@ def render_storyboard(episode, project, shots, orders, bible=None):
                     lines.append(f"- **切入理由**　{reason}")
                 first = notes.get("first") or state_description(shot, "entry_state") or "待补首帧画面。"
                 last = notes.get("last") or state_description(shot, "exit_state") or shot.get("hold_reason") or "待补尾帧画面。"
-                action = notes.get("action") or shot.get("action") or shot.get("hold_reason")
+                if position == 1 and not legacy_opening:
+                    action = opening_action(notes, shot) or shot.get("hold_reason")
+                else:
+                    action = notes.get("action") or shot.get("action") or shot.get("hold_reason")
                 lines.append(frame_line(episode, key, "first", "首帧", first))
                 if action:
                     lines.append(f"- **镜内动作**　{action}")

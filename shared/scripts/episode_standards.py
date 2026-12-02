@@ -16,10 +16,13 @@ EDITION_LABELS = {edition: BRAND["editions"][edition]["label_zh"] for edition in
 _HANDOFF = BRAND["preprocessing_handoff"]
 HANDOFF_FORMAT = _HANDOFF["format"]
 LEGACY_HANDOFF_FORMAT = "poetry-preprocessing/1"
+PREVIOUS_HANDOFF_FORMAT = "poetry-preprocessing/2"
+ACCEPTED_HANDOFF_FORMATS = (LEGACY_HANDOFF_FORMAT, PREVIOUS_HANDOFF_FORMAT, HANDOFF_FORMAT)
 COVER_HANDOFF_FORMAT = "poetry-covers/1"
 HANDOFF_RECEIPT = _HANDOFF["receipt"]
 STORYBOARD_NAME = _HANDOFF["storyboard"]
 OVERVIEW_NAME = _HANDOFF["overview"]
+FINALE_PLATES_DIR = _HANDOFF.get("finale_plates_dir", "refs/plates")
 STORYBOARD_EDITIONS = tuple(_HANDOFF["storyboard_edition_order"])
 EDIT_FILES = {edition: f"cuts/{edition}.json" for edition in EDITIONS}
 FRAME_SIDES = tuple(_HANDOFF["frame_sides"])
@@ -53,6 +56,10 @@ BANNED_SCRIPT_GROUPS = {
 
 def frame_file(key, side):
     return f"frames/{key}/{side}.png"
+
+
+def plate_file(key, side):
+    return f"{FINALE_PLATES_DIR}/{key}/{side}.png"
 
 
 def fingerprint(*values):
@@ -106,10 +113,10 @@ def reviewed_cover_files(reviews):
     return files
 
 
-def package_files(keys, covers):
-    """All files in this handoff. Legacy v1 packages have an empty cover inventory."""
+def package_files(keys, covers, plates=()):
+    """All files in this handoff. Legacy v1 omits covers & plates; v2 omits plates; v3 includes clean finale plates."""
     return {*(frame_file(key, side) for key in keys for side in FRAME_SIDES),
-            STORYBOARD_NAME, *EDIT_FILES.values(), HANDOFF_RECEIPT, *covers}
+            STORYBOARD_NAME, *EDIT_FILES.values(), HANDOFF_RECEIPT, *covers, *plates}
 
 
 def cover_preview_id(record):
@@ -118,9 +125,14 @@ def cover_preview_id(record):
 
 def confirmed_cover_hashes(receipt, slug=None):
     if receipt is None:
-        root = resolve_storage()["preprocess_dir"]
-        if root and slug:
-            receipt = root / slug / HANDOFF_RECEIPT
+        storage = resolve_storage()
+        for key in ("preprocess_dir", "preprocess_archive_dir"):
+            root = storage.get(key)
+            if root and slug:
+                candidate = root / slug / HANDOFF_RECEIPT
+                if candidate.is_file():
+                    receipt = candidate
+                    break
     if receipt is None or not receipt.is_file():
         raise ValueError("Supply --preprocess-handoff with the confirmed storyboard or local cover-only receipt")
 
@@ -134,7 +146,8 @@ def confirmed_cover_hashes(receipt, slug=None):
         if record.get("status") != "confirmed" or cover_preview_id(record) != record.get("preview_id"):
             raise ValueError("Show the four local covers and confirm their current preview in preprocessing first")
         return {Path(name).name: checksum for name, checksum in covers.items()}
-    if (record.get("format") != HANDOFF_FORMAT or record.get("contents") != "deliverables"
+    if (record.get("format") not in (PREVIOUS_HANDOFF_FORMAT, HANDOFF_FORMAT)
+            or record.get("contents") != "deliverables"
             or (record.get("status"), record.get("delivery_status")) != ("verified", "delivered")):
         raise ValueError("Publishing covers need a confirmed preprocessing handoff with four reviewed JPEGs")
     files = record["files_sha256"]
@@ -247,3 +260,78 @@ def plan_card(segments, layout, project):
         card["title_size"] = layout["title_size"]
     check_type_overrides({**layout, **card})
     return card
+
+
+def resolve_cadence(role, *, narration_hanzi=None, job=None, seg=None, brand=None):
+    """Resolve (min_cps, max_cps, ideal_cps, tier) for poem or narration from brand-tokens.json.
+
+    Poetic recitation (`role == 'poem'`) always keeps its slow ceremonial cadence.
+    Appreciation narration (`role == 'narration'`) uses the standard [3.15, 3.50] (ideal 3.30) window
+    for concise scripts and automatically steps up cleanly for longer commentary via
+    `narration_dsp.long_narration_tiers`, or honors explicit job/segment overrides capped at `max_explicit_cps`.
+    """
+    tokens = brand if isinstance(brand, dict) else BRAND
+    audio = tokens.get("audio_cctv1_locked") or {}
+    if role == "poem":
+        dsp = audio.get("poem_dsp") or {}
+        lo, hi = dsp.get("target_cps", [1.45, 1.95])
+        ideal = float(dsp.get("ideal_cps", (float(lo) + float(hi)) / 2.0))
+        return {"min_cps": float(lo), "max_cps": float(hi), "ideal_cps": ideal, "tier": "poem_standard"}
+
+    dsp = audio.get("narration_dsp") or {}
+    base_lo, base_hi = dsp.get("target_cps", [3.15, 3.50])
+    base_ideal = float(dsp.get("ideal_cps", (float(base_lo) + float(base_hi)) / 2.0))
+    max_explicit = float(dsp.get("max_explicit_cps", 4.00))
+    tiers = sorted(
+        (t for t in (dsp.get("long_narration_tiers") or []) if isinstance(t, dict)),
+        key=lambda t: int(t.get("min_hanzi", 0)),
+    )
+
+    def _validate_override(raw_range, raw_ideal, label):
+        if not isinstance(raw_range, (list, tuple)) or len(raw_range) != 2:
+            raise ValueError(f"{label}: expected [min_cps, max_cps]")
+        lo, hi = float(raw_range[0]), float(raw_range[1])
+        if lo <= 0 or hi <= lo:
+            raise ValueError(f"{label}: invalid cadence range [{lo}, {hi}]")
+        if hi > max_explicit + 1e-6:
+            raise ValueError(f"{label}: max_cps {hi:.2f} exceeds channel clarity ceiling {max_explicit:.2f} Hanzi/s")
+        ideal = float(raw_ideal) if raw_ideal is not None else round((lo + hi) / 2.0, 2)
+        if not lo <= ideal <= hi:
+            raise ValueError(f"{label}: ideal_cps {ideal:.2f} must sit inside [{lo:.2f}, {hi:.2f}]")
+        return lo, hi, ideal
+
+    if isinstance(seg, dict) and seg.get("target_cps") is not None:
+        lo, hi, ideal = _validate_override(seg["target_cps"], seg.get("ideal_cps"), "segment.target_cps")
+        return {"min_cps": lo, "max_cps": hi, "ideal_cps": ideal, "tier": "segment_override"}
+
+    if isinstance(job, dict) and job.get("narration_target_cps") is not None:
+        lo, hi, ideal = _validate_override(job["narration_target_cps"], job.get("narration_ideal_cps"), "job.narration_target_cps")
+        return {"min_cps": lo, "max_cps": hi, "ideal_cps": ideal, "tier": "job_override"}
+
+    pace = str((job or {}).get("narration_pace") or "auto").strip().casefold()
+    by_label = {str(t.get("label") or "").strip().casefold(): t for t in tiers if t.get("label")}
+    if pace in {"standard", "default"}:
+        return {"min_cps": float(base_lo), "max_cps": float(base_hi), "ideal_cps": base_ideal, "tier": "standard"}
+    if pace in {"moderate", "medium_long"} and "medium_long" in by_label:
+        t = by_label["medium_long"]
+        lo, hi = t["target_cps"]
+        return {"min_cps": float(lo), "max_cps": float(hi), "ideal_cps": float(t["ideal_cps"]), "tier": t["label"]}
+    if pace in {"long", "brisk"} and "long" in by_label:
+        t = by_label["long"]
+        lo, hi = t["target_cps"]
+        return {"min_cps": float(lo), "max_cps": float(hi), "ideal_cps": float(t["ideal_cps"]), "tier": t["label"]}
+    if pace != "auto":
+        raise ValueError(f"Unsupported narration_pace {pace!r}; expected auto, standard, medium_long, long or brisk")
+
+    chosen = {"min_cps": float(base_lo), "max_cps": float(base_hi), "ideal_cps": base_ideal, "tier": "standard"}
+    if narration_hanzi is not None:
+        for t in tiers:
+            if int(narration_hanzi) >= int(t.get("min_hanzi", 0)):
+                lo, hi = t["target_cps"]
+                chosen = {
+                    "min_cps": float(lo),
+                    "max_cps": float(hi),
+                    "ideal_cps": float(t.get("ideal_cps", (float(lo) + float(hi)) / 2.0)),
+                    "tier": str(t.get("label") or f"ge_{t.get('min_hanzi')}"),
+                }
+    return chosen

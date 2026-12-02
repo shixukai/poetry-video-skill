@@ -273,7 +273,7 @@ def main() -> int:
                     help="Frames, must be 8n+1 (default 241 = 8.03 s @ 30 fps). Size each shot with "
                          "build_episode_master.py --manifest <m> --plan-clips")
     ap.add_argument("--fps", type=float, default=30.0,
-                    help="Output video fps; keep equal to the 30 fps master so no frame-rate conversion (judder) is needed")
+                    help="Output video fps; keep equal to the manifest master fps (30 default, or 24 when manifest sets fps=24) so no frame-rate conversion (judder) is needed")
     ap.add_argument("--cond-fps", type=float, default=0.0,
                     help="LTXVConditioning frame_rate (0 = match --fps). Pass 25 or 24 when --fps 30 triggers learned "
                          "25->30 10Hz/1-in-6 pulldown; denoised frames are still packed 1:1 at --fps with zero conversion")
@@ -316,9 +316,21 @@ def main() -> int:
     if args.print_prompt:
         print(args.prompt)
         return 0
-    if abs(args.fps - 30.0) > 0.01:
-        print(f"[ltx-i2v] WARNING: --fps {args.fps:g} != 30 fps master; build_episode_master.py will reject this "
-              f"clip unless the manifest sets allow_fps_conversion=true (legacy, causes judder)", file=sys.stderr)
+    tokens_path = Path(__file__).resolve().parents[2] / "shared" / "config" / "brand-tokens.json"
+    supported_fps = [30.0, 24.0]
+    try:
+        vt = json.loads(tokens_path.read_text(encoding="utf-8")).get("video") or {}
+        supported_fps = [float(x) for x in (vt.get("supported_fps") or [vt.get("fps", 30)])]
+    except (OSError, ValueError, TypeError):
+        pass
+    if not any(abs(args.fps - sf) <= 0.01 for sf in supported_fps):
+        allowed_str = "/".join(f"{sf:g}" for sf in supported_fps)
+        print(f"[ltx-i2v] WARNING: --fps {args.fps:g} is outside supported master rates ({allowed_str} fps); "
+              f"build_episode_master.py will reject this clip unless allow_fps_conversion=true (legacy, causes judder)",
+              file=sys.stderr)
+    elif abs(args.fps - 30.0) > 0.01:
+        print(f"[ltx-i2v] INFO: --fps {args.fps:g} selected; ensure both episode manifests set \"fps\": {int(round(args.fps))} "
+              f"for native {args.fps:g} fps end-to-end builds.", file=sys.stderr)
 
     t0 = time.time()
     cfg = aipipe_config.load()
@@ -436,7 +448,7 @@ def main() -> int:
 
     elapsed = round(time.time() - t0, 2)
     eff_cond_fps = args.cond_fps if args.cond_fps > 0 else args.fps
-    eff_sampler = args.sampler if args.sampler != "auto" else ("euler_ancestral" if not args.no_upscale else "euler")
+    eff_sampler = args.sampler if args.sampler != "auto" else "euler"
     print(json.dumps({
         "status": "ok",
         "node": resolved.meta(),

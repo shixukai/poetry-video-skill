@@ -27,7 +27,9 @@ For account-specific publishing preferences, set `POETRY_VIDEO_PUBLISHING_CONFIG
 | Environment variable | Contents | Folder under the delivery root |
 | --- | --- | --- |
 | `POETRY_VIDEO_DELIVERY_ROOT` | Parent directory for the channel | — |
-| `POETRY_VIDEO_PREPROCESS_DIR` | Creator-confirmed packages with two frames per shot, four publishing covers, `分镜说明.md`, both edit lists and the receipt | `预处理` |
+| `POETRY_VIDEO_ANCHOR_DIR` | Authoritative channel visual anchors (`style_anchor.jpg`, `char_style_anchor.jpg`, `char_style_anchor_female.jpg`, review-only `reject_cg_examples.jpg`, `anchors.json`) | `_channel_anchors` |
+| `POETRY_VIDEO_PREPROCESS_DIR` | Active creator-confirmed packages (`poetry-preprocessing/3`) awaiting production: two frames per shot, clean closing-card plates (`refs/plates/<finale>/`), four publishing covers, `分镜说明.md`, both edit lists and the receipt | `预处理` |
+| `POETRY_VIDEO_PREPROCESS_ARCHIVE_DIR` | Archived preprocessing packages moved out of `预处理` via `deliver_episode.py archive-preprocess` after production completes and the user confirms interactively | `预处理归档` |
 | `POETRY_VIDEO_PREPROCESS_WORK_DIR` | Local preprocessing workspaces (references, generations, plates, review, previews). Must lie outside the preprocessing folder | — (local; defaults to `./work/poetry-previews`) |
 | `POETRY_VIDEO_REVIEW_DIR` | Finished episodes awaiting review | `待评审` |
 | `POETRY_VIDEO_PUBLISH_DIR` | Approved episodes awaiting publication | `待发布` |

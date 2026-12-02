@@ -2,3 +2,5 @@ interface:
   display_name: "Poetry Video Preprocessing"
   short_description: "Prepare poetry storyboards, frame pairs and covers with people"
   default_prompt: "Use $poetry-video-preprocessing to prepare both storyboards, 1080p frame pairs and four covers, each with a clearly visible person. Show me the covers and storyboard preview for confirmation before delivery."
+policy:
+  allow_implicit_invocation: true

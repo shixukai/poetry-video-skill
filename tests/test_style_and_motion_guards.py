@@ -332,6 +332,134 @@ class StyleAndMotionGuardTests(unittest.TestCase):
         issues_b, _ = cc.evaluate_motion(boiling, lim, 30.0)
         self.assertTrue(any("background_boiling" in x for x in issues_b))
 
+        # 8. Half-rate twos failure reports the expected master fps (24fps, not hardcoded 30fps)
+        twos_24 = {**flow_codec_cadence, "fps": 24.0, "max_twos_run": 12, "twos_frame": 30}
+        issues_t, _ = cc.evaluate_motion(twos_24, lim, 24.0)
+        self.assertTrue(any("24fps" in x and "30fps" not in x for x in issues_t))
+
+    def test_female_anchor_in_qwen_plan_and_subfolder_bible_lint(self):
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "refs").mkdir()
+            (root / "continuity").mkdir()
+            for name in ("style_anchor.jpg", "char_style_anchor.jpg", "char_style_anchor_female.jpg", "female_sheet.jpg"):
+                (root / "refs" / name).write_bytes(b"jpg")
+            bible = {
+                "characters": {
+                    "lady": {
+                        "label": "Tang lady",
+                        "gender": "female",
+                        "sheet": "../refs/female_sheet.jpg",
+                        "lock": "Young Tang woman with rounded cheeks, expressive animated eyes, and matte porcelain skin.",
+                    }
+                },
+                "items": {},
+                "scenes": {
+                    "pavilion": {
+                        "lock": "Timber waterside pavilion framed by misty willow branches over a calm pond.",
+                        "time_of_day": "dawn",
+                        "weather": "light mist",
+                        "light": "soft pale morning glow",
+                        "master": "s01",
+                    }
+                },
+            }
+            bible_p = root / "continuity" / "bible.json"
+            bible_p.write_text(json.dumps(bible), encoding="utf-8")
+            spec = {
+                "style_anchor": "refs/style_anchor.jpg",
+                "char_style_anchor": "refs/char_style_anchor.jpg",
+                "char_style_anchor_female": "refs/char_style_anchor_female.jpg",
+                "continuity_bible": "continuity/bible.json",
+                "out_dir": "keyframes",
+                "shots": [
+                    {
+                        "key": "boot_lady",
+                        "continuity": False,
+                        "use_char": False,
+                        "use_char_style_anchor": True,
+                        "gender": "female",
+                        "prompt": "Stylized 3D animated female turnaround with simplified facial planes and warm matte skin.",
+                    },
+                    {
+                        "key": "s01",
+                        "scene": "pavilion",
+                        "use_char": True,
+                        "characters": ["lady"],
+                        "framing": "medium shot",
+                        "action": "she pauses by the railing",
+                    },
+                ],
+            }
+            spec_p = root / "spec.json"
+            spec_p.write_text(json.dumps(spec), encoding="utf-8")
+            rep = cont.lint(spec, bible, bible_path=bible_p, spec_path=spec_p, check_files=True)
+            self.assertEqual(rep["status"], "passed", rep["issues"])
+            self.assertTrue(rep["files"]["char_style_anchor_female"])
+
+            r = subprocess.run(
+                [sys.executable, "-B", "-X", "utf8", str(GEN_KF_CLI), "--spec", str(spec_p), "--dry-run"],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("char_style_anchor_female.jpg", r.stdout)
+            self.assertNotIn("image_1: " + str(root / "refs" / "char_style_anchor.jpg"), r.stdout)
+
+    def test_single_source_brand_tokens_shared_by_preprocessing_and_production(self):
+        tokens = json.loads((REPO / "shared/config/brand-tokens.json").read_text(encoding="utf-8"))
+        ep_tmpl = json.loads((REPO / "shared/assets/episode-template.json").read_text(encoding="utf-8"))
+        self.assertIn(ep_tmpl["fps"], tokens["video"]["supported_fps"])
+
+        sys.path.insert(0, str(REPO / "shared/scripts"))
+        sys.path.insert(0, str(REPO / "poetry-video-preprocessing/scripts"))
+        import build_publish_covers as bpc  # noqa: E402
+        import character_style as cs  # noqa: E402
+
+        cc = tokens["character_consistency"]
+        self.assertEqual(cs.MIN_CHAR_ANCHOR_WIDTH, cc["min_char_anchor_width_px"])
+        self.assertEqual(cs.MIN_HEAD_TO_BODY_RATIO, cc["min_head_to_body_ratio"])
+        self.assertEqual(cs.MAX_HEAD_TO_BODY_RATIO, cc["max_head_to_body_ratio"])
+        self.assertIn("disney", bpc.BANNED_PUBLIC_BRANDS)
+        self.assertIn("迪士尼", bpc.BANNED_PUBLIC_BRANDS)
+        expected_brands = tuple(str(x).lower() for x in tokens["publish_kit"]["banned_public_studio_names"])
+        self.assertEqual(bpc.BANNED_PUBLIC_BRANDS, expected_brands)
+        # Anti-same-face guard: CHAR_STYLE_PREFIX must not force a single hardcoded face/ratio template onto every character.
+        self.assertNotIn("rounded cheeks", cont.CHAR_STYLE_PREFIX.lower())
+        self.assertNotIn("6.2-head", cont.CHAR_STYLE_PREFIX.lower())
+
+    def test_video_gate_enforces_strict_true_peak_ceiling(self):
+        import argparse
+        import contextlib
+        import io
+        from unittest import mock
+        import check_consistency as cc
+
+        fake_probe = {
+            "streams": [
+                {"codec_type": "video", "width": 1920, "height": 1080, "r_frame_rate": "30/1", "codec_name": "h264", "pix_fmt": "yuv420p"},
+                {"codec_type": "audio", "sample_rate": "48000", "channels": 2},
+            ],
+            "format": {"duration": "60.0"},
+        }
+        with TemporaryDirectory() as td:
+            mp4 = Path(td) / "master.mp4"
+            mp4.write_bytes(b"mp4")
+            args = argparse.Namespace(video=str(mp4), fps=30)
+
+            for tp, want_rc in ((-1.5, 0), (-1.4, 1)):
+                buf = io.StringIO()
+                with mock.patch.object(cc, "_run_json", return_value=fake_probe), \
+                     mock.patch.object(cc, "_measure_lufs", return_value={"input_i": -15.5, "input_tp": tp, "input_lra": 6.0}), \
+                     contextlib.redirect_stdout(buf):
+                    rc = cc.cmd_video(args)
+                rep = json.loads(buf.getvalue())
+                self.assertEqual(rc, want_rc, rep)
+                if want_rc == 0:
+                    self.assertEqual(rep["status"], "passed")
+                else:
+                    self.assertEqual(rep["status"], "failed")
+                    self.assertTrue(any("true_peak_high:-1.4 dBTP (max -1.5 dBTP)" in x for x in rep["issues"]), rep["issues"])
+
 
 if __name__ == "__main__":
     unittest.main()

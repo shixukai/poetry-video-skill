@@ -51,13 +51,16 @@ class ArchiveStorageTests(unittest.TestCase):
         self.env["POETRY_VIDEO_EXPORT_DIR"] = str(self.root / "art")
         for script in (PRODUCER, PUBLISHER):
             state = self.cli("status", script=script)
-            for key, folder in (("PREPROCESS_DIR", "预处理"), ("REVIEW_DIR", "待评审"),
-                                ("PUBLISH_DIR", "待发布"), ("ARCHIVE_DIR", "已发布"), ("EXPORT_DIR", "art")):
+            for key, folder in (("PREPROCESS_DIR", "预处理"), ("PREPROCESS_ARCHIVE_DIR", "预处理归档"),
+                                ("REVIEW_DIR", "待评审"), ("PUBLISH_DIR", "待发布"),
+                                ("ARCHIVE_DIR", "已发布"), ("EXPORT_DIR", "art")):
                 self.assertEqual(state["POETRY_VIDEO_" + key], str(self.root / folder))
         del self.env["POETRY_VIDEO_DELIVERY_ROOT"]
         self.env["POETRY_VIDEO_PUBLISH_DIR"] = str(self.pending.parent)
+        self.env["POETRY_VIDEO_PREPROCESS_DIR"] = str(self.root / "预处理")
         status = self.cli("status")
         self.assertEqual(status["POETRY_VIDEO_ARCHIVE_DIR"], str(self.archive.parent))
+        self.assertEqual(status["POETRY_VIDEO_PREPROCESS_ARCHIVE_DIR"], str(self.root / "预处理归档"))
         self.assertEqual(status["archive_dir_source"], "inferred_sibling_of_publish_dir")
         self.assertIsNone(status["POETRY_VIDEO_REVIEW_DIR"])
 

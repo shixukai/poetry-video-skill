@@ -190,7 +190,7 @@ def prepare_image_job(
                     refs.append((item_sheet.resolve(), "the approved recurring object sheet"))
             for p in extras:
                 refs.append((p, "supplementary approved set reference"))
-            scene_cfg = (bible.get("scenes") or {}).get(shot["scene"]) or {}
+            scene_cfg = (bible.get("scenes") or {}).get(shot.get("scene")) or {}
             default_master = (continuity.bible_file(bible, bible_path, scene_cfg["master_image"])
                               if scene_cfg.get("master_image") else (episode / "refs" / f"{shot_key}.png"))
             resolved_target = Path(target) if target else default_master

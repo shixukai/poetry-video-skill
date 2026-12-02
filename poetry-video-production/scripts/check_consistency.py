@@ -167,8 +167,8 @@ def cmd_video(args: argparse.Namespace) -> int:
             tp_max = float(mt.get("true_peak_max_dbtp", -1.5))
         if lufs["input_i"] is not None and abs(lufs["input_i"] - target) > tol:
             issues.append(f"loudness_out_of_range:{lufs['input_i']} LUFS (target {target}±{tol})")
-        if lufs["input_tp"] is not None and lufs["input_tp"] > tp_max + 0.3:
-            issues.append(f"true_peak_high:{lufs['input_tp']} dBTP")
+        if lufs["input_tp"] is not None and lufs["input_tp"] > tp_max:
+            issues.append(f"true_peak_high:{lufs['input_tp']} dBTP (max {tp_max} dBTP)")
 
     report = {
         "status": "passed" if not issues else "failed",
@@ -424,9 +424,10 @@ def evaluate_motion(
     if m["dup_frame_ratio"] > lim["max_dup_frame_ratio"]:
         issues.append(f"duplicate_frames:{m['dup_frame_ratio']} > {lim['max_dup_frame_ratio']} (pulldown/freeze stutter)")
     if m.get("max_twos_run", 0) > lim["max_twos_run"]:
+        fps_hint = f"{expect_fps:g}fps" if expect_fps else "native master fps"
         issues.append(
             f"half_rate_twos:run={m['max_twos_run']} around f{m.get('twos_frame', 0)} > {int(lim['max_twos_run'])} "
-            "(localized animated-on-twos stutter; regenerate at 30fps with new seed)"
+            f"(localized animated-on-twos stutter; regenerate at {fps_hint} with new seed)"
         )
     if m.get("max_hitch_px", 0.0) > lim["max_hitch_px"]:
         issues.append(
@@ -798,15 +799,20 @@ def cmd_publish_kit(args: argparse.Namespace) -> int:
         issues.append(f"Expected >=1 3:4 vertical cover (1080x1440) for Douyin/mobile; found {n_3x4}")
 
     # 2. Verify publish_copy.md presence, platform coverage, chapters, and brand/resolution honesty
+    warnings: list[str] = []
     copy_p = pk_dir / pk_cfg.get("copy_file", "publish_copy.md")
     if not copy_p.is_file():
         issues.append(f"Missing required multi-platform copy file: {copy_p.name}")
         copy_text = ""
     else:
-        copy_text = copy_p.read_text(encoding="utf-8")
+        copy_text = copy_p.read_text(encoding="utf-8-sig")
         low = copy_text.lower()
         if not ("抖音" in copy_text or "头条" in copy_text or "西瓜" in copy_text):
             issues.append("publish_copy.md missing Douyin / Xigua / Toutiao section")
+        if "小红书" not in copy_text:
+            warnings.append("publish_copy.md missing Xiaohongshu (小红书) section (required for standard multi-platform copy)")
+        if "置顶评论" not in copy_text:
+            warnings.append("publish_copy.md missing copy-ready pinned comment (置顶评论)")
         chapters = re.findall(r"(?m)^\s*0?0:00\b", copy_text)
         if not chapters:
             issues.append("publish_copy.md missing 00:00 / 0:00 chapter start timestamp")
@@ -825,6 +831,7 @@ def cmd_publish_kit(args: argparse.Namespace) -> int:
         "count_3x4": n_3x4,
         "copy_file_present": copy_p.is_file(),
         "issues": issues,
+        "warnings": warnings,
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if not issues else 1
@@ -1076,7 +1083,7 @@ def cmd_continuity_clips(args: argparse.Namespace) -> int:
     point at suspicious cuts; the sheet is the gate."""
     from PIL import Image
 
-    manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+    manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8-sig"))
     tokens = load_tokens()
     lim = _continuity_limits(tokens)
     clips_dir = Path(manifest["clips_dir"])
@@ -1089,7 +1096,7 @@ def cmd_continuity_clips(args: argparse.Namespace) -> int:
     spec_by_key: dict[str, dict] = {}
     metadata_errors = []
     if args.spec:
-        spec_shots = json.loads(Path(args.spec).read_text(encoding="utf-8")).get("shots", [])
+        spec_shots = json.loads(Path(args.spec).read_text(encoding="utf-8-sig")).get("shots", [])
         spec_by_key = {s["key"]: s for s in spec_shots}
         for s in shots:
             source = spec_by_key.get(s.get("keyframe"))

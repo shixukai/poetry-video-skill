@@ -115,6 +115,8 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
     spec = read_json(spec_path)
     anchor = spec_path.parent / spec["style_anchor"]
     recipes = {}
+    finale_plate_sources = {}
+    finale_plate_hashes = {}
     lettering_pixels = set()
     usage = defaultdict(list)
     cards = {order[-1]["key"]: order[-1]["finale_card"] for order in orders.values()}
@@ -146,10 +148,18 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
             if layer is not None:
                 lettering_pixels.add(hashlib.sha256(layer.tobytes()).digest())
             plate_hashes = {}
+            finale_plate_sources[key] = {}
+            finale_plate_hashes[key] = {}
             off_style = []
+            episode_resolved = episode.resolve()
             for side in files:
                 plate = plate_path(episode, shot, side)
                 require(plate.is_file(), f"{key}/{side}: missing clean closing-card plate: {plate}")
+                resolved_plate = plate.resolve()
+                require(resolved_plate.is_relative_to(episode_resolved),
+                        f"{key}/{side}: keep clean closing-card plates inside the local episode workspace: {plate}")
+                finale_plate_sources[key][side] = resolved_plate.relative_to(episode_resolved).as_posix()
+                finale_plate_hashes[key][side] = file_hash(resolved_plate)
                 with Image.open(plate) as im:
                     require(im.size == size, f"{key}/{side}: clean plate and finale frame need the same dimensions")
                     plate_hashes[side] = hashlib.sha256(im.convert("RGB").tobytes()).hexdigest()
@@ -277,9 +287,11 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
                "author": project["author"], "title": project["title"], "keyframes_spec": project["keyframes_spec"],
                "edit_lists": {e: project["editions"][e]["manifest"] for e in orders}, "storyboard": storyboard_name,
                "visual_record": "qa/preprocess/review.json",
+               "finale_plate_sources": finale_plate_sources,
                "technical": {"unique_shots": len(shots), "image_count": len(frame_hashes), "size": list(size)},
                "visual": {"covers": covers, "pair_reviews": len(shots), "cut_reviews": {e: len(o) - 1 for e, o in orders.items()},
                           "finale_template_sha256": recipes, "finale_cards": cards,
+                          "finale_plates": finale_plate_hashes,
                           "finale_text": {key: {side: frame_hashes[f"frames/{key}/{side}.png"] for side in ("first", "last")}
                                           for key in cards}},
                "orders": {e: [r["key"] for r in order] for e, order in orders.items()}, "sha256": frame_hashes}

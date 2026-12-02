@@ -8,7 +8,9 @@
 | --- | --- |
 | `POETRY_VIDEO_ANCHOR_DIR` (or `<POETRY_VIDEO_DELIVERY_ROOT>/_channel_anchors`) | Authoritative channel master anchors (`char_style_anchor.jpg` [EP04 Xin Qiji], `char_style_anchor_female.jpg` [EP04 female elements], `style_anchor.jpg` [character-free Jiangnan mist], review-only `reject_cg_examples.jpg`, and `anchors.json`). Read-only; `init` automatically seeds the 3 master anchors into the local workspace `refs/`. |
 | `POETRY_VIDEO_PREPROCESS_WORK_DIR` | Absolute **local** work root. A bare episode name opens `<work root>/<episode>/`. Without it the work root is `./work/poetry-previews/`. It must lie outside the preprocessing folder. |
-| `POETRY_VIDEO_PREPROCESS_DIR` (or `<POETRY_VIDEO_DELIVERY_ROOT>/预处理`) | Shared preprocessing folder. Read for duplicate checks, `verify --delivered` and `audit`; written only by a confirmed `deliver`. |
+| `POETRY_VIDEO_PREPROCESS_DIR` (or `<POETRY_VIDEO_DELIVERY_ROOT>/预处理`) | Shared active preprocessing queue. Read for duplicate checks, `verify --delivered` and `audit`; populated by a confirmed `deliver`, and cleared of produced episodes into `预处理归档` only by `deliver_episode.py archive-preprocess` after interactive user confirmation. |
+| `POETRY_VIDEO_PREPROCESS_ARCHIVE_DIR` (or `<POETRY_VIDEO_DELIVERY_ROOT>/预处理归档`) | Archived standard preprocessing packages whose videos have already been produced (read by `dedup` and cover-hash fallback; written only by `deliver_episode.py archive-preprocess`). |
+| `POETRY_VIDEO_CHROMIUM` | Optional explicit path to Chrome, Edge or Chromium for `compose-finale` and named-master typography verification when the browser is not on `PATH` or in a standard install location. |
 
 Name the episode `<author>_<poem_title>[_<subtitle>]`, the `episode_slug` from the [shared standards](../../shared/references/episode-standards.md). `dedup` reports it as `standard_name`; `deliver` always uses it for the destination folder, whatever the local folder is called. An absolute path also opens an existing local workspace directly.
 
@@ -51,7 +53,7 @@ After a clear check, `init` writes `E/preprocess.json` with the checked author a
 - Each text plan uses the [voice-plan format](../../shared/assets/voice-plan-template.json). Read `beat`, `role` and original `text` from `jobs[0].segments[]`. A beat can have several sentences. Audio is optional at this stage. If `voice_plan` is omitted, use `voice_plan_json` from the corresponding edit manifest.
 - Edit manifests use the [production shot-list format](../../shared/assets/episode-template.json). A shared opening could be `{"keyframe":"visitor_at_gate","beat":1}`, with the visitor raising a hand to knock and the mossy threshold visible. The appreciation edit might add `{"keyframe":"visitor_waiting","beat":2}` and `{"keyframe":"detail_revealed","beat":2}`. Finish each edition with a dedicated `{"keyframe":"closing","span":"finale"}`. Compare the complete recited text against the original poem and the commentary visuals against the actual explanations.
 - Each playable shot in the [keyframe specification](../../shared/assets/keyframes-spec-template.json) has a `key`, `scene` and `action`. Use `entry_state` and `exit_state` for visible action facts. A master used only for reference can set `reference_only: true`; character and object sheets use `continuity: false`. Use `hold_reason` for deliberately identical endpoint pixels.
-- Paths in `preprocess.json` are relative to `E`. A manifest's own `voice_plan_json` is relative to that manifest. Character sheets, item sheets and optional `master_image` paths are relative to the continuity bible. A played scene master uses its first frame. A reference-only master defaults to `<out_dir>/<master>.jpg`; set `master_image` for another approved file.
+- Paths in `preprocess.json` are relative to `E`. A manifest's own `voice_plan_json` is relative to that manifest. Character sheets, item sheets and optional `master_image` paths are relative to the continuity bible. A played scene master uses its first frame. A reference-only master defaults to `refs/<master>.png` (also checking `refs/<master>.jpg` and `<out_dir>/<master>.png|.jpg`); set `master_image` for another approved file.
 - Write the full narration in the appreciation voice plan, then complete `appreciation_review` in the appreciation edit manifest using the [shared writing and read-through standard](../../shared/references/appreciation-script.md). Run `plan` before drawing. It matches those excerpts to the actual narration and original verse and checks script order, shot coverage, wording, continuity, footwear and visual style.
 - Each edition's final storyboard entry prints the title, author and complete on-screen poem from the poem-role segments. This display has no additional voice beat. When the manifest supplies `full_poem_finale.columns`, their characters and order must match those segments. Both editions share the same card specification, including when their closing shots differ.
 
@@ -82,6 +84,8 @@ For a new plan, write the creator-facing notes in Chinese in these three source 
 
 - In each edition's edit manifest, add `cut_reason` to the incoming shot when it follows another one. For the branch close-up after the waiting shot, use `{"keyframe":"s05","beat":3,"cut_reason":"顺着书生抬起的目光切到墙头，揭晓他刚看见的红杏。"}`. A shared finale can have different reasons in the two edits.
 
+For each edition's first played shot, put the visible change in `storyboard.action`. The planner and storyboard renderer use the first nonblank string in `storyboard.action` or the older `shot.action` field. A generation `prompt` or a `hold_reason` alone leaves the action missing. `plan` lists `<edition>/<key>:action` for each affected edition, including both when they share the opener. Local `verify` records the missing entries and sets `storyboard_complete` to false.
+
 Earlier projects can run the same commands. Their existing framing, actions, continuity states and documented transitions populate the storyboard. Missing endpoint descriptions or cut reasons are marked “待补” so the creator can add them before confirmation. If the workspace already contains a handwritten `分镜说明.md`, the CLI keeps it and writes `分镜说明_生成版.md`; delivery still exports the generated document under the standard name `分镜说明.md`.
 
 ## 5–6. Images and the closing card
@@ -96,13 +100,13 @@ Use `preprocess.py image-job` to assemble the references and prompt for every ho
 
 ```text
 python <K>/scripts/preprocess.py image-job <episode> --kind sheet --character <cid> [--char-state <state>] --prompt-file <p.txt>
-python <K>/scripts/preprocess.py image-job <episode> --kind scene-master --shot <master_key> --prompt-file <p.txt>
+python <K>/scripts/preprocess.py image-job <episode> --kind scene-master --shot <master_or_prop_sheet_key> [--target <rel_path>] --prompt-file <p.txt>
 python <K>/scripts/preprocess.py image-job <episode> --kind pilot --shot <sample_key> --side first --prompt-file <p.txt>
 python <K>/scripts/preprocess.py image-job <episode> --kind frame --shot <key> --side <first|last> [--prev <prev_key/side>] --prompt-file <p.txt>
 ```
 
 - **Reference checks.** The command rejects the retired 472 × 265 EP05 semi-realistic thumbnail, the EP05 1080p CG turnaround, the photorealistic rain-on-bamboo image, the review-only rejection board and character style references under 1024 px wide.
-- **Reference order.** A new person's sheet starts with `char_style_anchor` for rendering craft. A [creator-specified returning person's](../../shared/references/continuity-bible.md#returning-characters) sheet starts with the named earlier face, then the channel shader reference. Earlier identity images stay out of automatic pilot and endpoint reference assembly. A character with `"gender": "female"` in `continuity_bible.json` uses `char_style_anchor_female`. Every occupied `--kind pilot` or `--kind frame` job places the depicted **cast sheet(s) FIRST** (primary facial identity) and attaches `char_style_anchor` **AFTER** the cast sheet(s) strictly as a secondary 3D shader safeguard (`DO NOT COPY FACE`), including ending frames. Above `--max-refs` (default 4), the command combines them into labeled boards in `refs/_cast_boards/` with cast sheets on the left and the shader-only benchmark on the right.
+- **Reference order.** A new person's sheet starts with `char_style_anchor` for rendering craft. A [creator-specified returning person's](../../shared/references/continuity-bible.md#returning-characters) sheet starts with the named earlier face, then the channel shader reference. Earlier identity images stay out of automatic pilot and endpoint reference assembly. A character with `"gender": "female"` in `continuity_bible.json` uses `char_style_anchor_female`. `--kind scene-master` also supports unoccupied recurring prop sheets (`continuity: false`, passing `--target` if saving outside `refs/<key>.png`). Every occupied `--kind pilot` or `--kind frame` job places the depicted **cast sheet(s) FIRST** (primary facial identity) and attaches `char_style_anchor` **AFTER** the cast sheet(s) strictly as a secondary 3D shader safeguard (`DO NOT COPY FACE`), including ending frames. Above `--max-refs` (default 4), the command combines them into labeled boards in `refs/_cast_boards/` with cast sheets on the left and the shader-only benchmark on the right.
 - **Prompts, wardrobe and approval.** Character jobs automatically inject each depicted character's selected `char_state` wardrobe text from `continuity_bible.json` (plus `role`, facial `lock`, and any requested identity continuity on sheet jobs), prepend `CHAR_STYLE_PREFIX` and run `style-prompt --character` and `footwear`. The final prompt and reference hashes are saved in `E/prompts/<name>.txt` and `.json`. `character-style --confirm-pilot` unlocks subsequent character frames.
 
 ### Character pilot
@@ -169,13 +173,13 @@ Show all four exported covers alongside the local `分镜说明.md`, `分镜总�
 python <K>/scripts/preprocess.py deliver <episode> --approved-preview <confirmed-preview-id> [--replace]
 ```
 
-`deliver` reads the local workspace without writing to it, except for the final `qa/preprocess/delivery.json` record. In order it:
+`deliver` records the result in the local `qa/preprocess/delivery.json` and checks the package in this order.
 
-1. requires a `verified_local` receipt whose `preview_id` equals the confirmed one, re-runs every `verify` check read-only and recomputes the preview hash;
-2. requires a complete storyboard (`missing_storyboard_fields` is empty — no `待补` placeholders or missing `recitation_arc`) and 1920 × 1080 opaque 8-bit RGB frames;
-3. resolves `<preprocessing folder>/<standard_name>` and refuses when the same poem exists under another folder name;
-4. returns `already_delivered` when that folder already holds this preview; refuses to touch a folder that is not a valid standard package; and requires `--replace` to supersede an earlier confirmed version;
-5. assembles the 2N + 8 files including the receipt (`verified`, `delivered`, `preview_id`, `delivered_at`) in a `.preprocess-transfer-*` sibling, verifies the staging copy strictly, and exposes it with one rename. A replaced package is moved into the same temporary folder and removed with it.
+1. Match the confirmed `preview_id` to the `verified_local` receipt. Reverify the local sources read-only, recompute the preview hash and check the 1920 × 1080 opaque 8-bit RGB frames and plates.
+2. Resolve `<preprocessing folder>/<standard_name>` and check for the same poem under another folder name. If the destination exists, verify its receipt and file hashes. An invalid destination stops delivery.
+3. Return `already_delivered` for the exact preview already present, including a previously approved package that predates the opening-action check.
+4. For a new or revised package, require an empty `missing_storyboard_fields` list. Replacing an earlier confirmed preview also requires `--replace`.
+5. Assemble the `2N + 2F + 8` files (including clean closing plates under `refs/plates/<finale>/` and the `poetry-preprocessing/3` receipt with `verified`, `delivered`, `preview_id`, `delivered_at`) in a `.preprocess-transfer-*` sibling, verify that copy strictly and expose it with one rename. A replaced package is moved into the same temporary folder and removed with it.
 
 Any failure before the rename leaves the preprocessing folder exactly as it was. If the temporary folder cannot be removed afterwards, the status is `delivered_cleanup_pending` with its path; remove it once the share releases it. Use the `episode_dir` returned by `deliver` for the creator's links.
 
@@ -198,4 +202,4 @@ Use the [confirmed narration](../../shared/references/appreciation-script.md#usi
 
 For animation, the production `gen_ltx2_i2v.py` accepts `--image <package>/frames/<key>/first.png --continuity-spec <spec> --shot <key>`. Describe the approved ending state in the motion prompt and compare the last usable decoded frame with `last.png`. Engines with two endpoint inputs can take both approved images directly.
 
-For the finale, animate the clean `background_plates` from the local workspace and apply the full-poem typography once in the edit. The text-bearing `frames/<key>/` pair is the readable storyboard reference.
+For the finale, animate the clean unlettered plates delivered inside `<package>/refs/plates/<finale>/{first,last}.png` (falling back to the local preprocessing workspace only for legacy v1/v2 packages) and apply the full-poem typography once in the edit. The text-bearing `frames/<key>/` pair is the readable storyboard reference.

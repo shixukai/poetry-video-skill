@@ -36,7 +36,8 @@ The configured channel folders are shared. Each has exactly one owning command. 
 
 | Folder | Owning command | Allowed content | Written when |
 | --- | --- | --- | --- |
-| `POETRY_VIDEO_PREPROCESS_DIR` (`预处理`) | `poetry-video-preprocessing/scripts/preprocess.py deliver` | One [standard package](#standard-storyboard-handoff) per poem, named by `episode_slug` | After the creator explicitly confirms the exact local preview (`preview_id`) |
+| `POETRY_VIDEO_PREPROCESS_DIR` (`预处理`) | `poetry-video-preprocessing/scripts/preprocess.py deliver` (adds active packages); `poetry-video-production/scripts/deliver_episode.py archive-preprocess` (moves produced packages out to `预处理归档`) | Active unproduced [standard packages](#standard-storyboard-handoff) per poem, named by `episode_slug` | Added after creator confirms the exact local preview (`preview_id`); moved out to `预处理归档` only after production finishes the episode and the user confirms interactively |
+| `POETRY_VIDEO_PREPROCESS_ARCHIVE_DIR` (`预处理归档`) | `poetry-video-production/scripts/deliver_episode.py archive-preprocess` | Byte-identical standard preprocessing packages whose videos have already been produced | At the final step of video production, after explicit interactive user confirmation (verified SHA-256 copy before removing the `预处理` copy) |
 | `POETRY_VIDEO_REVIEW_DIR` (`待评审`) | `poetry-video-production/scripts/deliver_episode.py stage` | Both masters, cut reviews and `publish_kit/` | When the episode is ready for review |
 | `POETRY_VIDEO_PUBLISH_DIR` (`待发布`) | `deliver_episode.py approve` | The approved review package | After explicit sign-off |
 | `POETRY_VIDEO_ARCHIVE_DIR` (`已发布`) | `poetry-video-publishing/scripts/archive_episode.py` | Confirmed editions and the published-poem index | After publication is confirmed |
@@ -49,17 +50,18 @@ All work happens in local workspaces outside these folders. Both skills read cha
 
 A cover-only revision of an exact existing episode can use the [local cover workflow](../../poetry-video-preprocessing/references/workflow.md#publishing-covers). Its confirmed JPEGs can enter production with their local cover receipt. New storyboard deliveries follow the complete package contract.
 
-Both stages use the same [package names, endpoints, edition IDs and native dimensions](../scripts/episode_standards.py). A new `poetry-preprocessing/2` package contains **2N + 8 files** for N distinct playable shots. Working references, clean plates, cover layouts, prompts, originals, review boards and the overview stay local.
+Both stages use the same [package names, endpoints, edition IDs and native dimensions](../scripts/episode_standards.py). A new `poetry-preprocessing/3` package contains **2N + 2F + 8 files** for N distinct playable shots and F distinct closing-card shots (typically **2N + 10** when both editions share one closing shot, or **2N + 12** when they end on different closing backgrounds). Working references, lettering layers, cover layouts, prompts, originals, review boards and the overview stay local.
 
 | Deliverable | Standard format |
 | --- | --- |
 | `分镜说明.md` | Chinese UTF-8 Markdown. One episode title, non-empty recitation arc and separate `## 朗诵版` and `## 赏析版` sections in playback order. Each shot identifies its opening frame, action and endpoint and links to the matching PNGs; each cut states its reason. Zero `待补` placeholders. Both endings print the title, attribution and complete poem. |
 | `cuts/recitation.json` and `cuts/appreciation.json` | Two UTF-8 JSON objects. Each ordered `shots` array uses stable `keyframe` IDs and script `beat` numbers. Its last entry has `span` set to `finale`. Reuse a shot ID for the same image pair in both editions. |
 | `frames/<key>/first.png` and `frames/<key>/last.png` | Exactly two independent, full-bleed, **1920 × 1080**, opaque, 8-bit RGB still PNGs per shot. Both endpoints of each closing shot show the complete typeset poem. |
+| `refs/plates/<finale>/first.png` and `refs/plates/<finale>/last.png` | Two full-bleed, **1920 × 1080**, opaque, 8-bit RGB clean unlettered closing-card plates per distinct closing shot, so production can animate the finale directly from the delivered package on any machine and composite the shared closing card once. |
 | `covers/*.jpg` | Four [publishing covers](publish-kit.md) prepared in preprocessing. The exported 16:9 A and B, 4:3 and 3:4 crops each show a clearly recognizable person. Production copies these exact JPEGs into `publish_kit/`. |
-| `qa/preprocess/handoff.json` | UTF-8 JSON receipt with `format: poetry-preprocessing/2`, `status: verified` and `delivery_status: delivered`. It records author, title, `standard_name`, confirmed `preview_id`, edit orders, frame counts and dimensions, finale template fingerprints, per-cover visual observations and SHA-256 hashes for every other file. |
+| `qa/preprocess/handoff.json` | UTF-8 JSON receipt with `format: poetry-preprocessing/3`, `status: verified` and `delivery_status: delivered`. It records author, title, `standard_name`, confirmed `preview_id`, edit orders, frame counts and dimensions, finale template fingerprints, clean plate hashes (`visual.finale_plates`), per-cover visual observations and SHA-256 hashes for every other file. |
 
-Previously delivered `poetry-preprocessing/1` packages retain their original 2N + 4 inventory and preview identity. Verification and audit still read them. To add covers to one, revise the local workspace, show the new preview, then deliver the confirmed revision with `--replace`.
+Previously delivered `poetry-preprocessing/1` (2N + 4 files) and `poetry-preprocessing/2` (2N + 8 files, without delivered clean closing plates) packages retain their original inventory and preview identity. Verification, audit and cover-hash checks still read them. To upgrade an earlier delivery to `poetry-preprocessing/3`, verify from the local workspace, show the new preview, then deliver the confirmed revision with `--replace`.
 
 `preprocess.py verify --delivered <episode>` checks a delivered package read-only: folder name, exact inventory, hashes, frame format, edit orders, finale template and `preview_id`. Auto-generated OS or NAS sidecar entries (`Thumbs.db`, `.DS_Store`, `desktop.ini`, `._*`, `@eaDir`) are ignored during read-only inspection and reported separately; all other extra files fail verification.
 

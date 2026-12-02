@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
-"""Unified Golden Master Episode Builder for poetry-video-production (`v2.1`).
+"""Unified Golden Master Episode Builder for poetry-video-production.
 
 Reads an episode manifest JSON (`episode_manifest.json`) + synthesized CCTV-1 dual-register
 voice summary (`voice_summary.json`), then automatically:
-  1. Conforms all LTX-2 living clips to exact voice-driven beat spans with 0.80s xfade dissolves:
-     native 30 fps pass-through (no frame-rate conversion, no slow-down, stabilization opt-in per
-     shot), then runs the `check_consistency.py motion` judder gate on every conformed shot.
-     `--plan-clips` prints the LTX frame count each shot needs BEFORE animation.
+  1. Conforms all living I2V clips to exact voice-driven beat spans with 0.80s xfade dissolves:
+     native master-fps pass-through (30 fps default, or 24 fps when manifest sets `"fps": 24`;
+     no frame-rate conversion, no slow-down, stabilization opt-in per shot), then runs the
+     `check_consistency.py motion` gate on every conformed shot.
+     `--plan-clips` prints each shot's required duration and `ltx_length` / `gflow_duration_s` BEFORE animation.
   2. Builds an optional ambience bed (`ambience`: rain | midnight_river | frontier_wind), optionally
      fading out at a story beat (`ambience_fade_out_beat`, legacy alias `rain_stop_beat`).
 Manifest and voice-plan templates are in shared/assets at the repository root.
   3. Generates the complete HyperFrames project (`index.html`, `scroll-atmosphere.html`,
-     `poetry-overlays.html` INCLUDING the mandatory 6.5s Full-Poem Closing Showcase Card,
+     `poetry-overlays.html` INCLUDING the mandatory 5.5-7.5 s Full-Poem Closing Showcase Card,
      and `captions.html` strictly synced to actual voice segment timestamps).
-  4. Runs `check_consistency.py fonts`, `hyperframes lint --json`, `hyperframes render`,
-     broadcast loudness mastering (`-15.5 LUFS`, `TP <= -1.8 dBTP`), `check_consistency.py video`,
-     and extracts a decoded multi-beat QA contact sheet (including the Full-Poem Finale frame!).
+  4. Runs `check_consistency.py fonts`, `check_consistency.py captions`, `hyperframes lint --json`,
+     `hyperframes render`, broadcast loudness mastering (`-15.5 LUFS`, `TP <= -1.8 dBTP`),
+     `check_consistency.py video`, and extracts a decoded multi-beat QA contact sheet
+     (including the Full-Poem Finale frame!).
 """
 from __future__ import annotations
 
@@ -34,7 +36,7 @@ from pathlib import Path
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_ROOT.parent / "shared" / "scripts"))
 from appreciation import check_production_appreciation, edition_segments
-from episode_standards import MASTER_SIZE, hash_file, plan_card
+from episode_standards import MASTER_SIZE, find_preprocess_handoff, hash_file, plan_card
 from finale_reference import inspect_reference, require_master
 from finale_template import check_handoff_finale, finale_css, finale_markup
 from screen_typography import (  # noqa: E402
@@ -264,7 +266,12 @@ def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], tota
     # Per-shot temporal QA gate (judder, duplicate frames, twos bursts, velocity hitches,
     # severe global camera shake, and scene-wide background boiling all hard-fail unless
     # an intentional tracking shot explicitly sets "allow_camera_shake": true)
-    motion_json = Path(manifest.get("qa_dir") or tmp_dir) / "motion_qa.json"
+    motion_name = (
+        f"{Path(manifest['out_master_mp4']).stem}_motion_qa.json"
+        if manifest.get("out_master_mp4")
+        else "motion_qa.json"
+    )
+    motion_json = Path(manifest.get("qa_dir") or tmp_dir) / motion_name
     motion_json.parent.mkdir(parents=True, exist_ok=True)
     allow_shake_names = [
         conformed[idx].name for idx, sh in enumerate(shots) if bool(sh.get("allow_camera_shake", False))
@@ -886,14 +893,16 @@ def main() -> int:
     ap.add_argument("--manifest", required=True, type=Path)
     ap.add_argument("--match-finale", nargs="?", const="", metavar="TITLE", help="Require a master typography comparison")
     ap.add_argument("--plan-clips", action="store_true",
-                    help="Print per-shot required seconds and LTX --length at 30 fps (run after voice, before animation), then exit")
+                    help="Print per-shot required seconds and ltx_length / gflow_duration_s at the manifest master fps (run after voice, before animation), then exit")
+    ap.add_argument("--stage", action="store_true",
+                    help="Stage this single rendered master into $POETRY_VIDEO_REVIEW_DIR/<delivery_slug>/ (for dual-edition episodes, prefer running deliver_episode.py stage --master ... --extra-masters ... once both editions are built)")
     args = ap.parse_args()
 
-    manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
-    summary_list = json.loads(Path(manifest["voice_summary_json"]).read_text(encoding="utf-8"))
+    manifest = json.loads(args.manifest.read_text(encoding="utf-8-sig"))
+    summary_list = json.loads(Path(manifest["voice_summary_json"]).read_text(encoding="utf-8-sig"))
     voice_rec = summary_list[0]
     voice_segs = voice_rec["segments"]
-    voice_plan = json.loads(Path(manifest["voice_plan_json"]).read_text(encoding="utf-8"))
+    voice_plan = json.loads(Path(manifest["voice_plan_json"]).read_text(encoding="utf-8-sig"))
     plan_segs = edition_segments(voice_plan)
     manifest_dir = args.manifest.resolve().parent
     if "appreciation_review" in manifest or any(seg["role"] == "narration" for seg in plan_segs):
@@ -1092,8 +1101,8 @@ def main() -> int:
     qa_dir.mkdir(parents=True, exist_ok=True)
     sample_ts = [round((st + en) * 0.5, 2) for st, en in shot_spans]
     sample_ts[-1] = round(min(total_dur - 2.2, finale_start + 3.2), 2)  # Guarantee Finale Showcase is captured!
-    # Also save dedicated full-resolution finale card screenshot for crisp inspection
-    finale_png = qa_dir / "finale_full_poem_card.png"
+    # Also save dedicated edition-named full-resolution finale card screenshot so dual editions never overwrite each other
+    finale_png = qa_dir / f"{out_master.stem}_finale_card.png"
     if assessment.get("reference") is not None:
         encoded = {"file": str(out_master.resolve()), "sha256": hash_file(out_master), "at_s": sample_ts[-1], "card": finale}
         hold = inspect_reference(encoded, manifest_dir, FONTS_SRC, save_frame=finale_png)
@@ -1107,7 +1116,7 @@ def main() -> int:
     cut_review = write_cut_review(out_master, qa_dir, shots, cut_centers, fps=master_fps, finale_typography=assessment)
     tiles = []
     for idx, ts in enumerate(sample_ts, 1):
-        p = qa_dir / f"tile_{idx:02d}.png"
+        p = qa_dir / f"tile_{out_master.stem}_{idx:02d}.png"
         subprocess.run(
             ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{ts:.2f}", "-i", str(out_master), "-frames:v", "1", "-vf", "scale=480:270", str(p)],
             check=True,
@@ -1120,7 +1129,7 @@ def main() -> int:
         chunk = tiles[r : r + cols]
         while len(chunk) < cols:
             chunk.append(tiles[-1])
-        row_p = qa_dir / f"qa_row_{r // cols}.png"
+        row_p = qa_dir / f"qa_row_{out_master.stem}_{r // cols}.png"
         cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
         for c in chunk:
             cmd += ["-i", str(c)]
@@ -1128,39 +1137,51 @@ def main() -> int:
         subprocess.run(cmd, check=True)
         rows.append(row_p)
 
-    grid_out = qa_dir / "master_qa_grid.png"
+    grid_out = qa_dir / f"{out_master.stem}_qa_grid.png"
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
     for rp in rows:
         cmd += ["-i", str(rp)]
     cmd += ["-filter_complex", f"vstack=inputs={len(rows)}", str(grid_out)]
     subprocess.run(cmd, check=True)
 
-    # 8. Auto-stage into env-configured Review directory (<POETRY_VIDEO_REVIEW_DIR>/<delivery_slug>/)
+    # 8. Opt-in staging only (--stage) so sequential dual-edition builds never overwrite each other's delivery_receipt.json
     delivery_info = None
+    next_stage_hint = None
     if manifest.get("delivery_slug"):
-        deliver_script = SKILL_ROOT / "scripts" / "deliver_episode.py"
-        d_cmd = [
-            sys.executable, str(deliver_script), "stage",
-            "--slug", manifest["delivery_slug"],
-            "--master", str(out_master),
-            "--qa-dir", str(qa_dir),
-            "--clips-dir", str(manifest["clips_dir"]),
-        ]
-        if manifest.get("script_dir"):
-            d_cmd += ["--script-dir", str(manifest["script_dir"])]
-        if assessment.get("reference") is not None:
-            d_cmd += ["--match-finale", assessment["reference"]["card"]["title"]]
-        if manifest.get("audio_dir"):
-            d_cmd += ["--audio-dir", str(manifest["audio_dir"])]
-        if manifest.get("keyframes_dir"):
-            d_cmd += ["--keyframes-dir", str(manifest["keyframes_dir"])]
-        if manifest.get("publish_kit_dir") and Path(manifest["publish_kit_dir"]).is_dir():
-            d_cmd += ["--publish-kit-dir", str(manifest["publish_kit_dir"])]
-        proc = subprocess.run(d_cmd, capture_output=True, text=True, encoding="utf-8", check=True)
-        try:
-            delivery_info = json.loads(proc.stdout)
-        except Exception:
-            delivery_info = proc.stdout.strip()
+        if args.stage:
+            deliver_script = SKILL_ROOT / "scripts" / "deliver_episode.py"
+            d_cmd = [
+                sys.executable, str(deliver_script), "stage",
+                "--slug", manifest["delivery_slug"],
+                "--master", str(out_master),
+                "--qa-dir", str(qa_dir),
+                "--clips-dir", str(manifest["clips_dir"]),
+            ]
+            if manifest.get("script_dir"):
+                d_cmd += ["--script-dir", str(manifest["script_dir"])]
+            if assessment.get("reference") is not None:
+                d_cmd += ["--match-finale", assessment["reference"]["card"]["title"]]
+            if manifest.get("audio_dir"):
+                d_cmd += ["--audio-dir", str(manifest["audio_dir"])]
+            if manifest.get("keyframes_dir"):
+                d_cmd += ["--keyframes-dir", str(manifest["keyframes_dir"])]
+            if manifest.get("publish_kit_dir") and Path(manifest["publish_kit_dir"]).is_dir():
+                d_cmd += ["--publish-kit-dir", str(manifest["publish_kit_dir"])]
+            handoff_receipt = find_preprocess_handoff(manifest, manifest_dir)
+            if handoff_receipt and handoff_receipt.is_file():
+                d_cmd += ["--preprocess-handoff", str(handoff_receipt)]
+            proc = subprocess.run(d_cmd, capture_output=True, text=True, encoding="utf-8", check=True)
+            try:
+                delivery_info = json.loads(proc.stdout)
+            except Exception:
+                delivery_info = proc.stdout.strip()
+        else:
+            next_stage_hint = (
+                f"After building both editions, stage them together with: "
+                f"python poetry-video-production/scripts/deliver_episode.py stage --slug {manifest['delivery_slug']} "
+                f"--master <appreciation_master.mp4> --extra-masters <recitation_master.mp4> "
+                f"--qa-dir <appreciation_qa> --cut-review-dir <recitation_qa> --publish-kit-dir <publish_kit>"
+            )
 
     print(json.dumps({
         "status": "ok",
@@ -1170,6 +1191,7 @@ def main() -> int:
         "finale_card": str(finale_png),
         "finale_typography": assessment,
         "delivery": delivery_info,
+        "next_stage_hint": next_stage_hint,
     }, ensure_ascii=False))
     return 0
 

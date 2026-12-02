@@ -50,7 +50,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
 import channel_storage  # noqa: E402
 import continuity as cont  # noqa: E402
-from episode_standards import hash_file as sha256_file  # noqa: E402
+from episode_standards import BRAND, hash_file as sha256_file  # noqa: E402
 
 
 PROFILES = {
@@ -278,6 +278,7 @@ def main() -> int:
     out_dir = base / spec["out_dir"]
     style_anchor = base / spec["style_anchor"]
     char_style_anchor = cont.resolve_path(args.spec.parent, spec.get("char_style_anchor"))
+    char_style_anchor_female = cont.resolve_path(args.spec.parent, spec.get("char_style_anchor_female"))
     char_sheet = cont.resolve_path(base, spec.get("char_sheet"))
     negative = spec.get(
         "negative_prompt",
@@ -286,7 +287,7 @@ def main() -> int:
     )
 
     if bible is not None:
-        report = cont.lint(spec, bible, bible_path=bible_path)
+        report = cont.lint(spec, bible, bible_path=bible_path, spec_path=args.spec)
         for w in report["warnings"]:
             print(f"[continuity warn] {w}", flush=True)
         if report["issues"]:
@@ -315,12 +316,31 @@ def main() -> int:
     character_shots = [s for s in shots if s.get("use_char") or s.get("use_char_style_anchor")]
     if character_shots and (not char_style_anchor or (not args.dry_run and not char_style_anchor.is_file())):
         ap.error("Character images require char_style_anchor from an approved Guofeng animation character reference.")
-    rejected_anchors = channel_storage.resolve_channel_anchors()["rejected_legacy_hashes"]
-    for label, candidate in (("style_anchor", style_anchor), ("char_style_anchor", char_style_anchor)):
+    channel_anchors = channel_storage.resolve_channel_anchors()
+    rejected_anchors = channel_anchors["rejected_legacy_hashes"]
+    reject_board = channel_anchors.get("review_reject_board")
+    reject_board_hash = sha256_file(reject_board) if (reject_board and reject_board.is_file()) else None
+    min_char_w = int((BRAND.get("character_consistency") or {}).get("min_char_anchor_width_px", 1024))
+    for label, candidate, require_min_w in (
+        ("style_anchor", style_anchor, False),
+        ("char_style_anchor", char_style_anchor, True),
+        ("char_style_anchor_female", char_style_anchor_female, True),
+    ):
         if candidate and candidate.is_file():
-            hit = rejected_anchors.get(sha256_file(candidate))
+            digest = sha256_file(candidate)
+            hit = rejected_anchors.get(digest)
             if hit:
                 ap.error(f"{label} uses blacklisted legacy anchor '{hit['name']}': {hit['reason']}")
+            if reject_board_hash and digest == reject_board_hash:
+                ap.error(f"{label} uses the review-only rejection board as a generation reference.")
+            if require_min_w and not args.dry_run:
+                with Image.open(candidate) as anchor_im:
+                    aw, ah = anchor_im.size
+                if aw < min_char_w:
+                    ap.error(
+                        f"{label} is too small ({aw}x{ah}); minimum width is {min_char_w} px. "
+                        "Use the authoritative high-res anchor from _channel_anchors/."
+                    )
     # Only the selected scene-lit pilot and bootstrap sheets may be made before this preprocessing gate.
     batch = any(s.get("continuity", True) and s["key"] != spec.get("character_style_sample") for s in character_shots)
     if episode and batch and not args.dry_run:
@@ -336,20 +356,32 @@ def main() -> int:
         if cont.uses_continuity(shot, bible):
             refs = cont.shot_reference_plan(shot, bible, bible_path, style_anchor=style_anchor,
                                             spec_char_sheet=char_sheet, keyframes_dir=out_dir,
-                                            char_style_anchor=char_style_anchor)
+                                            char_style_anchor=char_style_anchor,
+                                            char_style_anchor_female=char_style_anchor_female)
             refs = fit_refs(refs, max(2, args.max_refs), tmp_dir, shot["key"])
             return cont.compose_keyframe_prompt(shot, bible, [r for _, r in refs]), refs
         # On character sheet bootstraps (use_char_style_anchor without an existing sheet), put
         # char_style_anchor FIRST as image_1 so stylized 3D animated sculpting dominates over scenery.
         prompt_text = shot["prompt"]
         if shot.get("use_char_style_anchor") and not shot["use_char"]:
+            want_female = (
+                str(shot.get("gender") or "").strip().casefold() in {"female", "woman", "f", "女", "女性"}
+                or bool(bible and shot.get("character") and cont.is_female_character(shot["character"], bible))
+            )
+            boot_anchor = (
+                char_style_anchor_female
+                if (want_female and char_style_anchor_female and (args.dry_run or char_style_anchor_female.is_file()))
+                else char_style_anchor
+            )
             refs = [
                 (
-                    char_style_anchor,
-                    "the channel's stylized 3D animated character sculpting benchmark - match ONLY its "
-                    "5.8-6.3 head animated proportions, simplified smooth 3D facial planes, noticeably enlarged "
+                    boot_anchor,
+                    "the channel's stylized 3D animated character sculpting benchmark - 3D RENDERING SHADER & PROPORTION "
+                    "STYLE ONLY (UNRELATED PERSON - NEVER COPY THIS PERSON'S FACE, JAW, EYES, BROWS, NOSE, BEARD OR AGE): "
+                    "match ONLY its 5.5-6.4 head animated craft, simplified smooth 3D facial planes, noticeably enlarged "
                     "expressive eyes with sculpted eyelids, grouped solid hair/beard locks and matte porcelain-clay "
-                    "shading. Use the assigned identity, age and costume",
+                    "shading; sculpt a completely distinct, unrelated individual's face, bone structure, age, dynasty "
+                    "garments, hairstyle, headwear and accessories",
                 ),
                 (style_anchor, "the film's soft ambient lighting and color-harmony reference only (never override character sculpting)"),
             ]
@@ -359,13 +391,14 @@ def main() -> int:
         if shot["use_char"]:
             if char_sheet is None:
                 raise SystemExit(f"{shot['key']}: use_char=true but spec has no char_sheet (text-only character shots are banned).")
-            refs.append((char_sheet, "the depicted person's identity, age and costume"))
+            refs.append((char_sheet, "the depicted person's PRIMARY facial identity, bone structure, age and costume"))
             refs.append((
                 char_style_anchor,
-                "the channel's stylized 3D animated character sculpting benchmark - match ONLY its "
-                "5.8-6.3 head animated proportions, simplified smooth 3D facial planes, noticeably enlarged "
-                "expressive eyes with sculpted eyelids, grouped solid hair/beard locks and matte porcelain-clay "
-                "shading. Use the assigned identity and costume",
+                "the channel's stylized 3D animated character sculpting benchmark - 3D RENDERING SHADER STYLE ONLY "
+                "(UNRELATED PERSON - NEVER COPY THIS PERSON'S FACE, JAW, EYES, BROWS, NOSE OR BEARD): match ONLY its "
+                "5.5-6.4 head animated craft, simplified smooth 3D facial planes, noticeably enlarged expressive eyes "
+                "with sculpted eyelids, grouped solid hair/beard locks and matte porcelain-clay shading; preserve 100% "
+                "of the depicted person's distinct face and costume from their character sheet",
             ))
             prompt_text = f"{cont.animated_character_prompt(prompt_text).rstrip('. ')}. {cont.roles_sentence([r for _, r in refs])}"
         return prompt_text, refs

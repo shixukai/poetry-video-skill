@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Native-fps, zero-loop conform for living poetry I2V clips (v2.3 anti-judder).
+"""Native-fps, zero-loop conform for living poetry I2V clips (anti-judder pass-through).
 
-Why v2.3 changed (measured on a real episode, see references/motion-and-layout.md):
+Why native pass-through is enforced (measured on a real episode, see references/motion-and-layout.md):
   * 24 -> 30 fps `framerate` blending (and `setpts` slow-down + blending) creates a periodic
     sharp/ghost frame cadence that beats at |30 - 24/stretch| Hz (6 Hz at 1.0x, 11.5 Hz at 1.3x).
     That beating is the visible "picture shake". ffmpeg `minterpolate` does not remove it either.
@@ -9,7 +9,8 @@ Why v2.3 changed (measured on a real episode, see references/motion-and-layout.m
     they were camera shake) and cannot fix the non-rigid diffusion wobble that dominates.
 
 Default behaviour is therefore a pure pass-through conform:
-  1. The clip must already be at the master fps (generate with `gen_ltx2_i2v.py --fps 30`).
+  1. The clip must already be at the manifest's native master fps (30 fps default for Colab LTX-2.3,
+     or 24 fps when `"fps": 24` is set in both manifests for Google Flow).
      A mismatching fps FAILS unless `allow_fps_conversion=True` (legacy clips only; judder).
   2. The clip must already be long enough (`target_dur <= src_dur * max_stretch`, default 1.0,
      i.e. no slow-down). Size clip length from the narration with

@@ -159,6 +159,7 @@
   "delivery_env_vars": {
     "anchor_dir": "POETRY_VIDEO_ANCHOR_DIR",
     "preprocess_dir": "POETRY_VIDEO_PREPROCESS_DIR",
+    "preprocess_archive_dir": "POETRY_VIDEO_PREPROCESS_ARCHIVE_DIR",
     "preprocess_work_dir": "POETRY_VIDEO_PREPROCESS_WORK_DIR",
     "review_dir": "POETRY_VIDEO_REVIEW_DIR",
     "publish_dir": "POETRY_VIDEO_PUBLISH_DIR",
@@ -169,10 +170,11 @@
     "hardcoded_paths_banned": true
   },
   "preprocessing_handoff": {
-    "format": "poetry-preprocessing/2",
+    "format": "poetry-preprocessing/3",
     "receipt": "qa/preprocess/handoff.json",
     "storyboard": "分镜说明.md",
     "overview": "分镜总览.jpg",
+    "finale_plates_dir": "refs/plates",
     "frame_sides": ["first", "last"],
     "frame_format": "PNG",
     "frame_color_mode": "8-bit RGB opaque",
@@ -323,6 +325,11 @@
     "narration_dsp": {
       "target_cps": [3.15, 3.50],
       "ideal_cps": 3.30,
+      "long_narration_tiers": [
+        { "min_hanzi": 260, "target_cps": [3.35, 3.75], "ideal_cps": 3.55, "label": "medium_long" },
+        { "min_hanzi": 420, "target_cps": [3.50, 3.95], "ideal_cps": 3.75, "label": "long" }
+      ],
+      "max_explicit_cps": 4.00,
       "clarity_eq": "highpass=85Hz, +1.5dB @ 3200Hz",
       "stereo_hall_reverb": { "wet": 0.06, "rt60_s": 0.42, "predelay_ms": 12.0 },
       "target_lufs": -18.0
@@ -357,8 +364,9 @@
     },
     "heavy_serif_pure_hanzi_only": true,
     "visual_inspection_required": true,
-    "banned_public_studio_names": ["追光", "Light Chaser", "LightChaser", "皮克斯", "Pixar", "吉卜力", "Ghibli"],
+    "banned_public_studio_names": ["追光", "Light Chaser", "LightChaser", "皮克斯", "Pixar", "吉卜力", "Ghibli", "迪士尼", "Disney"],
     "copy_file": "publish_copy.md",
-    "mandatory_platforms": ["抖音/西瓜/头条", "Bilibili", "小红书/微信视频号"]
+    "mandatory_platforms": ["抖音/西瓜/头条/番茄小说", "小红书"],
+    "optional_platforms": ["Bilibili", "微信视频号"]
   }
 }

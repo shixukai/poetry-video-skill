@@ -21,7 +21,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
-from episode_standards import (COVER_HANDOFF_FORMAT, COVER_LAYOUTS, cover_filename, cover_preview_id,
+from episode_standards import (BRAND, COVER_HANDOFF_FORMAT, COVER_LAYOUTS, cover_filename, cover_preview_id,
                                fingerprint, hash_file)
 from poem_index import episode_slug
 from preprocess import QA_DIR, REVIEW_RECORD, read_json, require, write_json
@@ -32,16 +32,12 @@ F_BRUSH = str(FONTS_DIR / "MaShanZheng-Regular.ttf")
 F_SERIF = str(FONTS_DIR / "SourceHanSerifSC-Heavy.ttf")
 F_WENKAI = str(FONTS_DIR / "LXGWWenKai-Medium.ttf")
 
-BANNED_PUBLIC_BRANDS = (
-    "追光",
-    "light chaser",
-    "lightchaser",
-    "皮克斯",
-    "pixar",
-    "吉卜力",
-    "ghibli",
-    "迪士尼",
-    "disney",
+BANNED_PUBLIC_BRANDS = tuple(
+    str(name).lower()
+    for name in (BRAND.get("publish_kit") or {}).get(
+        "banned_public_studio_names",
+        ("追光", "light chaser", "lightchaser", "皮克斯", "pixar", "吉卜力", "ghibli", "迪士尼", "disney"),
+    )
 )
 
 CJK_ONLY_RE = re.compile(r"^[\u4e00-\u9fff]+$")
@@ -386,10 +382,15 @@ def build_cover_4x3(spec: dict[str, Any], cfg: dict[str, Any], base_dir: Path, o
         halo = (10, 14, 20, 235) if dark else (255, 250, 238, 235)
         accent_col = (232, 168, 92, 255) if dark else (158, 42, 43, 255)
 
-        title_size = int(cfg.get("title_size", 184 if len(title) <= 3 else 150))
-        title_x = 1230 if side == "right" else 210
+        title_parts = [p for p in title.split("\n") if p]
+        multi_title = len(title_parts) > 1
+        main_title = title_parts[0]
+        sub_title = title_parts[1] if multi_title else ""
+
+        title_size = int(cfg.get("title_size", (152 if multi_title else (184 if len(main_title) <= 3 else 150))))
+        title_x = (1266 if side == "right" else 174) if multi_title else (1230 if side == "right" else 210)
         y_after, canvas = draw_vertical_text(
-            canvas, title, F_BRUSH, title_size, title_x, 108, 14,
+            canvas, main_title, F_BRUSH, title_size, title_x, 102 if multi_title else 108, 14,
             fill=ink_title, shadow_fill=halo, shadow_blur=22, shadow_offset=(0, 0),
         )
         y_auth, canvas = draw_vertical_text(
@@ -398,12 +399,21 @@ def build_cover_4x3(spec: dict[str, Any], cfg: dict[str, Any], base_dir: Path, o
         )
         canvas = draw_seal(canvas, seal, title_x, y_auth + 46, size=70)
 
-        rule_x = 1104 if side == "right" else 336
+        if multi_title:
+            sub_x = title_x - 104 if side == "right" else title_x + 104
+            sub_sz = int(cfg.get("subtitle_title_size", min(74, max(50, int(540 / max(1, len(sub_title)))))))
+            _, canvas = draw_vertical_text(
+                canvas, sub_title, F_BRUSH, sub_sz, sub_x, 156, 10,
+                fill=ink_title, shadow_fill=halo, shadow_blur=18, shadow_offset=(0, 0),
+            )
+
+        shift_x = 108 if multi_title else 0
+        rule_x = (1104 - shift_x) if side == "right" else (336 + shift_x)
         line_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         ImageDraw.Draw(line_layer).rectangle([rule_x, 148, rule_x + 3, 910], fill=(158, 42, 43, 155))
         canvas = Image.alpha_composite(canvas, line_layer)
 
-        c1_x, c2_x = (1012, 902) if side == "right" else (428, 538)
+        c1_x, c2_x = (1012 - shift_x, 902 - shift_x) if side == "right" else (428 + shift_x, 538 + shift_x)
         v_size = int(cfg.get("verse_size", 68 if max(len(col1), len(col2)) <= 7 else 58))
         acc1 = set(cfg.get("accent_indices_1", []))
         acc2 = set(cfg.get("accent_indices_2", []))

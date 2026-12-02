@@ -13,9 +13,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import mkdtemp
 
-from episode_standards import (COVER_LAYOUTS, EDIT_FILES, EDITIONS, FRAME_SIDES, HANDOFF_FORMAT, HANDOFF_RECEIPT,
-                               LEGACY_HANDOFF_FORMAT, MASTER_SIZE, STORYBOARD_NAME, TRANSFER_PREFIX, frame_file,
-                               is_os_metadata, package_files, preview_id, reviewed_cover_files)
+from episode_standards import (ACCEPTED_HANDOFF_FORMATS, COVER_LAYOUTS, EDIT_FILES, EDITIONS, FRAME_SIDES, HANDOFF_FORMAT,
+                               HANDOFF_RECEIPT, LEGACY_HANDOFF_FORMAT, MASTER_SIZE, PREVIOUS_HANDOFF_FORMAT,
+                               STORYBOARD_NAME, TRANSFER_PREFIX, frame_file, is_os_metadata, package_files, plate_file,
+                               preview_id, reviewed_cover_files)
 from PIL import Image
 from frame_review import check_image, file_hash
 from finale_template import template_digest
@@ -71,6 +72,9 @@ def episode_file(folder, name):
 def package_sources(report):
     """Delivery name -> name in the local workspace."""
     sources = {name: name for name in report["sha256"]}
+    for key, sides in (report.get("finale_plate_sources") or {}).items():
+        for side, original in sides.items():
+            sources[plate_file(key, side)] = original
     sources.update({name: name for name in reviewed_cover_files(report["visual"]["covers"])})
     sources[STORYBOARD_NAME] = report["storyboard"]
     sources.update({name: report["edit_lists"][edition] for edition, name in EDIT_FILES.items()})
@@ -82,6 +86,10 @@ def preview_files(episode, report):
     files = {name: file_hash(episode_file(episode, original)) for name, original in package_sources(report).items()}
     for name, checksum in reviewed_cover_files(report["visual"]["covers"]).items():
         require(files[name] == checksum, f"The cover changed after visual review: {name}")
+    for key, sides in (report.get("visual", {}).get("finale_plates") or {}).items():
+        for side, checksum in sides.items():
+            name = plate_file(key, side)
+            require(files.get(name) == checksum, f"Clean closing plate changed after visual review: {name}")
     return files
 
 
@@ -91,7 +99,7 @@ def check_package(folder, *, strict=False):
     require(receipt_path.is_file(), f"Not a standard preprocessing package (no {HANDOFF_RECEIPT}): {folder}")
     report = read_json(receipt_path)
     version = report.get("format")
-    require(version in (LEGACY_HANDOFF_FORMAT, HANDOFF_FORMAT) and report.get("contents") == "deliverables",
+    require(version in ACCEPTED_HANDOFF_FORMATS and report.get("contents") == "deliverables",
             f"Unknown preprocessing package format: {folder}")
     require((report.get("status"), report.get("delivery_status")) == ("verified", "delivered"),
             f"The package receipt is not a confirmed delivery: {receipt_path}")
@@ -101,11 +109,18 @@ def check_package(folder, *, strict=False):
     orders = report["orders"]
     keys = {key for edition in EDITIONS for key in orders[edition]}
     require(keys and all(orders[edition] for edition in EDITIONS), "The receipt needs both edit orders")
+    finales = {orders[edition][-1] for edition in EDITIONS}
     reviews = report["visual"].get("covers")
     if version == LEGACY_HANDOFF_FORMAT:
         require(reviews is None, "Unexpected covers in a v1 storyboard package")
-    covers = reviewed_cover_files(reviews) if version == HANDOFF_FORMAT else {}
-    expected = package_files(keys, covers)
+    covers = reviewed_cover_files(reviews) if version in (PREVIOUS_HANDOFF_FORMAT, HANDOFF_FORMAT) else {}
+    plates_map = report["visual"].get("finale_plates")
+    if version in (LEGACY_HANDOFF_FORMAT, PREVIOUS_HANDOFF_FORMAT):
+        require(plates_map is None, f"Unexpected clean closing plates in a {version} storyboard package")
+        plates = set()
+    else:
+        plates = {plate_file(key, side) for key in finales for side in FRAME_SIDES}
+    expected = package_files(keys, covers, plates)
     os_metadata = []
     actual = folder_files(folder, ignore_os_metadata=not strict, metadata_out=os_metadata)
     extra, missing = sorted(set(actual) - expected), sorted(expected - set(actual))
@@ -119,7 +134,7 @@ def check_package(folder, *, strict=False):
         require(files[name] == checksum, f"Reviewed cover hash differs inside the receipt: {name}")
     for name, checksum in files.items():
         require(file_hash(actual[name]) == checksum, f"Delivered file failed SHA-256 verification: {actual[name]}")
-        if name in frames:
+        if name in frames or name in plates:
             check_standard_frame(actual[name])
     for variant, row in (reviews or {}).items():
         with Image.open(actual["covers/" + row["file"]]) as image:
@@ -129,11 +144,18 @@ def check_package(folder, *, strict=False):
     require(preview_id(report, files) == report.get("preview_id"), "The package differs from the confirmed preview")
     require(tuple(report["technical"]["size"]) == MASTER_SIZE and report["technical"]["image_count"] == len(frames),
             "Incorrect standard dimensions or image count")
-    finales = {orders[edition][-1] for edition in EDITIONS}
     visual = report["visual"]
     require(visual.get("finale_text") == {key: {side: files[frame_file(key, side)] for side in FRAME_SIDES}
                                           for key in finales},
             "Missing the readable full-poem finale review for these frames")
+    if version == HANDOFF_FORMAT:
+        require(visual.get("finale_plates") == {key: {side: files[plate_file(key, side)] for side in FRAME_SIDES}
+                                                for key in finales},
+                "Missing the verified clean closing-card plates for these finale shots")
+        for key in finales:
+            for side in FRAME_SIDES:
+                require(files[plate_file(key, side)] != files[frame_file(key, side)],
+                        f"{key}/{side}: clean closing plate matches the lettered finale frame")
     require(set(visual.get("finale_cards", {})) == finales == set(visual.get("finale_template_sha256", {})),
             "Missing the approved finale specification")
     for key, card in visual["finale_cards"].items():
@@ -186,11 +208,11 @@ def deliver(source, production, *, approved_preview, replace=False, requested_ma
             "The local preview changed after confirmation. Verify, show the new version and confirm again.")
     require(tuple(verified["technical"]["size"]) == MASTER_SIZE,
             f"Standard delivery requires {MASTER_SIZE[0]}x{MASTER_SIZE[1]} frames")
-    missing_fields = verified.get("missing_storyboard_fields") or []
-    require(not missing_fields,
-            "Complete the storyboard before delivery (remove 待补 placeholders): " + ", ".join(missing_fields))
     for name in verified["sha256"]:
         check_standard_frame(episode_file(source, name))
+    for sides in (verified.get("finale_plate_sources") or {}).values():
+        for original in sides.values():
+            check_standard_frame(episode_file(source, original))
 
     root = preprocess_root()
     name = check_folder_name(episode_slug(verified["author"], verified["title"]))
@@ -221,6 +243,11 @@ def deliver(source, production, *, approved_preview, replace=False, requested_ma
                 "creator confirmed replacing it with this preview.")
         replaced = True
 
+    # Apply current authoring requirements only when actually writing a package.
+    missing_fields = verified.get("missing_storyboard_fields") or []
+    require(not missing_fields,
+            "Complete the storyboard before delivery (remove 待补 placeholders): " + ", ".join(missing_fields))
+
     report = {}
     with transfer_folder(root, report) as temporary:
         staging = temporary / name
@@ -242,7 +269,8 @@ def deliver(source, production, *, approved_preview, replace=False, requested_ma
             require(not destination.exists(), f"{destination} appeared during the transfer; nothing was replaced")
             os.replace(staging, destination)
     keys = {key for edition in EDITIONS for key in verified["orders"][edition]}
-    expected = package_files(keys, reviewed_cover_files(verified["visual"]["covers"]))
+    plates = {plate_file(key, side) for key in verified["visual"]["finale_plates"] for side in FRAME_SIDES}
+    expected = package_files(keys, reviewed_cover_files(verified["visual"]["covers"]), plates)
     require(set(folder_files(destination, ignore_os_metadata=True)) == expected,
             f"Unexpected content after the transfer into {destination}")
     record_delivery(source, destination, package)
@@ -273,7 +301,7 @@ def audit(root):
             interrupted.append(entry.name)
         elif not entry.is_dir():
             stray.append(entry.name)
-        elif receipt_format(entry) in (LEGACY_HANDOFF_FORMAT, HANDOFF_FORMAT):
+        elif receipt_format(entry) in ACCEPTED_HANDOFF_FORMATS:
             try:
                 check_package(entry, strict=False)
                 standard.append(entry.name)

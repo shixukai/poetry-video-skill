@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -31,6 +32,8 @@ import numpy as np
 import soundfile as sf
 import torch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
+from episode_standards import resolve_cadence
 from music_ducking import render_ducked_music
 
 if TYPE_CHECKING:
@@ -103,14 +106,20 @@ def apply_gentle_tempo(arr: np.ndarray, sr: int, tempo: float, td_p: Path, tag: 
     return stretched.astype(np.float32)
 
 
-def cadence_window(role: str) -> tuple[float, float, float]:
-    """Return (min, max, target) chars/sec for a role from brand-tokens.json, falling back to locked defaults."""
+def cadence_window(
+    role: str,
+    *,
+    narration_hanzi: int | None = None,
+    job: dict | None = None,
+    seg: dict | None = None,
+) -> tuple[float, float, float]:
+    """Return (min, max, target) chars/sec for a role from brand-tokens.json, adapting narration pace for long scripts."""
     key = "poem" if role == "poem" else "narration"
     try:
-        dsp = json.loads(TOKENS_PATH.read_text(encoding="utf-8"))["audio_cctv1_locked"][f"{key}_dsp"]
-        lo, hi = dsp["target_cps"]
-        return float(lo), float(hi), float(dsp.get("ideal_cps", (float(lo) + float(hi)) / 2))
-    except (OSError, KeyError, ValueError, TypeError):
+        brand = json.loads(TOKENS_PATH.read_text(encoding="utf-8"))
+        cfg = resolve_cadence(key, narration_hanzi=narration_hanzi, job=job, seg=seg, brand=brand)
+        return cfg["min_cps"], cfg["max_cps"], cfg["ideal_cps"]
+    except (OSError, KeyError, TypeError):
         return _DEFAULT_CADENCE[key]
 
 
@@ -198,7 +207,7 @@ def process_segment_dsp(in_wav: Path, out_stereo_48k: Path, role: str) -> float:
             "loudnorm=I=-18.5:TP=-2.5:LRA=8.0"
         )
     else:
-        # Intimate close-mic documentary narration: clean low-cut, crisp presence (+1.6dB @ 3.2kHz), 0% hall reverb
+        # Intimate close-mic documentary narration: clean low-cut, crisp presence (+1.5dB @ 3.2kHz), 6% studio-room air (no hall)
         af = (
             "highpass=f=85,"
             "equalizer=f=200:t=q:w=1.2:g=0.8,"
@@ -350,7 +359,23 @@ def run_plan(plan_path: Path) -> None:
         out_mix = Path(job["out_mix_wav"]) if job.get("out_mix_wav") else None
         out_srt = Path(job["out_srt"]) if job.get("out_srt") else None
         seg_dir_opt = Path(job["segments_dir"]) if job.get("segments_dir") else None
+        job_narration_hanzi = sum(
+            len(HANZI_RE.findall(s["text"])) for s in job["segments"] if s.get("role") == "narration"
+        )
+        brand_tokens = json.loads(TOKENS_PATH.read_text(encoding="utf-8")) if TOKENS_PATH.is_file() else None
+        job_narr_cadence = (
+            resolve_cadence("narration", narration_hanzi=job_narration_hanzi, job=job, brand=brand_tokens)
+            if job_narration_hanzi > 0
+            else None
+        )
         print(f"=== Synthesizing CCTV Dual-Register Job: {name} ({engine}) ===", flush=True)
+        if job_narr_cadence:
+            print(
+                f"  Narration cadence tier: {job_narr_cadence['tier']} "
+                f"({job_narration_hanzi} Hanzi -> {job_narr_cadence['min_cps']:.2f}–{job_narr_cadence['max_cps']:.2f} Hanzi/s, "
+                f"ideal {job_narr_cadence['ideal_cps']:.2f})",
+                flush=True,
+            )
 
         torch.manual_seed(seed)
         if torch.cuda.is_available():
@@ -371,8 +396,13 @@ def run_plan(plan_path: Path) -> None:
                 base_seg_seed = int(seg["seed"]) if seg.get("seed") is not None else (seed + idx * 17)
                 n_hz = max(1, len(HANZI_RE.findall(txt)))
 
-                # Automatic cadence/runaway guard: clause-level poetic breathing for poem + formant-preserved tempo guard
-                min_cps, max_cps, target_cps = cadence_window(role)
+                # Automatic cadence/runaway guard: clause-level poetic breathing for poem + length-adaptive narration pace
+                min_cps, max_cps, target_cps = cadence_window(
+                    role,
+                    narration_hanzi=job_narration_hanzi if role == "narration" else None,
+                    job=job,
+                    seg=seg,
+                )
                 best_arr, best_sr = None, 24000
 
                 def _synth_one(sub_text: str, sub_seed: int, c_min: float, c_max: float, c_target: float, tempo_floor: float, tag: str) -> tuple[np.ndarray, int]:
@@ -500,6 +530,9 @@ def run_plan(plan_path: Path) -> None:
                 "duration_s": round(total_dur, 3),
                 "segments": seg_records,
             }
+            if job_narr_cadence:
+                rec["narration_hanzi"] = job_narration_hanzi
+                rec["narration_cadence"] = job_narr_cadence
             results.append(rec)
             print(json.dumps(rec, ensure_ascii=False), flush=True)
 

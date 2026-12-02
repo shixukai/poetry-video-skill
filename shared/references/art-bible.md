@@ -24,9 +24,19 @@ Command examples use the repository root as their working directory.
   - Greasy, thickly painted RPG concept art, dark teal-and-orange filters, neon rim lighting and oversaturated digital painting.
   - Flat ink-line, flat gouache and cel-shaded illustration, line-drawn comic panels, aged yellow parchment, and cuts that mix 2D illustration with the episode’s theatrical 3D imagery.
 
+### Natural graying
+
+When a passage calls for graying hair, match the amount to the person and the moment. Put the base color, location and density of the gray in the character's active `states` entry in the continuity bible. This carries the same description into cast sheets, both endpoints and motion prompts. Remove competing color directions from face locks, shot notes and cover briefs.
+
+For “早生华发”, a useful positive prompt is “predominantly charcoal hair at the temples, muted ash gray mixed unevenly through several sculpted locks in the direction of growth from the roots, with dark hair showing between the gray areas and in shadow.” Keep the channel's broad hair shapes. For a fully white-haired elder, use the lighter base called for by that design. Place gray in the beard only when the character design calls for it.
+
+Inspect the temple under the headwear in front and profile, then under the scene lighting. At phone size, a pale ribbon with a sharp outline, matching white bars over both ears or uniformly bleached tips can read as dye. Mark that view for repair. In the native crop, look for dark and gray interspersed within the same hair mass. Record what is visible in the existing `surface` review. Follow the gray through cuts and into covers. A turn of the head can reveal it, while a highlight moves with the light. For a color-only correction, mask the hair and verify zero changed pixels outside the feathered mask.
+
 ## Opening shot
 
-Open each edition with the figure and their surroundings in the same frame. Choose the location from the opening verse and a gesture or gaze that shows the figure’s situation. At phone size, the viewer should see where the person is and what they are doing or watching. Place the title in open space so both the person and the object of their attention remain visible.
+Open each edition with the figure and their surroundings in the same frame. Choose the setting and a gesture from the opening verse. At phone size, the viewer should see where the person is and what has caught their attention. Leave space for the title.
+
+Count the first two seconds from frame 0 of the finished master. The voice enters at 3.5 seconds. In 《游园不值》, the visitor taps the gate and waits with his hand still raised. The closed gate gives the viewer a reason to wait with him. Later his gaze leads to the apricot blossom above the wall. In a landscape poem, a change of light or depth can draw the eye through the scene.
 
 - **Use depth for an expansive scene.** For a riverside farewell, frame the departing boat in the middle distance from behind the person on the near bank. Let the river and distant hills open in the boat’s direction. In the first two seconds, the strip of bright water between the boat and shore widens as the boat pulls away.
 - **Use light and detail for an intimate scene.** A night reader sits by a window. The lamp lights the pages and half the reader’s face, and rain marks the pane. A breeze lifts the page corner. As the reader holds it down, the hand’s shadow moves across the paper.
@@ -47,7 +57,7 @@ When running on **Google Colab Pro+ high-VRAM GPUs (`G4 96GB` preferred, fallbac
   - **Local 16 GB VRAM Offline Fallback Only (`:8190`):** `qwen-image-2.1-UC-Q6_K.gguf` + `qwen3vl_8b_int8_convrot.safetensors`, `resolution = 1024`, `steps = 24`, `--disable-dynamic-vram --reserve-vram 1.5`.
     - **Worker split & crash guards on Windows 16 GB:** NEVER run Qwen-Image-2.1 Q6_K on a dynamic-VRAM / `--fast-disk` heavy worker (`:8191`) — it fails with `RuntimeError: aimdo memory compile error`. Because Windows `ComfyUI-GGUF` can hit an `unpatch_model` C++ access violation when unloading UNet for the next shot, recycle the `:8190` process cleanly between shots (spawned with `stdin=DEVNULL`, file-redirected logs, and `DETACHED_PROCESS`, never `cmd /c ...cmd` piped into PowerShell). Pass `--max-refs 4` on local 16 GB so 5+ reference slots are auto-tiled into one board (~4–5 s/it instead of ~15 s/it exceeding the 420 s timeout).
     - **Bootstrap identity-cloning & proportion guards (`cfg = 1.0`):** When bootstrapping a new cast sheet at `cfg = 1.0`, inspect the first sheet immediately for face or dynasty-headwear leakage from `char_style_anchor` (e.g., copying another poet's hat onto a different dynasty character or soldier helmet). Never use bare `"Pixar-grade"` without Oriental `5.8–6.3`-head theatrical sculpting qualifiers, or proportions drift toward 5-head chibi toys.
-  - **Optional Cloud Alternatives:** Official `gemini-api` CLI (`GEMINI_API_KEY`: `Nano Banana 2`) or manual desktop Chrome Google Flow (`Nano Banana 2.1`).
+  - **Optional Cloud Alternatives:** Subscription-backed `gflow-cli` (`gflow image`, Nano Banana 2.1, no API key — see `poetry-video-production/references/gflow-cli.md`), official `gemini-api` CLI (`GEMINI_API_KEY`: `Nano Banana 2`), or manual desktop Chrome Google Flow (`Nano Banana 2.1`).
 
 ## Two Mandatory Compositional Frame Types
 1. **Type A — Narrative / Action Shots (NO vertical calligraphy):**

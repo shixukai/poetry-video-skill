@@ -177,7 +177,7 @@ def preprocessing_matches(author, title, locations, *, exclude=()):
         for folder in sorted(location.iterdir()):
             if not folder.is_dir() or folder.name.startswith(".") or folder.resolve() in excluded:
                 continue
-            identity = episode_identity(folder, fallback_slug=(label == "preprocessing"))
+            identity = episode_identity(folder, fallback_slug=(label in ("preprocessing", "preprocessing_archive")))
             level = identity and match_poem(author, title, *identity)
             if level:
                 found.append({"source": label, "project": folder.name, "path": str(folder), "author": identity[0],
@@ -208,6 +208,9 @@ def deduplicate(args, episode, root):
         if shared and shared != episode.parent.resolve():
             require(shared.is_dir(), f"Unavailable shared duplicate-check source: {shared}")
             locations.append(("preprocessing", shared))
+        pre_archive = resolve_storage().get("preprocess_archive_dir")
+        if pre_archive and pre_archive.is_dir() and pre_archive.resolve() not in {p.resolve() for _, p in locations}:
+            locations.append(("preprocessing_archive", pre_archive.resolve()))
         revision_of = None
         for entry in preprocessing_matches(author, title, locations, exclude=[episode]):
             if entry["match_type"] == "same_cipai_warning":
@@ -223,7 +226,7 @@ def deduplicate(args, episode, root):
         if revision_of:
             receipt["revision_of"] = revision_of
         if args.revise_covers:
-            channels = {"preprocessing", "published_index", "archive_dir", "publish_dir", "review_dir"}
+            channels = {"preprocessing", "preprocessing_archive", "published_index", "archive_dir", "publish_dir", "review_dir"}
             existing = next((row for row in matches if row["match_type"] == "exact"
                              and row.get("author") and row["source"] in channels), None)
             if existing:
@@ -434,7 +437,13 @@ def load_plan(episode, check_files, *, config=None):
         elif master in used:
             refs.add(episode / "frames" / master / "first.png")
         elif master:
-            refs.add(spec_path.parent / spec.get("out_dir", "keyframes") / f"{master}.jpg")
+            candidates = [
+                episode / "refs" / f"{master}.png",
+                episode / "refs" / f"{master}.jpg",
+                spec_path.parent / spec.get("out_dir", "keyframes") / f"{master}.png",
+                spec_path.parent / spec.get("out_dir", "keyframes") / f"{master}.jpg",
+            ]
+            refs.add(next((p for p in candidates if p.is_file()), candidates[0]))
     return {k: shot for k, shot in shots.items() if k in used}, orders, (width, height), bible, refs, continuity_warnings
 
 
@@ -487,7 +496,12 @@ def process_project(command, episode, root, *, read_only=False, requested_master
     require(character_lock["status"] in ("passed", "not_required"),
             character_lock.get("detail") or "Character style pilot requires creator confirmation before review or verify.")
     if read_only:
-        require(storyboard.read_text(encoding="utf-8-sig") == rendered, "Run review to refresh the storyboard")
+        saved = storyboard.read_text(encoding="utf-8-sig")
+        if saved != rendered:
+            # An unchanged delivered preview may show an opening action using the old field precedence.
+            prior = render_storyboard(episode, project, shots, orders, bible=bible, legacy_opening=True)
+            require(saved == prior, "Run review to refresh the storyboard")
+            missing_fields.append(f"{storyboard.name}: run review to refresh the opening action")
     report = review_frames(command, episode, qa, root, shots, orders, size, bible, refs,
                            storyboard_name=storyboard.name, character_lock=character_lock)
     report["storyboard"] = storyboard.name

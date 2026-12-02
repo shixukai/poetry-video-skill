@@ -2,24 +2,31 @@
 """Environment-variable driven episode delivery & approval manager for poetry-video-production.
 
 NEVER hardcodes local or NAS paths. Configure destinations via environment variables:
-  - POETRY_VIDEO_REVIEW_DIR   : Directory for rendered episodes awaiting review (creates <slug>/ subfolder)
-  - POETRY_VIDEO_PUBLISH_DIR  : Directory for user-approved episodes ready to publish
-  - POETRY_VIDEO_ARCHIVE_DIR  : Directory for published episodes & 已发布诗词索引.md (fallback: sibling 已发布)
-  - POETRY_VIDEO_DELIVERY_ROOT: Optional fallback root (auto-resolves to <root>/待评审, <root>/待发布, <root>/已发布)
+  - POETRY_VIDEO_PREPROCESS_DIR        : Directory for active confirmed preprocessing packages (<slug>/)
+  - POETRY_VIDEO_PREPROCESS_ARCHIVE_DIR: Directory for archived preprocessing packages already produced (<slug>/; fallback: sibling 预处理归档)
+  - POETRY_VIDEO_REVIEW_DIR            : Directory for rendered episodes awaiting review (creates <slug>/ subfolder)
+  - POETRY_VIDEO_PUBLISH_DIR           : Directory for user-approved episodes ready to publish
+  - POETRY_VIDEO_ARCHIVE_DIR           : Directory for published episodes & 已发布诗词索引.md (fallback: sibling 已发布)
+  - POETRY_VIDEO_DELIVERY_ROOT         : Optional fallback root (<root>/预处理, <root>/预处理归档, <root>/待评审, <root>/待发布, <root>/已发布)
 
 Subcommands:
-  stage           Copy rendered master MP4, QA contact sheets, script, SRT, audio, keyframes, and clips into
-                  <POETRY_VIDEO_REVIEW_DIR>/<slug>/
-  approve         Move an approved episode subfolder from <POETRY_VIDEO_REVIEW_DIR>/<slug>/ to
-                  <POETRY_VIDEO_PUBLISH_DIR>/<slug>/ (SMB-safe copy + file/size + master sha256 verify + remove).
-                  Refuses to overwrite an existing publish folder unless --force is given.
-  status          Show currently configured environment variables, published index status, and episode folders
-  check-duplicate Check 已发布诗词索引.md and 已发布/待发布/待评审 folders before creating new content
+  stage            Copy rendered master MP4, QA contact sheets, script, SRT, audio, keyframes, and clips into
+                   <POETRY_VIDEO_REVIEW_DIR>/<slug>/
+  approve          Move an approved episode subfolder from <POETRY_VIDEO_REVIEW_DIR>/<slug>/ to
+                   <POETRY_VIDEO_PUBLISH_DIR>/<slug>/ (SMB-safe copy + file/size + master sha256 verify + remove).
+                   Refuses to overwrite an existing publish folder unless --force is given.
+  archive-preprocess
+                   After explicit interactive user confirmation, move an already-produced preprocessing package
+                   from <POETRY_VIDEO_PREPROCESS_DIR>/<slug>/ to <POETRY_VIDEO_PREPROCESS_ARCHIVE_DIR>/<slug>/
+                   (SMB-safe copy + full SHA-256 read-back verify + remove, preserving the package byte-identically).
+  status           Show currently configured environment variables, published index status, and episode folders
+  check-duplicate  Check 已发布诗词索引.md and 已发布/待发布/待评审 folders before creating new content
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -28,7 +35,10 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
 from channel_storage import episode_transfer_paths, resolve_storage, status_paths
-from episode_standards import check_cover_copy, confirmed_cover_hashes, cover_images, hash_file as sha256_file
+from episode_standards import (
+    HANDOFF_RECEIPT, check_cover_copy, confirmed_cover_hashes, cover_images,
+    hash_file as sha256_file, is_os_metadata,
+)
 from finale_reference import reference_card, require_master, type_profile, valid_evidence
 from poem_index import (
     PUBLISHED_INDEX_FILENAME, STRIP_WRAPPERS as _STRIP_WRAP_RE,
@@ -44,6 +54,55 @@ def resolve_dirs() -> tuple[Path | None, Path | None]:
 
 def resolve_archive_dir(pub: Path | None = None) -> Path | None:
     return resolve_storage(pub)["archive_dir"]
+
+
+def _preprocess_archive_hint(slug: str) -> dict[str, object]:
+    storage = resolve_storage()
+    pre_dir = storage.get("preprocess_dir")
+    pre_arc = storage.get("preprocess_archive_dir")
+    if not pre_dir or not pre_dir.is_dir():
+        return {"preprocess_package_pending": False}
+    try:
+        src = pre_dir / slug
+        if not src.is_dir() or src.resolve().parent != pre_dir.resolve():
+            return {"preprocess_package_pending": False}
+    except OSError:
+        return {"preprocess_package_pending": False}
+    target = str(pre_arc / slug) if pre_arc else None
+    return {
+        "preprocess_package_pending": True,
+        "preprocess_package_dir": str(src),
+        "preprocess_archive_dir": target,
+        "archive_command": f"python poetry-video-production/scripts/deliver_episode.py archive-preprocess --slug {slug} --yes",
+        "prompt_user": (
+            f"Preprocessing package still sits in active queue ({src}). "
+            f"Ask the user interactively whether to archive it to {target or '<POETRY_VIDEO_PREPROCESS_ARCHIVE_DIR>/' + slug}, "
+            "then run archive-preprocess --yes only after explicit confirmation."
+        ),
+    }
+
+
+def _produced_episode_locations(storage: dict[str, object], slug: str) -> list[str]:
+    locations: list[str] = []
+    for key in ("review_dir", "publish_dir", "archive_dir"):
+        root = storage.get(key)
+        if not isinstance(root, Path) or not root.is_dir():
+            continue
+        ep_dir = root / slug
+        if not ep_dir.is_dir():
+            continue
+        has_artifact = any(
+            p.is_file() and (p.suffix.lower() == ".mp4" or p.name in ("delivery_receipt.json", "archive_receipt.json"))
+            for p in ep_dir.iterdir()
+        )
+        if has_artifact:
+            locations.append(key)
+    arc_dir = storage.get("archive_dir")
+    if isinstance(arc_dir, Path):
+        idx_path = arc_dir / PUBLISHED_INDEX_FILENAME
+        if any(row.get("slug") == slug for row in _read_published_index(idx_path)):
+            locations.append("published_index")
+    return locations
 
 
 def copy_tree_clean(src: Path, dst: Path, exts: set[str] | None = None) -> int:
@@ -136,15 +195,39 @@ def cmd_stage(args: argparse.Namespace) -> int:
 
     review_dirs = ([Path(args.qa_dir)] if args.qa_dir else []) + [Path(d) for d in args.cut_review_dir]
     masters = [master, *(Path(p) for p in (args.extra_masters or []))]
+    for em in masters[1:]:
+        if not em.is_file():
+            print(json.dumps({"status": "error", "message": f"Extra master MP4 not found: {em}"}, ensure_ascii=False))
+            return 2
     dest_sub = rev_dir / args.slug
+    previous = dest_sub / "delivery_receipt.json"
+    prev_rec = json.loads(previous.read_text(encoding="utf-8-sig")) if previous.is_file() else {}
+    dropped: list[str] = []
+    if prev_rec:
+        prev_masters = {
+            name for name in (prev_rec.get("master_file"), *(e.get("file") for e in (prev_rec.get("extra_masters") or [])))
+            if isinstance(name, str) and name.strip()
+        }
+        incoming_names = {m.name for m in masters}
+        dropped = sorted(prev_masters - incoming_names)
+        if dropped and not getattr(args, "replace_masters", False):
+            print(json.dumps({
+                "status": "error",
+                "message": (
+                    f"Refusing to drop already-staged edition master(s) {dropped} from {previous}. "
+                    "Stage all editions together with --master <appreciation_master.mp4> --extra-masters <recitation_master.mp4> "
+                    "(or pass --replace-masters only when intentionally removing an edition)."
+                ),
+            }, ensure_ascii=False))
+            return 2
+
     kit = Path(args.publish_kit_dir) if args.publish_kit_dir else dest_sub / "publish_kit"
     cover_hashes = {}
     try:
         reference, expected_hashes = stage_typography(masters, review_dirs, getattr(args, "match_finale", None))
         if args.publish_kit_dir or args.preprocess_handoff or kit.is_dir():
-            previous = dest_sub / "delivery_receipt.json"
-            if not args.publish_kit_dir and not args.preprocess_handoff and previous.is_file():
-                cover_hashes = json.loads(previous.read_text(encoding="utf-8")).get("cover_sha256")
+            if not args.publish_kit_dir and not args.preprocess_handoff and prev_rec:
+                cover_hashes = prev_rec.get("cover_sha256")
             if not cover_hashes:
                 cover_hashes = confirmed_cover_hashes(args.preprocess_handoff, args.slug)
             check_cover_copy(kit, cover_hashes)
@@ -189,6 +272,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
     copied = {"master": str(dst_master), "extra_masters": [r["file"] for r in extra_records], "counts": {}}
 
     # 2. Optional assets: QA images, scripts, SRT, voice, BGM, keyframes, clips
+    copied_qa_names: set[str] = set()
     if args.qa_dir:
         qa_src = Path(args.qa_dir)
         qa_dst = dest_sub / "qa"
@@ -201,6 +285,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
             if p.name.startswith(("tile_", "qa_row_")):
                 continue
             shutil.copy2(p, qa_dst / p.name)
+            copied_qa_names.add(p.name)
             n_qa += 1
         copied["counts"]["qa_images"] = n_qa
 
@@ -208,16 +293,22 @@ def cmd_stage(args: argparse.Namespace) -> int:
         qa_dst = dest_sub / "qa"
         qa_dst.mkdir(parents=True, exist_ok=True)
         n_files = 0
-        for edition in [master, *(Path(p) for p in (args.extra_masters or []))]:
-            for source in review_dirs:
-                index = source / f"{edition.stem}_cuts.json"
-                if index.is_file():
-                    movie = index.with_suffix(".mp4")
-                    for p in (index, movie):
-                        if p.is_file():
-                            shutil.copy2(p, qa_dst / p.name)
-                            n_files += 1
-                    break
+        for edition in masters:
+            for name in (
+                f"{edition.stem}_cuts.json",
+                f"{edition.stem}_cuts.mp4",
+                f"{edition.stem}_qa_grid.png",
+                f"{edition.stem}_finale_card.png",
+            ):
+                if name in copied_qa_names:
+                    continue
+                for source in review_dirs:
+                    p = source / name
+                    if p.is_file():
+                        shutil.copy2(p, qa_dst / p.name)
+                        copied_qa_names.add(p.name)
+                        n_files += 1
+                        break
         copied["counts"]["cut_review_files"] = n_files
 
     if args.script_dir:
@@ -264,8 +355,17 @@ def cmd_stage(args: argparse.Namespace) -> int:
                                       "at_s": reference["at_s"]}
     if cover_hashes:
         receipt["cover_sha256"] = cover_hashes
+    if dropped and getattr(args, "replace_masters", False):
+        for old_name in dropped:
+            stale = dest_sub / old_name
+            if stale.is_file():
+                stale.unlink()
     (dest_sub / "delivery_receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps({"status": "staged", **receipt}, ensure_ascii=False, indent=2))
+    print(json.dumps({
+        "status": "staged",
+        **receipt,
+        "preprocess_archive_hint": _preprocess_archive_hint(args.slug),
+    }, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -303,9 +403,25 @@ def cmd_approve(args: argparse.Namespace) -> int:
             return 2
 
     stage_receipt = src_sub / "delivery_receipt.json"
+    staged = json.loads(stage_receipt.read_text(encoding="utf-8-sig")) if stage_receipt.is_file() else {}
+    if staged:
+        tracked_masters = {
+            name for name in (staged.get("master_file"), *(e.get("file") for e in (staged.get("extra_masters") or [])))
+            if isinstance(name, str) and name.strip()
+        }
+        present_masters = {p.name for p in src_sub.iterdir() if p.is_file() and p.suffix.lower() == ".mp4"}
+        untracked = sorted(present_masters - tracked_masters)
+        if untracked:
+            print(json.dumps({
+                "status": "error",
+                "message": (
+                    f"Review folder contains master MP4(s) not tracked in delivery_receipt.json: {untracked}. "
+                    "Re-stage all editions together with deliver_episode.py stage --master ... --extra-masters ... before approving."
+                ),
+            }, ensure_ascii=False))
+            return 2
     if pk_covers or not args.allow_no_publish_kit:
         try:
-            staged = json.loads(stage_receipt.read_text(encoding="utf-8")) if stage_receipt.is_file() else {}
             check_cover_copy(pk_dir, staged.get("cover_sha256"))
         except (ValueError, OSError) as exc:
             print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
@@ -370,13 +486,204 @@ def cmd_approve(args: argparse.Namespace) -> int:
         "slug": args.slug,
         "from": str(src_sub),
         "to": str(dst_sub),
+        "preprocess_archive_hint": _preprocess_archive_hint(args.slug),
+    }, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_archive_preprocess(args: argparse.Namespace) -> int:
+    storage = resolve_storage()
+    pre_dir = storage.get("preprocess_dir")
+    pre_arc = storage.get("preprocess_archive_dir")
+    if pre_dir is None or pre_arc is None:
+        print(json.dumps({
+            "status": "error",
+            "message": (
+                "Both POETRY_VIDEO_PREPROCESS_DIR and POETRY_VIDEO_PREPROCESS_ARCHIVE_DIR "
+                "(or POETRY_VIDEO_DELIVERY_ROOT) must be set"
+            ),
+        }, ensure_ascii=False))
+        return 2
+
+    try:
+        src_sub, dst_sub = episode_transfer_paths(pre_dir, pre_arc, args.slug)
+    except (ValueError, OSError) as exc:
+        print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
+        return 2
+
+    if not src_sub.is_dir():
+        if dst_sub.is_dir():
+            print(json.dumps({
+                "status": "already_archived",
+                "slug": args.slug,
+                "to": str(dst_sub),
+            }, ensure_ascii=False, indent=2))
+            return 0
+        print(json.dumps({"status": "error", "message": f"Preprocessing folder not found: {src_sub}"}, ensure_ascii=False))
+        return 2
+
+    produced = _produced_episode_locations(storage, args.slug)
+    if not produced and not args.allow_unproduced:
+        print(json.dumps({
+            "status": "error",
+            "message": (
+                f"Refusing to archive preprocessing package {args.slug!r}: no produced episode found in "
+                "待评审, 待发布, or 已发布. Stage or approve the finished video first "
+                "(or pass --allow-unproduced only with explicit user confirmation)."
+            ),
+        }, ensure_ascii=False))
+        return 2
+
+    if dst_sub.exists() and not args.force:
+        print(json.dumps({
+            "status": "error",
+            "message": f"Archived preprocessing folder already exists: {dst_sub}. Re-run with --force only if replacing it is intended.",
+        }, ensure_ascii=False))
+        return 2
+
+    def _collect_hashes(root: Path) -> dict[str, tuple[int, str]]:
+        out: dict[str, tuple[int, str]] = {}
+        for p in sorted(root.rglob("*")):
+            if not p.is_file():
+                continue
+            if any(is_os_metadata(part) for part in (p, *p.relative_to(root).parents[:-1])):
+                continue
+            rel = p.relative_to(root).as_posix()
+            out[rel] = (p.stat().st_size, sha256_file(p))
+        return out
+
+    src_hashes = _collect_hashes(src_sub)
+    handoff_verified = False
+    handoff_path = src_sub / HANDOFF_RECEIPT
+    if handoff_path.is_file():
+        try:
+            handoff = json.loads(handoff_path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            print(json.dumps({"status": "error", "message": f"Unreadable handoff receipt {handoff_path}: {exc}"}, ensure_ascii=False))
+            return 3
+        listed = handoff.get("files_sha256")
+        if isinstance(listed, dict) and listed:
+            bad = []
+            for rel, expected_sha in listed.items():
+                got = src_hashes.get(rel)
+                if got is None:
+                    bad.append(f"missing {rel}")
+                elif got[1] != expected_sha:
+                    bad.append(f"sha256 mismatch for {rel}")
+            if bad:
+                print(json.dumps({
+                    "status": "error",
+                    "message": "Source preprocessing package failed handoff SHA-256 pre-check; source left untouched",
+                    "problems": bad,
+                }, ensure_ascii=False, indent=2))
+                return 3
+            handoff_verified = True
+
+    if args.dry_run:
+        print(json.dumps({
+            "status": "dry_run",
+            "slug": args.slug,
+            "from": str(src_sub),
+            "to": str(dst_sub),
+            "file_count": len(src_hashes),
+            "handoff_verified": handoff_verified,
+            "produced_locations": produced,
+        }, ensure_ascii=False, indent=2))
+        return 0
+
+    if not args.yes:
+        if sys.stdin.isatty():
+            print(
+                f"Episode '{args.slug}' is already produced ({', '.join(produced) or 'override'}).\n"
+                f"  From: {src_sub}\n"
+                f"  To  : {dst_sub}\n"
+                f"  Files: {len(src_hashes)}",
+                file=sys.stderr,
+            )
+            try:
+                answer = input("Archive this preprocessing package out of 预处理? [y/N]: ").strip().lower()
+            except EOFError:
+                answer = ""
+            if answer not in {"y", "yes", "是", "确认"}:
+                print(json.dumps({
+                    "status": "cancelled",
+                    "slug": args.slug,
+                    "from": str(src_sub),
+                    "to": str(dst_sub),
+                    "reason": "User declined archiving preprocessing materials",
+                }, ensure_ascii=False, indent=2))
+                return 0
+        else:
+            print(json.dumps({
+                "status": "confirmation_required",
+                "slug": args.slug,
+                "from": str(src_sub),
+                "to": str(dst_sub),
+                "file_count": len(src_hashes),
+                "handoff_verified": handoff_verified,
+                "produced_locations": produced,
+                "message": (
+                    "Interactive user confirmation is required before moving preprocessing materials out of 预处理. "
+                    "Ask the user interactively first, then rerun with --yes."
+                ),
+            }, ensure_ascii=False, indent=2))
+            return 2
+
+    # SMB-safe move: copy into temp sibling -> full size + SHA-256 read-back verify -> atomic expose -> remove source
+    pre_arc.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".preprocess-archive-", dir=pre_arc) as tmp:
+        staged = Path(tmp) / args.slug
+        shutil.copytree(src_sub, staged)
+        dst_hashes = _collect_hashes(staged)
+        problems: list[str] = []
+        if set(dst_hashes) != set(src_hashes):
+            missing = sorted(set(src_hashes) - set(dst_hashes))
+            extra = sorted(set(dst_hashes) - set(src_hashes))
+            if missing:
+                problems.append(f"missing after copy: {missing}")
+            if extra:
+                problems.append(f"unexpected after copy: {extra}")
+        for rel, (s_size, s_sha) in src_hashes.items():
+            got = dst_hashes.get(rel)
+            if got is not None and got != (s_size, s_sha):
+                problems.append(f"copy verification mismatch for {rel}")
+        if problems:
+            print(json.dumps({
+                "status": "error",
+                "message": "Copy verification failed; source left untouched in preprocessing dir",
+                "problems": problems,
+            }, ensure_ascii=False, indent=2))
+            return 3
+        if dst_sub.exists():
+            retired = Path(tmp) / ".replaced"
+            os.replace(dst_sub, retired)
+            try:
+                os.replace(staged, dst_sub)
+            except OSError:
+                os.replace(retired, dst_sub)
+                raise
+        else:
+            os.replace(staged, dst_sub)
+
+    shutil.rmtree(src_sub)
+    print(json.dumps({
+        "status": "archived_preprocess",
+        "slug": args.slug,
+        "from": str(src_sub),
+        "to": str(dst_sub),
+        "file_count": len(src_hashes),
+        "handoff_verified": handoff_verified,
+        "produced_locations": produced,
+        "archived_at_utc": datetime.now(timezone.utc).isoformat(),
     }, ensure_ascii=False, indent=2))
     return 0
 
 
 def cmd_status(_args: argparse.Namespace) -> int:
     storage = resolve_storage()
-    rev_dir, pub_dir, arc_dir = (storage[key] for key in ("review_dir", "publish_dir", "archive_dir"))
+    pre_dir, pre_arc, rev_dir, pub_dir, arc_dir = (
+        storage[key] for key in ("preprocess_dir", "preprocess_archive_dir", "review_dir", "publish_dir", "archive_dir")
+    )
     idx_path = (arc_dir / PUBLISHED_INDEX_FILENAME) if arc_dir is not None else None
     idx_rows = _read_published_index(idx_path)
 
@@ -387,12 +694,16 @@ def cmd_status(_args: argparse.Namespace) -> int:
 
     print(json.dumps({
         **status_paths(storage),
+        "preprocess_dir_accessible": bool(pre_dir and pre_dir.is_dir()),
+        "preprocess_archive_dir_accessible": bool(pre_arc and pre_arc.is_dir()),
         "review_dir_accessible": bool(rev_dir and rev_dir.is_dir()),
         "publish_dir_accessible": bool(pub_dir and pub_dir.is_dir()),
         "archive_dir_accessible": bool(arc_dir and arc_dir.is_dir()),
         "published_index_path": str(idx_path) if idx_path else None,
         "published_index_exists": bool(idx_path and idx_path.is_file()),
         "published_index_count": len(idx_rows),
+        "preprocess_pending": _list(pre_dir),
+        "preprocess_archived": _list(pre_arc),
         "pending_review": _list(rev_dir),
         "ready_to_publish": _list(pub_dir),
         "archived_published": _list(arc_dir),
@@ -492,6 +803,8 @@ def main() -> int:
     p_st.add_argument("--clips-dir", default=None)
     p_st.add_argument("--publish-kit-dir", default=None, help="Directory containing commercial-safe covers + publish_copy.md")
     p_st.add_argument("--preprocess-handoff", type=Path, help="Confirmed handoff (defaults to this slug's preprocessing package when available)")
+    p_st.add_argument("--replace-masters", action="store_true",
+                      help="Allow replacing the staged master set even if an earlier edition master is omitted (intentional removal only)")
     p_st.set_defaults(func=cmd_stage)
 
     p_ap = sub.add_parser("approve", help="Move approved <slug>/ from $POETRY_VIDEO_REVIEW_DIR to $POETRY_VIDEO_PUBLISH_DIR")
@@ -499,6 +812,19 @@ def main() -> int:
     p_ap.add_argument("--force", action="store_true", help="Replace an existing publish folder with the same slug")
     p_ap.add_argument("--allow-no-publish-kit", action="store_true", help="Bypass mandatory publish_kit check (explicit user override only)")
     p_ap.set_defaults(func=cmd_approve)
+
+    p_pa = sub.add_parser(
+        "archive-preprocess",
+        help="After interactive user confirmation, move produced <slug>/ from $POETRY_VIDEO_PREPROCESS_DIR to $POETRY_VIDEO_PREPROCESS_ARCHIVE_DIR",
+    )
+    p_pa.add_argument("--slug", required=True)
+    p_pa.add_argument("--yes", "--confirm", dest="yes", action="store_true",
+                      help="Explicit confirmation that the user approved archiving this preprocessing package (required in non-interactive shells)")
+    p_pa.add_argument("--dry-run", action="store_true", help="Verify paths, produced status, and SHA-256 hashes without moving files")
+    p_pa.add_argument("--force", action="store_true", help="Replace an existing archived preprocessing folder with the same slug")
+    p_pa.add_argument("--allow-unproduced", action="store_true",
+                      help="Allow archiving even when <slug> is not yet present in 待评审/待发布/已发布 (explicit override only)")
+    p_pa.set_defaults(func=cmd_archive_preprocess)
 
     p_stat = sub.add_parser("status", help="Show env-configured delivery directories, index status, and episode queues")
     p_stat.set_defaults(func=cmd_status)

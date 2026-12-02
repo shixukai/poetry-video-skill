@@ -12,6 +12,6 @@
     "ref_text": "穿林打叶本是急骤的雨声，他偏用徐行二字稳稳压住。雨越急，心越慢，这正是东坡的定力。",
     "duration_s": 14.67,
     "chars_per_sec": 2.45,
-    "style": "Unhurried poised CCTV-1 literary appreciation host (target 2.55-2.85 chars/s)"
+    "style": "Unhurried poised CCTV-1 literary appreciation host (dry anchor; production narration baseline 3.15-3.50 chars/s [ideal 3.30], auto-stepping up to 3.35-3.75 [ideal 3.55] at >=260 Hanzi and 3.50-3.95 [ideal 3.75] at >=420 Hanzi)"
   }
 }

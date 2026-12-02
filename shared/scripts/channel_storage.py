@@ -9,11 +9,13 @@ from typing import Any
 ROOT = "POETRY_VIDEO_DELIVERY_ROOT"
 ANCHOR_DIR = "POETRY_VIDEO_ANCHOR_DIR"
 PREPROCESS_DIR = "POETRY_VIDEO_PREPROCESS_DIR"
+PREPROCESS_ARCHIVE_DIR = "POETRY_VIDEO_PREPROCESS_ARCHIVE_DIR"
 # Local preprocessing workspaces. Never inside the shared preprocessing folder.
 PREPROCESS_WORK_DIR = "POETRY_VIDEO_PREPROCESS_WORK_DIR"
 AREAS = {
     "anchor_dir": (ANCHOR_DIR, "_channel_anchors"),
     "preprocess_dir": (PREPROCESS_DIR, "预处理"),
+    "preprocess_archive_dir": (PREPROCESS_ARCHIVE_DIR, "预处理归档"),
     "review_dir": ("POETRY_VIDEO_REVIEW_DIR", "待评审"),
     "publish_dir": ("POETRY_VIDEO_PUBLISH_DIR", "待发布"),
     "archive_dir": ("POETRY_VIDEO_ARCHIVE_DIR", "已发布"),
@@ -87,6 +89,9 @@ def resolve_storage(publish_hint: Path | None = None) -> dict[str, Any]:
     if paths["archive_dir"] is None and publish and publish.name == "待发布":
         paths["archive_dir"] = publish.parent / "已发布"
         source = "inferred_sibling_of_publish_dir"
+    preprocess = paths["preprocess_dir"]
+    if paths["preprocess_archive_dir"] is None and preprocess and preprocess.name == "预处理":
+        paths["preprocess_archive_dir"] = preprocess.parent / "预处理归档"
     return {**paths, "archive_dir_source": source}
 
 

@@ -83,7 +83,7 @@ class StoryboardTests(unittest.TestCase):
 
     def production_cli(self, arguments, expected=0):
         proc = subprocess.run([sys.executable, "-B", "-X", "utf8", *map(str, arguments)], capture_output=True,
-                              encoding="utf-8", env=self.env, cwd=self.episode)
+                              input="", encoding="utf-8", env=self.env, cwd=self.episode)
         self.assertEqual(proc.returncode, expected, proc.stderr + proc.stdout)
         return json.loads(proc.stdout)
 
@@ -1022,15 +1022,23 @@ class StoryboardTests(unittest.TestCase):
         result = self.cli("deliver", extra=("--approved-preview", local["preview_id"]))
         target = self.delivery / self.SLUG
         self.assertEqual((result["status"], Path(result["episode_dir"])), ("delivered", target.resolve()))
-        self.assertEqual((result["format"], result["delivery_status"]), ("poetry-preprocessing/2", "delivered"))
+        self.assertEqual((result["format"], result["delivery_status"]), ("poetry-preprocessing/3", "delivered"))
         self.assertEqual(result["preview_id"], local["preview_id"])
         files = {p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file()}
-        expected = {*result["sha256"], "covers/cover_16x9_A_poetic.jpg", "covers/cover_16x9_B_emotional.jpg",
+        expected = {*result["sha256"], "refs/plates/end/first.png", "refs/plates/end/last.png",
+                    "covers/cover_16x9_A_poetic.jpg", "covers/cover_16x9_B_emotional.jpg",
                     "covers/cover_4x3_xiaohongshu.jpg", "covers/cover_3x4_vertical.jpg",
                     "分镜说明.md", "cuts/recitation.json", "cuts/appreciation.json",
                     "qa/preprocess/handoff.json"}
         self.assertEqual(files, expected)
-        self.assertEqual(len(files), len(self.keys) * 2 + 8)
+        self.assertEqual(len(files), len(self.keys) * 2 + 10)
+        # Clean finale plates are delivered and remain distinct from lettered finale targets; internal json is never copied.
+        self.assertNotIn("refs/internal.json", files)
+        self.assertNotIn("plates/internal.json", files)
+        self.assertNotEqual((target / "refs/plates/end/first.png").read_bytes(),
+                            (target / "frames/end/first.png").read_bytes())
+        self.assertNotEqual((target / "refs/plates/end/last.png").read_bytes(),
+                            (target / "frames/end/last.png").read_bytes())
         # Nothing besides the package: no lock, reservation, overview or transfer folder.
         self.assertEqual([p.name for p in self.delivery.iterdir()], [self.SLUG])
         record = json.loads((self.qa / "delivery.json").read_text(encoding="utf-8"))
@@ -1042,6 +1050,12 @@ class StoryboardTests(unittest.TestCase):
                          "already_delivered")
         self.assertEqual(self.cli("verify", episode=self.SLUG, extra=("--delivered",))["delivery_status"], "delivered")
         self.assertEqual(receipt.read_bytes(), saved)
+        # Tampering with a delivered clean plate fails delivered verification.
+        plate_backup = (target / "refs/plates/end/first.png").read_bytes()
+        shutil.copyfile(target / "frames/end/first.png", target / "refs/plates/end/first.png")
+        self.assertEqual(self.cli("verify", episode=self.SLUG, extra=("--delivered",), expected=2)["status"], "error")
+        (target / "refs/plates/end/first.png").write_bytes(plate_backup)
+        self.assertEqual(self.cli("verify", episode=self.SLUG, extra=("--delivered",))["delivery_status"], "delivered")
 
         # A separate production project can use just the package's reviewed words and edit evidence.
         voice_path = self.episode / "appreciation-text.json"
@@ -1140,32 +1154,239 @@ class StoryboardTests(unittest.TestCase):
         self.assertIn("local preprocessing workspace", self.cli("covers", expected=2)["detail"])
         self.assertFalse(self.shared_entries())
 
-    def test_v1_remains_readable_and_can_be_replaced_by_a_confirmed_v2(self):
+    def test_v1_and_v2_remain_readable_and_upgrade_to_confirmed_v3(self):
         import hashlib
 
+        self.channel()
         self.review_fixture(master=True)
         approved = self.cli("verify")["preview_id"]
         self.cli("deliver", extra=("--approved-preview", approved))
         folder = self.delivery / self.SLUG
         receipt_path = folder / "qa/preprocess/handoff.json"
-        record = json.loads(receipt_path.read_text("utf-8"))
-        record["format"] = "poetry-preprocessing/1"
-        record["visual"].pop("covers")
+
+        # 1. Downgrade to legacy v2 (4 covers, no delivered clean plates): readable by verify, audit, publish-kit, stage.
+        v2_record = json.loads(receipt_path.read_text("utf-8"))
+        v2_record["format"] = "poetry-preprocessing/2"
+        v2_record["visual"].pop("finale_plates")
+        for side in ("first", "last"):
+            rel = f"refs/plates/end/{side}.png"
+            del v2_record["files_sha256"][rel]
+            (folder / rel).unlink()
+        shutil.rmtree(folder / "refs")
+        inputs = [v2_record["author"], v2_record["title"], v2_record["orders"], v2_record["files_sha256"],
+                  v2_record["visual"]["covers"]]
+        v2_record["preview_id"] = hashlib.sha256(
+            json.dumps(inputs, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        put(receipt_path, v2_record)
+        self.assertEqual(self.cli("verify", episode=self.SLUG, extra=("--delivered",))["preview_id"], v2_record["preview_id"])
+        self.assertEqual(self.cli("audit")["standard_packages"], [self.SLUG])
+        kit = self.episode / "v2_publish_kit"
+        shutil.copytree(folder / "covers", kit)
+        (kit / "publish_copy.md").write_text("抖音\n00:00 朗诵", encoding="utf-8")
+        master = self.episode / "v2_master.mp4"
+        master.write_bytes(b"v2 compatibility fixture")
+        self.assertEqual(self.production_cli([CHECK, "publish-kit", kit, "--preprocess-handoff", receipt_path])["status"], "passed")
+        self.assertEqual(self.production_cli([
+            CHECK.with_name("deliver_episode.py"), "stage", "--slug", self.SLUG,
+            "--master", master, "--publish-kit-dir", kit, "--preprocess-handoff", receipt_path,
+        ])["status"], "staged")
+
+        # 2. Downgrade further to legacy v1 (no covers, no clean plates): readable and replaceable by v3 via --replace.
+        v1_record = json.loads(receipt_path.read_text("utf-8"))
+        v1_record["format"] = "poetry-preprocessing/1"
+        v1_record["visual"].pop("covers")
         for jpeg in (folder / "covers").iterdir():
-            del record["files_sha256"]["covers/" + jpeg.name]
+            del v1_record["files_sha256"]["covers/" + jpeg.name]
             jpeg.unlink()
         (folder / "covers").rmdir()
-        inputs = [record["author"], record["title"], record["orders"], record["files_sha256"]]
-        encoded = json.dumps(inputs, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        record["preview_id"] = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-        put(receipt_path, record)
+        inputs = [v1_record["author"], v1_record["title"], v1_record["orders"], v1_record["files_sha256"]]
+        v1_record["preview_id"] = hashlib.sha256(
+            json.dumps(inputs, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        put(receipt_path, v1_record)
         old = receipt_path.read_bytes()
-        self.assertEqual(self.cli("verify", episode=self.SLUG, extra=("--delivered",))["preview_id"], record["preview_id"])
+        self.assertEqual(self.cli("verify", episode=self.SLUG, extra=("--delivered",))["preview_id"], v1_record["preview_id"])
         self.assertEqual(self.cli("audit")["standard_packages"], [self.SLUG])
         self.assertIn("--replace", self.cli("deliver", expected=2, extra=("--approved-preview", approved))["detail"])
         self.assertEqual(old, receipt_path.read_bytes())
-        self.cli("deliver", extra=("--approved-preview", approved, "--replace"))
+        upgraded = self.cli("deliver", extra=("--approved-preview", approved, "--replace"))
+        self.assertEqual(upgraded["format"], "poetry-preprocessing/3")
         self.assertEqual(len(list((folder / "covers").glob("*.jpg"))), 4)
+        self.assertTrue((folder / "refs/plates/end/first.png").is_file())
+        self.assertTrue((folder / "refs/plates/end/last.png").is_file())
+
+    def test_dual_edition_staging_and_approval_guards(self):
+        self.channel()
+        self.review_fixture(master=True)
+        self.cli("deliver", extra=("--approved-preview", self.cli("verify")["preview_id"]))
+        package = self.delivery / self.SLUG
+        handoff = package / "qa/preprocess/handoff.json"
+        kit = self.episode / "publish_kit"
+        shutil.copytree(package / "covers", kit)
+        (kit / "publish_copy.md").write_text("抖音\n00:00 朗诵", encoding="utf-8")
+
+        app_master = self.episode / f"{self.SLUG}_赏析版_master.mp4"
+        rec_master = self.episode / f"{self.SLUG}_朗诵版_master.mp4"
+        app_master.write_bytes(b"appreciation-edition-bytes")
+        rec_master.write_bytes(b"recitation-edition-bytes")
+        app_qa = self.episode / "qa_appreciation"
+        rec_qa = self.episode / "qa_recitation"
+        app_qa.mkdir()
+        rec_qa.mkdir()
+        for qa_dir, master in ((app_qa, app_master), (rec_qa, rec_master)):
+            Image.new("RGB", (64, 36), "navy").save(qa_dir / f"{master.stem}_qa_grid.png")
+            Image.new("RGB", (64, 36), "teal").save(qa_dir / f"{master.stem}_finale_card.png")
+            put(qa_dir / f"{master.stem}_cuts.json", {"master": master.name, "cuts": []})
+            (qa_dir / f"{master.stem}_cuts.mp4").write_bytes(b"cut-review-" + master.name.encode("utf-8"))
+
+        deliver_script = CHECK.with_name("deliver_episode.py")
+        # Staging only appreciation first succeeds, then attempting to stage only recitation is refused.
+        first_stage = self.production_cli([
+            deliver_script, "stage", "--slug", self.SLUG,
+            "--master", app_master, "--qa-dir", app_qa,
+            "--publish-kit-dir", kit, "--preprocess-handoff", handoff,
+        ])
+        self.assertEqual(first_stage["status"], "staged")
+        blocked = self.production_cli([
+            deliver_script, "stage", "--slug", self.SLUG,
+            "--master", rec_master, "--qa-dir", rec_qa,
+            "--publish-kit-dir", kit, "--preprocess-handoff", handoff,
+        ], expected=2)
+        self.assertIn("Refusing to drop already-staged edition master", blocked["message"])
+
+        # Staging both editions together preserves both masters and copies both editions' QA grids, finale cards, and cut reels.
+        combined = self.production_cli([
+            deliver_script, "stage", "--slug", self.SLUG,
+            "--master", app_master, "--extra-masters", rec_master,
+            "--qa-dir", app_qa, "--cut-review-dir", rec_qa,
+            "--publish-kit-dir", kit, "--preprocess-handoff", handoff,
+        ])
+        self.assertEqual(combined["status"], "staged")
+        self.assertEqual(combined["master_file"], app_master.name)
+        self.assertEqual([e["file"] for e in combined["extra_masters"]], [rec_master.name])
+        dest = Path(combined["destination_dir"])
+        qa_files = {p.name for p in (dest / "qa").iterdir() if p.is_file()}
+        for master in (app_master, rec_master):
+            self.assertTrue({
+                f"{master.stem}_qa_grid.png",
+                f"{master.stem}_finale_card.png",
+                f"{master.stem}_cuts.json",
+                f"{master.stem}_cuts.mp4",
+            }.issubset(qa_files))
+
+        # An untracked top-level .mp4 in 待评审/<slug>/ blocks approve.
+        rogue = dest / "rogue_untracked.mp4"
+        rogue.write_bytes(b"rogue")
+        untracked_err = self.production_cli([deliver_script, "approve", "--slug", self.SLUG], expected=2)
+        self.assertIn("not tracked in delivery_receipt.json", untracked_err["message"])
+        rogue.unlink()
+
+        # Explicit --replace-masters removes the dropped master file on disk so receipt and folder stay consistent.
+        replaced = self.production_cli([
+            deliver_script, "stage", "--slug", self.SLUG,
+            "--master", app_master, "--qa-dir", app_qa,
+            "--publish-kit-dir", kit, "--preprocess-handoff", handoff, "--replace-masters",
+        ])
+        self.assertEqual(replaced["extra_masters"], [])
+        self.assertFalse((dest / rec_master.name).exists())
+
+        # Re-stage both editions cleanly and approve.
+        self.production_cli([
+            deliver_script, "stage", "--slug", self.SLUG,
+            "--master", app_master, "--extra-masters", rec_master,
+            "--qa-dir", app_qa, "--cut-review-dir", rec_qa,
+            "--publish-kit-dir", kit, "--preprocess-handoff", handoff,
+        ])
+        approved = self.production_cli([deliver_script, "approve", "--slug", self.SLUG])
+        self.assertEqual(approved["status"], "approved_moved")
+        pub_dir = Path(approved["to"])
+        self.assertTrue((pub_dir / app_master.name).is_file())
+        self.assertTrue((pub_dir / rec_master.name).is_file())
+
+    def test_archive_preprocess_requires_produced_and_confirmation_preserves_package_and_dedup(self):
+        self.channel()
+        pre_archive = self.episode / "channel/预处理归档"
+        self.env["POETRY_VIDEO_PREPROCESS_ARCHIVE_DIR"] = str(pre_archive)
+        self.review_fixture(master=True)
+        self.cli("deliver", extra=("--approved-preview", self.cli("verify")["preview_id"]))
+        package = self.delivery / self.SLUG
+        deliver_script = CHECK.with_name("deliver_episode.py")
+
+        # 1. Refuses to archive before any video is staged/approved/published.
+        unproduced = self.production_cli([deliver_script, "archive-preprocess", "--slug", self.SLUG, "--yes"], expected=2)
+        self.assertIn("no produced episode found", unproduced["message"])
+        self.assertTrue(package.is_dir())
+
+        # 2. Stage finished episode -> stage output flags preprocess_package_pending=True.
+        kit = self.episode / "publish_kit"
+        shutil.copytree(package / "covers", kit)
+        (kit / "publish_copy.md").write_text("抖音\n00:00 朗诵", encoding="utf-8")
+        master = self.episode / f"{self.SLUG}_赏析版_master.mp4"
+        master.write_bytes(b"finished-master-bytes")
+        staged = self.production_cli([
+            deliver_script, "stage", "--slug", self.SLUG,
+            "--master", master, "--publish-kit-dir", kit,
+        ])
+        hint = staged["preprocess_archive_hint"]
+        self.assertTrue(hint["preprocess_package_pending"])
+        self.assertEqual(Path(hint["preprocess_package_dir"]), package)
+        self.assertEqual(Path(hint["preprocess_archive_dir"]), pre_archive / self.SLUG)
+
+        # 3. Non-interactive call without --yes refuses to archive silently (requires interactive confirmation).
+        need_confirm = self.production_cli([deliver_script, "archive-preprocess", "--slug", self.SLUG], expected=2)
+        self.assertEqual(need_confirm["status"], "confirmation_required")
+        self.assertTrue(package.is_dir())
+        self.assertFalse((pre_archive / self.SLUG).exists())
+
+        # 4. --dry-run verifies handoff SHA-256 and produced status without moving files.
+        dry = self.production_cli([deliver_script, "archive-preprocess", "--slug", self.SLUG, "--dry-run"])
+        self.assertEqual((dry["status"], dry["handoff_verified"]), ("dry_run", True))
+        self.assertIn("review_dir", dry["produced_locations"])
+        self.assertTrue(package.is_dir())
+        self.assertFalse((pre_archive / self.SLUG).exists())
+
+        # 5. Confirmed archive (--yes) moves package byte-identically into 预处理归档 and clears 预处理.
+        src_files = {
+            p.relative_to(package).as_posix(): p.read_bytes()
+            for p in package.rglob("*") if p.is_file()
+        }
+        archived = self.production_cli([deliver_script, "archive-preprocess", "--slug", self.SLUG, "--yes"])
+        self.assertEqual((archived["status"], archived["handoff_verified"]), ("archived_preprocess", True))
+        self.assertFalse(package.exists())
+        archived_pkg = pre_archive / self.SLUG
+        self.assertTrue(archived_pkg.is_dir())
+        dst_files = {
+            p.relative_to(archived_pkg).as_posix(): p.read_bytes()
+            for p in archived_pkg.rglob("*") if p.is_file()
+        }
+        self.assertEqual(src_files, dst_files)
+        self.assertEqual(self.cli("audit")["standard_packages"], [])
+
+        # 6. Repeat call is idempotent; status reflects moved queue.
+        again = self.production_cli([deliver_script, "archive-preprocess", "--slug", self.SLUG, "--yes"])
+        self.assertEqual(again["status"], "already_archived")
+        status = self.production_cli([deliver_script, "status"])
+        self.assertEqual(status["preprocess_pending"], [])
+        self.assertEqual(status["preprocess_archived"], [self.SLUG])
+
+        # 7. Re-staging without explicit --preprocess-handoff still resolves confirmed covers from 预处理归档,
+        #    and approve succeeds with preprocess_package_pending=False.
+        restaged = self.production_cli([
+            deliver_script, "stage", "--slug", self.SLUG,
+            "--master", master, "--publish-kit-dir", kit,
+        ])
+        self.assertFalse(restaged["preprocess_archive_hint"]["preprocess_package_pending"])
+        approved = self.production_cli([deliver_script, "approve", "--slug", self.SLUG])
+        self.assertEqual(approved["status"], "approved_moved")
+        self.assertFalse(approved["preprocess_archive_hint"]["preprocess_package_pending"])
+
+        # 8. Even if 待发布 were cleared, dedup still catches the poem in 预处理归档.
+        shutil.rmtree(Path(approved["to"]))
+        dup = self.cli("dedup", episode="fresh-check", expected=1,
+                       extra=("--author", self.project["author"], "--title", self.project["title"]))
+        self.assertEqual(dup["status"], "duplicate")
+        self.assertTrue(any(m["source"] == "preprocessing_archive" for m in dup["matches"]))
 
     def test_production_checks_the_exact_reviewed_cover_bytes(self):
         self.channel()
@@ -1384,6 +1605,131 @@ class StoryboardTests(unittest.TestCase):
         self.assertIn("待补", detail)
         self.assertEqual(self.shared_entries(), [])
 
+    def test_each_edition_checks_and_displays_its_own_opening_action(self):
+        spec_path = self.episode / "spec.json"
+        app_path = self.episode / "appreciation.json"
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        app = json.loads(app_path.read_text(encoding="utf-8"))
+
+        app["shots"][0]["keyframe"] = "look up"
+        app["shots"][1]["keyframe"] = "path"
+        app["shots"][1]["cut_reason"] = "转回门前。"
+        put(app_path, app)
+        spec["shots"][1].pop("action", None)
+        spec["shots"][1]["prompt"] = "looking up at the wall"
+        put(spec_path, spec)
+        planned = self.cli("plan")
+        self.assertIn("appreciation/look up:action", planned["missing_storyboard_fields"])
+        self.assertNotIn("recitation/path:action", planned["missing_storyboard_fields"])
+
+        # A shared opener appears in both edit lists and needs an edition-specific diagnostic.
+        app["shots"][0]["keyframe"] = "path"
+        app["shots"][1]["keyframe"] = "look up"
+        put(app_path, app)
+        for bad_action in (None, "   ", {"motion": "push"}):
+            with self.subTest(bad_action=bad_action):
+                spec["shots"][0].pop("action", None)
+                spec["shots"][0]["hold_reason"] = "静候。"
+                spec["shots"][0]["prompt"] = "static gate"
+                if bad_action is None:
+                    spec["shots"][0].setdefault("storyboard", {}).pop("action", None)
+                else:
+                    spec["shots"][0].setdefault("storyboard", {})["action"] = bad_action
+                put(spec_path, spec)
+                planned = self.cli("plan")
+                self.assertIn("recitation/path:action", planned["missing_storyboard_fields"])
+                self.assertIn("appreciation/path:action", planned["missing_storyboard_fields"])
+
+        opener = spec["shots"][0]
+        earlier_action = "叩门的手停在半空。"
+        authored_action = "手掌从门上收回半寸。"
+        opener["action"] = earlier_action
+        for override in (None, "   ", {"motion": "push"}, authored_action):
+            with self.subTest(override=override):
+                if override is None:
+                    opener["storyboard"].pop("action", None)
+                else:
+                    opener["storyboard"]["action"] = override
+                put(spec_path, spec)
+                plan = self.cli("plan")
+                self.assertFalse(any(f.endswith(":action") for f in plan["missing_storyboard_fields"]))
+                expected = authored_action if override == authored_action else earlier_action
+                board = (self.episode / plan["storyboard"]).read_text(encoding="utf-8")
+                self.assertEqual(board.count(f"- **镜内动作**　{expected}\n"), 2)
+
+    def test_verified_legacy_preview_can_be_retried_but_not_used_for_new_deliveries(self):
+        spec_path = self.episode / "spec.json"
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        opener = spec["shots"][0]
+        opener.update(prompt="The visitor waits by the gate.", hold_reason=opener["action"])
+        put(spec_path, spec)
+        self.review_fixture(master=True)
+        approved = self.cli("verify")["preview_id"]
+        args = ("--approved-preview", approved)
+        self.cli("deliver", extra=args)
+        receipt = self.delivery / self.SLUG / "qa/preprocess/handoff.json"
+        delivered = receipt.read_bytes()
+
+        # Legacy projects could describe the very same motion exclusively in hold_reason.
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        del spec["shots"][0]["action"]
+        put(spec_path, spec)
+        self.approve_fixture_review()
+        preview = self.cli("verify")
+        self.assertEqual(preview["preview_id"], approved)
+        self.assertEqual(set(preview["missing_storyboard_fields"]), {"recitation/path:action", "appreciation/path:action"})
+        self.assertFalse(preview["storyboard_complete"])
+        self.assertEqual(self.cli("deliver", extra=args)["status"], "already_delivered")
+        self.assertEqual(self.cli("verify", episode=self.SLUG, extra=("--delivered",))["status"], "verified")
+
+        empty = self.episode / "new-delivery"
+        empty.mkdir()
+        self.env["POETRY_VIDEO_PREPROCESS_DIR"] = str(empty)
+        self.assertIn("recitation/path:action", self.cli("deliver", extra=args, expected=2)["detail"])
+        self.assertEqual(list(empty.iterdir()), [])
+        self.env["POETRY_VIDEO_PREPROCESS_DIR"] = str(self.delivery)
+
+        spec["shots"][0]["hold_reason"] = "静候门内回音。"
+        put(spec_path, spec)
+        self.approve_fixture_review()
+        revised = self.cli("verify")["preview_id"]
+        self.assertNotEqual(revised, approved)
+        result = self.cli("deliver", extra=("--approved-preview", revised, "--replace"), expected=2)
+        self.assertIn("recitation/path:action", result["detail"])
+        self.assertEqual(receipt.read_bytes(), delivered)
+
+    def test_legacy_action_formatting_is_accepted_only_for_an_exact_delivery_retry(self):
+        spec_path = self.episode / "spec.json"
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        old_override = {"motion": "waiting"}
+        # The previous renderer printed a non-string override literally. Make its exact approved bytes.
+        spec["shots"][0]["storyboard"] = {"action": str(old_override)}
+        put(spec_path, spec)
+        self.review_fixture(master=True)
+        preview = self.cli("verify")
+        args = ("--approved-preview", preview["preview_id"])
+        self.cli("deliver", extra=args)
+        board = self.episode / preview["storyboard"]
+        receipt = self.qa / "handoff.json"
+        old_board, old_receipt = board.read_bytes(), receipt.read_bytes()
+
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        spec["shots"][0]["storyboard"]["action"] = old_override
+        put(spec_path, spec)
+        self.approve_fixture_review()
+        current = self.cli("verify")
+        self.assertTrue(current["storyboard_complete"])
+        self.assertNotEqual(current["preview_id"], preview["preview_id"])
+        board.write_bytes(old_board)
+        receipt.write_bytes(old_receipt)
+        self.assertEqual(self.cli("deliver", extra=args)["status"], "already_delivered")
+
+        empty = self.episode / "new-delivery"
+        empty.mkdir()
+        self.env["POETRY_VIDEO_PREPROCESS_DIR"] = str(empty)
+        self.assertIn("refresh the opening action", self.cli("deliver", extra=args, expected=2)["detail"])
+        self.assertEqual(list(empty.iterdir()), [])
+
     def test_shared_narration_and_visual_gates_block_violations_at_plan(self):
         voice_path = self.episode / "appreciation-text.json"
         voice = json.loads(voice_path.read_text(encoding="utf-8"))
@@ -1417,6 +1763,66 @@ class StoryboardTests(unittest.TestCase):
                              extra=("--author", "叶绍翁", "--title", "游园不值"))
         self.assertEqual(duplicate["status"], "duplicate")
         self.assertIn("叶绍翁_游园不值_旧版", [row["project"] for row in duplicate["matches"]])
+
+    def test_scene_master_prop_sheet_and_ref_master_resolution(self):
+        spec_path = self.episode / "spec.json"
+        bible_path = self.episode / "bible.json"
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        bible = json.loads(bible_path.read_text(encoding="utf-8"))
+        bible["scenes"]["garden"]["master"] = "set_garden_wide"
+        put(bible_path, bible)
+        spec["shots"].insert(0, {
+            "key": "sheet_objects",
+            "continuity": False,
+            "use_char": False,
+            "prompt": "3D Guofeng prop turnaround sheet of a wooden gate knocker on a plain ivory plate.",
+        })
+        spec["shots"].insert(1, {
+            "key": "set_garden_wide",
+            "scene": "garden",
+            "reference_only": True,
+            "use_char": False,
+            "framing": "wide establishing view",
+            "action": "morning light rests on the mossy lane and closed timber wicket",
+        })
+        put(spec_path, spec)
+        # Prop sheet with continuity=false and no scene must succeed under --kind scene-master
+        prop_job = self.cli("image-job", extra=(
+            "--kind", "scene-master", "--shot", "sheet_objects",
+            "--prompt", "Light Chaser 3D Guofeng prop sheet of a weathered brass gate ring on a neutral ivory plate.",
+        ))
+        self.assertEqual(prop_job["status"], "ready")
+        # Reference-only scene master saved at image-job's default refs/<key>.png must resolve cleanly during review
+        master_job = self.cli("image-job", extra=(
+            "--kind", "scene-master", "--shot", "set_garden_wide",
+            "--prompt", "Wide establishing view of the mossy stone lane and closed timber wicket.",
+        ))
+        master_target = Path(master_job["target"])
+        master_target.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", self.project["size"], "teal").save(master_target)
+        self.review_fixture()
+        self.assertEqual(self.cli("verify")["status"], "verified_local")
+
+    def test_poetic_4x3_cover_handles_multiline_ci_title(self):
+        self.project["title"] = "渔家傲\n天接云涛连晓雾"
+        put(self.episode / "preprocess.json", self.project)
+        source = self.episode / "refs/visitor.png"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (640, 360), "lightblue").save(source)
+        art = {"keyframe": "refs/visitor.png", "character": "词人"}
+        hooks = {"meta_line": "南宋·李清照", "hook_line_1": "星河欲转", "hook_line_2": "九万里风", "tagline": "全词朗诵"}
+        put(self.episode / "publish_covers.json", {
+            "title": "渔家傲\n天接云涛连晓雾", "author": "南宋·李清照", "seal": "易安",
+            "cover_a": {**art, "verse_col_1": "天接云涛连晓雾", "verse_col_2": "星河欲转千帆舞"},
+            "cover_b": {**art, **hooks},
+            "cover_4x3": {**art, "style": "poetic", "verse_col_1": "天接云涛连晓雾", "verse_col_2": "星河欲转千帆舞"},
+            "cover_vertical": {**art, "bottom_line_1": "天接云涛连晓雾", "bottom_line_2": "星河欲转千帆舞", "bottom_quote": "天接云涛连晓雾"},
+        })
+        put(self.qa / "dedup.json", {"author": "叶绍翁", "title": "渔家傲\n天接云涛连晓雾", "status": "clear"})
+        res = self.cli("covers")
+        self.assertEqual(res["status"], "composed")
+        with Image.open(self.episode / res["covers"]["cover_4x3"]) as im:
+            self.assertEqual(im.size, (1440, 1080))
 
     def test_per_shot_typography_is_checked_before_drawing(self):
         path = self.episode / "recitation.json"
@@ -1488,15 +1894,12 @@ class SharedStandardsTests(unittest.TestCase):
         import re
 
         repo = CLI.parents[2]
-        documents = [repo / "poetry-video-preprocessing/SKILL.md", repo / "poetry-video-production/SKILL.md",
-                     repo / "poetry-video-preprocessing/references/workflow.md",
-                     repo / "shared/references/episode-standards.md", repo / "shared/references/appreciation-script.md",
-                     repo / "poetry-video-production/references/script-and-voice.md", repo / "README.md"]
+        documents = sorted(p for p in repo.rglob("*.md") if ".git" not in p.parts)
         for document in documents:
             for target in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", document.read_text(encoding="utf-8")):
-                if "://" in target:
+                if "://" in target or target.startswith("mailto:"):
                     continue
-                with self.subTest(document=document.name, target=target):
+                with self.subTest(document=str(document.relative_to(repo)), target=target):
                     self.assertTrue((document.parent / target).exists())
 
     def test_production_script_cli_uses_shared_narration_rules(self):
