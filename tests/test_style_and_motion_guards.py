@@ -88,6 +88,114 @@ class StyleAndMotionGuardTests(unittest.TestCase):
             issues = cont.character_style_issues("bad", sample)
             self.assertTrue(issues, f"Expected realism trigger to fail: {sample!r}")
 
+    def test_eerie_imagery_issues_blocks_eerie_and_allows_poetic_night_and_melancholy(self):
+        clean_samples = [
+            "Clear moonlit indigo mist over a quiet stone bridge, warm amber boat lantern glowing softly, tranquil autumn river.",
+            "Soft overcast silver-jade rain on a secluded bamboo grove, calm dark-indigo scholar robe and warm matte skin.",
+            "Elongated narrow skull silhouette and jaw structure, warm matte porcelain-clay skin, frost-streaked charcoal hair.",
+            "阴雨绵绵的江南幽谷，树阴下青苔石径清晰可见，孤舟停泊在清冷月色中，远山薄雾透着微光。",
+            "独坐幽篁里，银白清辉映照苍松与一盏温润孤灯，十年生死两茫茫的怀念化作静谧松岗。",
+        ]
+        for sample in clean_samples:
+            with self.subTest(clean=sample):
+                self.assertEqual(cont.eerie_imagery_issues("clean", sample), [])
+
+        bad_samples = [
+            "阴森的古宅走廊，墙角泛着幽绿冷光",
+            "惨白的月光下鬼火飘荡，林间阴风阵阵",
+            "恐怖氛围，枯骨与骷髅散落在死黑虚空中",
+            "诡异的惨绿雾气里浮现一张死气沉沉的脸",
+            "eerie moonlit forest with creepy mist",
+            "NOT eerie, not horror lighting, no ghosts in the courtyard",
+            "sickly green glow and corpse-pale skin with hollow eye sockets",
+            "sinister haunted graveyard with skeletal trees and bleached bones",
+            "human skull resting beneath ominous dark fantasy clouds",
+        ]
+        for sample in bad_samples:
+            with self.subTest(bad=sample):
+                issues = cont.eerie_imagery_issues("bad", sample)
+                self.assertTrue(issues, f"Expected eerie imagery trigger to fail: {sample!r}")
+                self.assertIn("eerie/horror imagery trigger", issues[0])
+
+    def test_eye_style_issues_enforces_round_eyes_and_blocks_shifty_eyes(self):
+        self.assertIn("large open clearly rounded expressive animated eyes", cont.CHAR_STYLE_PREFIX)
+        clean_samples = [
+            "Lean 44-year-old scholar with narrow jaw, gentle downward-slanted brows, large open clearly rounded animated eyes with centered dark luminous irises and frank warm gaze.",
+            "Graceful Song lady in narrow-sleeved silk beizi with luminous almond eyes and willow-leaf brows.",
+            "圆润大眼，眉宇舒展，目光坦荡温润，细眉衬托瓜子脸。",
+        ]
+        for sample in clean_samples:
+            with self.subTest(clean=sample):
+                self.assertEqual(cont.eye_style_issues("clean", sample), [])
+
+        bad_samples = [
+            "贼眉鼠眼的书生斜眼偷瞄着门口",
+            "眯眯眼配三角眼和狡黠微笑",
+            "吊梢眼细长眸，带着一丝奸笑",
+            "Middle-aged scholar with narrow eyes and a sly smirk",
+            "beady eyes with a shifty sideways glance and cocked eyebrow",
+            "squinting eyes and rat-eyed cunning smile",
+            "phoenix-tilted eyes with a subtle side-eye look",
+        ]
+        for sample in bad_samples:
+            with self.subTest(bad=sample):
+                issues = cont.eye_style_issues("bad", sample)
+                self.assertTrue(issues, f"Expected shifty-eye trigger to fail: {sample!r}")
+                self.assertIn("贼眉鼠眼", issues[0])
+
+    def test_blank_paper_issues_and_diegetic_ink_cue_injection(self):
+        clean_samples = [
+            "Warm ivory handmade Xuan paper folded in thirds with subtle fiber grain and vertical columns of refined dark-ink Chinese brush handwriting.",
+            "书案上摊开一页微黄宣纸，乌丝栏内写满竖排小楷墨迹，墨色浓淡自然。",
+            "银白月光照在暗纹云卷织锦袖口上，画面右侧留白透气。",
+        ]
+        for sample in clean_samples:
+            with self.subTest(clean=sample):
+                self.assertEqual(cont.blank_paper_issues("clean", sample), [])
+
+        bad_samples = [
+            "书生手里捧着一张白纸低头细看",
+            "桌案上摊开空白信纸和毛笔",
+            "手中展开一册无字书页",
+            "scholar reading a blank white letter by candlelight",
+            "unwritten scroll unrolled across the timber desk",
+            "plain white sheet of paper held in both hands",
+        ]
+        for sample in bad_samples:
+            with self.subTest(bad=sample):
+                issues = cont.blank_paper_issues("bad", sample)
+                self.assertTrue(issues, f"Expected blank-paper trigger to fail: {sample!r}")
+                self.assertIn("纸张/信件不得是白纸", issues[0])
+
+        self.assertTrue(cont.needs_diegetic_ink_cue("the scholar unfolds a family letter on the desk"))
+        self.assertTrue(cont.needs_diegetic_ink_cue("书生在灯下展开一封家书"))
+        self.assertFalse(cont.needs_diegetic_ink_cue("brocade collar with woven cloud scrolls and jade pendant"))
+        self.assertFalse(cont.needs_diegetic_ink_cue("a sealed envelope resting beside the tea cup"))
+
+        bible = {
+            "characters": {},
+            "items": {
+                "letter": {
+                    "kind": "prop",
+                    "lock": "warm ivory folded letter paper with faint vermilion ruled borders and vertical dark-ink handwriting",
+                }
+            },
+            "scenes": {
+                "study": {
+                    "lock": "warm timber scholar study table beside a latticed window facing misty bamboo",
+                    "time_of_day": "evening",
+                    "weather": "light rain",
+                    "light": "warm amber oil lamp glow",
+                }
+            },
+        }
+        shot = {"key": "s01", "scene": "study", "use_char": False, "items": ["letter"], "framing": "close-up", "action": "lamp light falls across the unfolded letter"}
+        prompt = cont.compose_keyframe_prompt(shot, bible, ["style anchor"])
+        self.assertIn(cont.DIEGETIC_PAPER_INK_CUE, prompt)
+        # LTX negative prompt blocks floating UI overlays without wiping diegetic Chinese brushwork off physical letters.
+        self.assertNotIn("chinese characters", ltx.DEFAULT_NEGATIVE.lower())
+        self.assertIn("floating subtitle overlay", ltx.DEFAULT_NEGATIVE.lower())
+
     def test_character_prompt_rejects_painting_the_face_flat(self):
         for direction in ("用三四块漂亮的矿物颜料塑出一个头", "五官用硬边色块拼出", "flat vector portrait"):
             with self.subTest(direction=direction):
@@ -199,6 +307,39 @@ class StyleAndMotionGuardTests(unittest.TestCase):
                                        "--character", str(good_p)], capture_output=True, encoding="utf-8")
                 self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
 
+            for eerie_prompt in ("阴森诡异的月夜枯林，地面浮着幽绿鬼火", "eerie haunted pavilion with sickly green mist"):
+                bad_p.write_text(eerie_prompt, encoding="utf-8")
+                r_eerie = subprocess.run(
+                    [sys.executable, "-B", "-X", "utf8", str(CHECK_CLI), "style-prompt", str(bad_p)],
+                    capture_output=True, text=True, encoding="utf-8",
+                )
+                self.assertEqual(r_eerie.returncode, 1, r_eerie.stdout + r_eerie.stderr)
+                payload = json.loads(r_eerie.stdout)
+                self.assertEqual(payload["status"], "failed")
+                self.assertTrue(any("eerie/horror imagery trigger" in x for x in payload["issues"]), payload)
+
+            for shifty_prompt in ("贼眉鼠眼的儒生眯眯眼斜睨着门外", "scholar portrait with beady squinting eyes and sly smirk"):
+                bad_p.write_text(shifty_prompt, encoding="utf-8")
+                r_eye = subprocess.run(
+                    [sys.executable, "-B", "-X", "utf8", str(CHECK_CLI), "style-prompt", str(bad_p)],
+                    capture_output=True, text=True, encoding="utf-8",
+                )
+                self.assertEqual(r_eye.returncode, 1, r_eye.stdout + r_eye.stderr)
+                payload = json.loads(r_eye.stdout)
+                self.assertEqual(payload["status"], "failed")
+                self.assertTrue(any("贼眉鼠眼" in x for x in payload["issues"]), payload)
+
+            for blank_prompt in ("书生捧着空白信纸读信", "close-up of a blank white letter on a wooden desk"):
+                bad_p.write_text(blank_prompt, encoding="utf-8")
+                r_blank = subprocess.run(
+                    [sys.executable, "-B", "-X", "utf8", str(CHECK_CLI), "style-prompt", str(bad_p)],
+                    capture_output=True, text=True, encoding="utf-8",
+                )
+                self.assertEqual(r_blank.returncode, 1, r_blank.stdout + r_blank.stderr)
+                payload = json.loads(r_blank.stdout)
+                self.assertEqual(payload["status"], "failed")
+                self.assertTrue(any("纸张/信件不得是白纸" in x for x in payload["issues"]), payload)
+
     def test_gen_qwen21_char_style_anchor_dry_run_and_realism_block(self):
         with TemporaryDirectory() as td:
             root = Path(td)
@@ -243,6 +384,19 @@ class StyleAndMotionGuardTests(unittest.TestCase):
             )
             self.assertNotEqual(r_bad.returncode, 0)
             self.assertIn("realism/game-CG trigger", r_bad.stderr)
+
+            spec_eerie = json.loads(json.dumps(spec_ok))
+            spec_eerie["shots"][0]["prompt"] = (
+                "Stylized 3D animated turnaround sheet with 6.2-head proportions, matte porcelain-clay skin, and eerie ghostly mist"
+            )
+            sp_eerie = root / "spec_eerie.json"
+            sp_eerie.write_text(json.dumps(spec_eerie), encoding="utf-8")
+            r_eerie = subprocess.run(
+                [sys.executable, "-B", "-X", "utf8", str(GEN_KF_CLI), "--spec", str(sp_eerie), "--dry-run"],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertNotEqual(r_eerie.returncode, 0)
+            self.assertIn("eerie/horror imagery trigger", r_eerie.stderr)
 
     def test_ltx2_i2v_graph_cond_fps_and_sampler_options(self):
         models = {
@@ -459,6 +613,168 @@ class StyleAndMotionGuardTests(unittest.TestCase):
                 else:
                     self.assertEqual(rep["status"], "failed")
                     self.assertTrue(any("true_peak_high:-1.4 dBTP (max -1.5 dBTP)" in x for x in rep["issues"]), rep["issues"])
+
+    def test_anti_thumbnail_production_frame_gates(self):
+        from PIL import Image
+
+        sys.path.insert(0, str(REPO / "shared/scripts"))
+        from episode_standards import (
+            HANDOFF_FORMAT,
+            HANDOFF_RECEIPT,
+            hash_file,
+            preview_id,
+            resolve_preprocess_shot_sources,
+            validate_production_frame,
+            verify_preprocess_frames,
+        )
+
+        with TemporaryDirectory() as td:
+            pkg = Path(td) / "杜甫_春望"
+            s01_first = pkg / "frames/s01/first.png"
+            s01_last = pkg / "frames/s01/last.png"
+            f01_lettered_first = pkg / "frames/f01/first.png"
+            f01_lettered_last = pkg / "frames/f01/last.png"
+            f01_plate_first = pkg / "refs/plates/f01/first.png"
+            f01_plate_last = pkg / "refs/plates/f01/last.png"
+            cover_a = pkg / "covers/cover_16x9_A_poetic.jpg"
+
+            for p, rgb in (
+                (s01_first, (42, 68, 84)),
+                (s01_last, (48, 72, 88)),
+                (f01_lettered_first, (210, 202, 188)),
+                (f01_lettered_last, (212, 204, 190)),
+                (f01_plate_first, (160, 172, 168)),
+                (f01_plate_last, (162, 174, 170)),
+            ):
+                p.parent.mkdir(parents=True, exist_ok=True)
+                Image.new("RGB", (1920, 1080), rgb).save(p, format="PNG")
+
+            cover_a.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (1920, 1080), (90, 60, 50)).save(cover_a, format="JPEG", quality=92)
+
+            files_sha = {
+                "frames/s01/first.png": hash_file(s01_first),
+                "frames/s01/last.png": hash_file(s01_last),
+                "frames/f01/first.png": hash_file(f01_lettered_first),
+                "frames/f01/last.png": hash_file(f01_lettered_last),
+                "refs/plates/f01/first.png": hash_file(f01_plate_first),
+                "refs/plates/f01/last.png": hash_file(f01_plate_last),
+                "covers/cover_16x9_A_poetic.jpg": hash_file(cover_a),
+            }
+            record = {
+                "format": HANDOFF_FORMAT,
+                "status": "verified",
+                "delivery_status": "delivered",
+                "contents": "deliverables",
+                "author": "杜甫",
+                "title": "春望",
+                "standard_name": "杜甫_春望",
+                "technical": {"size": [1920, 1080]},
+                "orders": {
+                    "recitation": ["s01", "f01"],
+                    "appreciation": ["s01", "f01"],
+                },
+                "visual": {
+                    "finale_plates": {
+                        "f01": {
+                            "first": files_sha["refs/plates/f01/first.png"],
+                            "last": files_sha["refs/plates/f01/last.png"],
+                        }
+                    }
+                },
+                "files_sha256": files_sha,
+            }
+            record["preview_id"] = preview_id(record, files_sha)
+            handoff_path = pkg / HANDOFF_RECEIPT
+            handoff_path.parent.mkdir(parents=True, exist_ok=True)
+            handoff_path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            # 1. Valid native 1920x1080 PNGs and clean finale plates pass (auto-discovering handoff or explicit)
+            res_s01 = validate_production_frame(s01_first)
+            self.assertEqual(res_s01["matched_handoff_file"], "frames/s01/first.png")
+            res_f01 = validate_production_frame(f01_plate_first)
+            self.assertEqual(res_f01["matched_handoff_file"], "refs/plates/f01/first.png")
+            srcs = resolve_preprocess_shot_sources(handoff_path, "f01", is_finale=True)
+            self.assertEqual(srcs["first"]["rel"], "refs/plates/f01/first.png")
+
+            # Staged byte-identical local copies pass preprocess-frames CLI
+            staged = Path(td) / "staged_frames"
+            staged.mkdir()
+            (staged / "s01_first.png").write_bytes(s01_first.read_bytes())
+            (staged / "f01_plate_first.png").write_bytes(f01_plate_first.read_bytes())
+            manifest_p = Path(td) / "manifest.json"
+            manifest_p.write_text(
+                json.dumps({"shots": [{"keyframe": "s01", "beat": 1}, {"keyframe": "f01", "span": "finale"}]}),
+                encoding="utf-8",
+            )
+            cli_ok = subprocess.run(
+                [
+                    sys.executable, "-B", "-X", "utf8", str(CHECK_CLI),
+                    "preprocess-frames", str(staged),
+                    "--preprocess-handoff", str(handoff_path),
+                    "--manifest", str(manifest_p),
+                ],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(cli_ok.returncode, 0, cli_ok.stdout + cli_ok.stderr)
+
+            # 2. Forbidden thumbnails, boards, covers, downscaled/re-encoded copies, and upscaled fake PNGs ALL fail
+            synology_thumb = pkg / "frames/s01/@eaDir/first.png/SYNOPHOTO_THUMB_XL.jpg"
+            synology_thumb.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (1280, 720), (42, 68, 84)).save(synology_thumb, format="JPEG")
+
+            overview_board = Path(td) / "分镜总览.jpg"
+            Image.new("RGB", (2028, 1200), (29, 34, 38)).save(overview_board, format="JPEG")
+
+            qa_board = Path(td) / "qa/preprocess/character-frames-01.jpg"
+            qa_board.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (1920, 1568), (32, 37, 42)).save(qa_board, format="JPEG")
+
+            downscaled_png = Path(td) / "s01_half.png"
+            Image.new("RGB", (960, 540), (42, 68, 84)).save(downscaled_png, format="PNG")
+
+            reencoded_jpg = Path(td) / "s01_first.jpg"
+            Image.new("RGB", (1920, 1080), (42, 68, 84)).save(reencoded_jpg, format="JPEG")
+
+            upscaled_from_thumb = Path(td) / "s01_upscaled_from_320x180.png"
+            tiny = Image.new("RGB", (320, 180), (43, 69, 85))
+            tiny.resize((1920, 1080), Image.Resampling.LANCZOS).save(upscaled_from_thumb, format="PNG")
+
+            for bad_path, kwargs in (
+                (synology_thumb, {}),
+                (overview_board, {}),
+                (qa_board, {}),
+                (downscaled_png, {}),
+                (downscaled_png, {"handoff": handoff_path}),
+                (reencoded_jpg, {"handoff": handoff_path}),
+                (upscaled_from_thumb, {"handoff": handoff_path, "shot_key": "s01", "side": "first"}),
+                (cover_a, {}),
+                (f01_lettered_first, {"handoff": handoff_path, "shot_key": "f01", "is_finale": True}),
+            ):
+                with self.subTest(bad=str(bad_path), kwargs=kwargs):
+                    with self.assertRaises(ValueError):
+                        validate_production_frame(bad_path, **kwargs)
+
+            # 3. gen_ltx2_i2v.py hard-fails immediately when fed a thumbnail
+            ltx_cli = SCRIPTS / "gen_ltx2_i2v.py"
+            bad_ltx = subprocess.run(
+                [
+                    sys.executable, "-B", "-X", "utf8", str(ltx_cli),
+                    "--image", str(downscaled_png),
+                    "--prompt", "Static locked frame: soft spring breeze stirs grass blades.",
+                    "--output", str(Path(td) / "out.mp4"),
+                    "--print-prompt",
+                ],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertNotEqual(bad_ltx.returncode, 0)
+            self.assertIn("缩略图", bad_ltx.stderr)
+
+            # Dropping a thumbnail into staged_frames causes verify_preprocess_frames to fail
+            (staged / "bad_thumb.png").write_bytes(upscaled_from_thumb.read_bytes())
+            bad_rep = verify_preprocess_frames([staged], handoff_path, required_keys=["s01", "f01"])
+            self.assertEqual(bad_rep["status"], "failed")
+            self.assertTrue(any("缩略图" in x for x in bad_rep["issues"]), bad_rep["issues"])
 
 
 if __name__ == "__main__":

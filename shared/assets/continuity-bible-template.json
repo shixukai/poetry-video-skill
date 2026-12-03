@@ -4,7 +4,8 @@
     "Write every lock ONCE, in English, as concrete visible facts: shape, material, color, size, wear marks, and which hand/side. Each lock is pasted verbatim into every shot that shows it, so never re-describe these things in a shot's action text.",
     "Locks also go into LTX I2V prompts: no 'text/calligraphy/title/seal/margin/camera/tripod/watermark' and no negations ('no X', 'without X').",
     "persistent=true + owner: the item is auto-added whenever its owner is in frame (worn costume pieces, carried props) unless the owner's current state lists it in removes.",
-    "Character design: derive the role and the creator-facing Chinese design_note from the poem and commentary. Describe a newly cast person's face, build and distinguishing features in lock. Select period garments, footwear and headwear for the role, activity and scene. State any visible ornament's count, material, fastening and side.",
+    "Start wardrobe_readings from the recited words. Give each named garment its own quote, interpretation, wearer/state, costume_detail from that state, and shots with visible evidence. Mark an unworn allusion as indirect. For inferred clothing, use context and explain the artistic choice. See Clothing in the verse in shared/references/continuity-bible.md.",
+    "Derive the role and Chinese design_note from the passage. Describe a newly cast person's face, build and distinguishing features in lock, keeping large open clearly rounded animated eyes with centered irises and relaxed brows (never narrow, squinting, slanted or shifty eyes). Dress non-labor, non-mourning roles to Light Chaser theatrical richness: contrasting layered collars/cuffs, luminous silk/damask/gauze textiles, embroidered or brocade borders, structured belt or brocade sash with jade/gilt clasp and pendant/tassel, gender-appropriate footwear, and coordinated headwear/ornaments (never overly plain monochrome cloth). State any visible ornament's count, material, fastening and side.",
     "When the creator specifies the SAME person in an earlier work, set characters.<id>.identity_reference with source_episode, source_shots and local images. Optional carry_over and shift describe recognizable features and episode-specific changes. For aesthetic borrowing, describe the relevant qualities in design_note, lock or states. See Returning characters in shared/references/continuity-bible.md.",
     "For a character with age-related graying, put the base color, location and density of the gray into the active appearance state. See Natural graying in shared/references/art-bible.md for the early-gray prompt and visual check.",
     "Character states: default plus named variants; a state change between shots must carry continuity_break in the keyframe spec. removes/adds name item ids.",
@@ -13,16 +14,17 @@
     "item_sheet: one approved object turnaround sheet (all recurring props/vehicles on a neutral plate, generated from the style anchor). Paths are relative to this file. Keys starting with _ are ignored."
   ],
   "schema_version": "1.0",
+  "wardrobe_readings": [],
   "characters": {
     "poet": {
       "label": "the poet",
       "gender": "male",
       "role": "<dynasty + social status/occupation from poem & commentary, e.g. Mid-Tang demoted court official (江州司马) or Southern Song literatus>",
-      "design_note": "<Chinese rationale for 分镜说明.md: 交代朝代、身份、衣料形制、发髻/头冠与配饰依据，避免流于通用农夫农妇粗布装>",
+      "design_note": "<Chinese rationale for 分镜说明.md. Quote the words that determine the wearer, material and action. Specify rich layered textiles, brocade/embroidered borders, waist pendants, headwear and ornaments to theatrical animation standards (avoiding overly plain monochrome cloth), and note distinct face geometry with clear open rounded eyes.>",
       "sheet": "char_sheet_<poet>.jpg",
-      "lock": "<facial identity: depicted age and build, face and jaw silhouette, brow and eye shape, nose, cheekbones, lips, facial hair or hairline and skin tone; preserve the specified landmarks for a returning character>",
+      "lock": "<facial identity: depicted age and build, face and jaw silhouette, large open clearly rounded animated eyes with centered dark luminous irises and relaxed natural brows (never narrow/squinting/shifty), nose, cheekbones, lips, facial hair or hairline and skin tone; preserve the specified landmarks for a returning character>",
       "states": {
-        "default": "<period garments and layers, overlap and sleeve cut, textiles and trim, belt, footwear and headwear for the role and occasion; for a distinctive ornament, describe its number, material, attachment and side>",
+        "default": "<layered period garments with contrasting inner collar & cuff lining, luminous silk/damask/gauze weave, embroidered or brocade collar/cuff/hem borders, structured belt or brocade sash with jade/gilt clasp and pendant/tassel, gender-appropriate footwear, and coordinated headwear/ornaments (specify count, material, attachment and side)>",
         "<state_id e.g. banquet_or_travel>": {
           "text": "<complete outfit for the new occasion or life stage: hairstyle, headwear/ornaments, garment cut, textiles, colors, waist accessories and footwear>",
           "sheet": "<approved sheet for this outfit, relative to this bible>",

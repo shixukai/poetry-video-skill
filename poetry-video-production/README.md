@@ -76,7 +76,8 @@ python scripts/check_consistency.py footwear <positive-prompt.txt>
 python scripts/check_consistency.py fonts <hyperframes_project_dir>
 python scripts/check_consistency.py captions <hyperframes_project_dir>
 
-# Build face-likeness and whole-storyboard QA sheets before any I2V
+# Build face-likeness and whole-storyboard QA sheets before any I2V (or audit staged 1920x1080 preprocessing PNGs against handoff.json — blocks all thumbnails!)
+python scripts/check_consistency.py preprocess-frames <staged_frames_dir> --preprocess-handoff <package>/qa/preprocess/handoff.json --manifest <episode_manifest.json>
 python scripts/check_consistency.py keyframe-sheet --reference <char_sheet.jpg> --inputs <character_keyframes...> --output qa/character_face_qa.png
 python scripts/check_consistency.py keyframe-sheet --inputs <keyframes_dir> --output qa/all_keyframes_qa.png
 

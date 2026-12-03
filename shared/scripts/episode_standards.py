@@ -1,11 +1,12 @@
 """Episode identity, master canvas, narration screening and handoff contract shared by both stages."""
 import hashlib
 import json
+import os
 import re
 import unicodedata
 from pathlib import Path
 
-from channel_storage import resolve_storage
+from channel_storage import BUILTIN_REJECTED_LEGACY_ANCHORS, resolve_storage
 from poem_index import episode_slug
 
 
@@ -178,8 +179,10 @@ def find_preprocess_handoff(manifest, manifest_dir):
     if manifest.get("preprocess_handoff"):
         return manifest_dir / manifest["preprocess_handoff"]
     candidates = [manifest_dir, manifest_dir.parent]
-    if manifest.get("keyframes_dir"):
-        candidates.append((manifest_dir / manifest["keyframes_dir"]).parent)
+    for field in ("keyframes_dir", "preprocess_frames_dir"):
+        if manifest.get(field):
+            p = manifest_dir / manifest[field]
+            candidates.extend([p, p.parent])
     return next((base / HANDOFF_RECEIPT for base in candidates if (base / HANDOFF_RECEIPT).is_file()), None)
 
 
@@ -187,6 +190,361 @@ def is_os_metadata(path):
     """True for OS or NAS sidecar entries (Explorer/Finder/Synology), never for skill files."""
     name = path.name.lower()
     return name in OS_METADATA_FILES or name in OS_METADATA_DIRS or name.startswith("._")
+
+
+MIN_SCRATCH_FRAME_SIZE = (1376, 768)
+_THUMB_SEGMENT_RE = re.compile(
+    r"(?:^|[_\-.])(?:thumb|thumbs|thumbnail|thumbnails|synophoto_thumb|preview_thumb|contact_sheet)(?:[_\-.]|$|\d)",
+    re.IGNORECASE,
+)
+_PREPROCESS_BOARD_RE = re.compile(
+    r"^(?:pairs|character-frames|character-style)-\d+\.(?:jpg|jpeg|png)$"
+    r"|(?:_qa_grid|_finale_card|all_keyframes_qa|character_face_qa|continuity_qa|continuity_cuts_qa|reject_cg_examples)\.(?:jpg|jpeg|png)$",
+    re.IGNORECASE,
+)
+_COVER_FILE_RE = re.compile(r"^cover_(?:16x9|4x3|3x4)_.*\.(?:jpg|jpeg|png)$", re.IGNORECASE)
+
+
+def find_package_handoff_for_image(image_path):
+    """If image_path lives inside a preprocessing package/workspace, return its qa/preprocess/handoff.json."""
+    cur = Path(image_path)
+    parents = list(cur.parents)[:6]
+    for base in parents:
+        receipt = base / HANDOFF_RECEIPT
+        if receipt.is_file():
+            return receipt
+    return None
+
+
+def _infer_package_frame_slot(image_path, package_root):
+    try:
+        rel = Path(image_path).resolve().relative_to(Path(package_root).resolve()).as_posix()
+    except (OSError, ValueError):
+        return None, None, False
+    m_frame = re.fullmatch(r"frames/([^/]+)/(first|last)\.png", rel)
+    if m_frame:
+        return m_frame.group(1), m_frame.group(2), False
+    m_plate = re.fullmatch(re.escape(FINALE_PLATES_DIR) + r"/([^/]+)/(first|last)\.png", rel)
+    if m_plate:
+        return m_plate.group(1), m_plate.group(2), True
+    return None, None, False
+
+
+def load_verified_handoff(receipt):
+    """Load and verify a preprocessing storyboard handoff receipt."""
+    receipt_path = Path(receipt)
+    if not receipt_path.is_file():
+        raise ValueError(f"Preprocessing handoff receipt not found: {receipt_path}")
+    record = json.loads(receipt_path.read_text(encoding="utf-8-sig"))
+    if record.get("format") not in ACCEPTED_HANDOFF_FORMATS:
+        raise ValueError(f"Unsupported preprocessing handoff format {record.get('format')!r}: {receipt_path}")
+    if record.get("status") not in ("verified", "verified_local"):
+        raise ValueError(f"Preprocessing handoff is not verified (status={record.get('status')!r}): {receipt_path}")
+    if tuple(record.get("technical", {}).get("size", [])) != MASTER_SIZE:
+        raise ValueError(f"Preprocessing handoff canvas differs from {MASTER_SIZE}: {receipt_path}")
+    if "files_sha256" in record and preview_id(record, record["files_sha256"]) != record.get("preview_id"):
+        raise ValueError(f"Preprocessing handoff differs from its confirmed preview_id: {receipt_path}")
+    return record
+
+
+def production_frame_hashes(record):
+    """Return authorized full-res production frame hashes, lettered finale hashes, and cover hashes."""
+    files = dict(record.get("files_sha256") or {})
+    orders = record.get("orders") or {}
+    finale_keys = {order[-1] for order in orders.values() if isinstance(order, list) and order}
+    all_keys = {key for order in orders.values() if isinstance(order, list) for key in order}
+    plates_meta = (record.get("visual") or {}).get("finale_plates") or {}
+
+    authorized = {}
+    lettered_finales = {}
+    for key in sorted(all_keys):
+        is_fin = key in finale_keys
+        has_clean_plate = is_fin and (
+            key in plates_meta
+            or any(plate_file(key, side) in files for side in FRAME_SIDES)
+        )
+        for side in FRAME_SIDES:
+            f_rel = frame_file(key, side)
+            p_rel = plate_file(key, side)
+            if has_clean_plate:
+                p_sha = files.get(p_rel) or (plates_meta.get(key) or {}).get(side)
+                if p_sha:
+                    authorized[p_rel] = p_sha
+                if f_rel in files:
+                    lettered_finales[f_rel] = files[f_rel]
+            elif f_rel in files:
+                authorized[f_rel] = files[f_rel]
+
+    covers = {rel: sha for rel, sha in files.items() if rel.startswith("covers/")}
+    return {
+        "authorized": authorized,
+        "lettered_finales": lettered_finales,
+        "covers": covers,
+        "finale_keys": finale_keys,
+        "all_keys": all_keys,
+    }
+
+
+def resolve_preprocess_shot_sources(handoff, shot_key, *, is_finale=False):
+    """Return verified native 1920x1080 PNG paths and SHA-256 hashes for a shot in a preprocessing package."""
+    receipt_path = Path(handoff)
+    record = load_verified_handoff(receipt_path)
+    pkg_root = receipt_path.parent.parent.parent
+    info = production_frame_hashes(record)
+    use_plate = bool(is_finale or shot_key in info["finale_keys"]) and any(
+        plate_file(shot_key, s) in info["authorized"] for s in FRAME_SIDES
+    )
+    resolved = {}
+    for side in FRAME_SIDES:
+        rel = plate_file(shot_key, side) if use_plate else frame_file(shot_key, side)
+        expected_sha = info["authorized"].get(rel)
+        if not expected_sha:
+            raise ValueError(f"Shot {shot_key!r} ({side}) is absent from preprocessing handoff {receipt_path}")
+        full_path = pkg_root / rel
+        if full_path.is_file():
+            validate_production_frame(full_path, handoff=receipt_path, shot_key=shot_key, side=side, is_finale=is_finale)
+        resolved[side] = {
+            "rel": rel,
+            "path": str(full_path),
+            "exists": full_path.is_file(),
+            "sha256": expected_sha,
+        }
+    return resolved
+
+
+def validate_production_frame(
+    path,
+    *,
+    handoff=None,
+    shot_key=None,
+    side=None,
+    is_finale=False,
+    min_size=MIN_SCRATCH_FRAME_SIZE,
+):
+    """Hard-block preprocessing thumbnails, NAS @eaDir sidecars, review boards, covers, and resized/re-encoded copies."""
+    from PIL import Image
+
+    img_path = Path(path)
+    if not img_path.is_file():
+        raise ValueError(f"Production frame not found: {img_path}")
+
+    parts_low = [p.lower() for p in img_path.parts]
+    name_low = img_path.name.lower()
+
+    if (
+        is_os_metadata(img_path)
+        or any(p in OS_METADATA_DIRS or p.startswith("._") for p in parts_low)
+        or "synophoto_thumb" in name_low
+    ):
+        raise ValueError(
+            f"严禁使用预处理产物的缩略图去生产视频: blocked OS/NAS thumbnail or sidecar file '{img_path}'. "
+            f"Use the native {MASTER_SIZE[0]}x{MASTER_SIZE[1]} PNG in frames/<key>/{{first,last}}.png (or refs/plates/<finale>/)."
+        )
+
+    has_qa_preprocess_dir = any(
+        parts_low[i] == "qa" and i + 1 < len(parts_low) and parts_low[i + 1] == "preprocess"
+        for i in range(len(parts_low))
+    )
+    in_covers_dir = len(parts_low) >= 2 and parts_low[-2] == "covers"
+    in_thumb_dir = any(p in ("thumb", "thumbs", "thumbnail", "thumbnails", "缩略图") for p in parts_low[:-1])
+    if (
+        img_path.name == OVERVIEW_NAME
+        or "分镜总览" in img_path.name
+        or "缩略" in str(img_path)
+        or in_thumb_dir
+        or has_qa_preprocess_dir
+        or _THUMB_SEGMENT_RE.search(img_path.stem)
+        or _PREPROCESS_BOARD_RE.search(img_path.name)
+    ):
+        raise ValueError(
+            f"严禁使用预处理产物的缩略图或总览/评审拼图去生产视频: blocked thumbnail/review board '{img_path}'. "
+            f"Only native {MASTER_SIZE[0]}x{MASTER_SIZE[1]} PNGs from frames/<key>/{{first,last}}.png or refs/plates/<finale>/ are allowed."
+        )
+
+    if in_covers_dir or _COVER_FILE_RE.search(img_path.name):
+        raise ValueError(
+            f"严禁使用封面图去生产视频: '{img_path}' is a publishing cover (covers/*.jpg belongs only in publish_kit/). "
+            f"Animate native {MASTER_SIZE[0]}x{MASTER_SIZE[1]} PNGs from frames/<key>/ or refs/plates/<finale>/."
+        )
+
+    actual_sha = hash_file(img_path)
+    if actual_sha in BUILTIN_REJECTED_LEGACY_ANCHORS:
+        meta = BUILTIN_REJECTED_LEGACY_ANCHORS[actual_sha]
+        raise ValueError(f"Blocked blacklisted low-res/legacy reference '{img_path}' ({meta['name']}): {meta['reason']}")
+
+    eff_handoff = Path(handoff) if handoff is not None else find_package_handoff_for_image(img_path)
+    if eff_handoff is not None and shot_key is None:
+        pkg_root = eff_handoff.parent.parent.parent
+        inferred_key, inferred_side, inferred_plate = _infer_package_frame_slot(img_path, pkg_root)
+        if inferred_key:
+            shot_key = inferred_key
+            side = side or inferred_side
+            is_finale = bool(is_finale or inferred_plate)
+
+    with Image.open(img_path) as im:
+        fmt = (im.format or "").upper()
+        w, h = im.size
+        n_frames = getattr(im, "n_frames", 1)
+
+    if n_frames != 1:
+        raise ValueError(f"Expected a single still image for production frame, got {n_frames} frames: {img_path}")
+
+    aspect = w / float(h) if h else 0.0
+    if abs(aspect - (16.0 / 9.0)) > 0.025:
+        raise ValueError(
+            f"严禁使用缩略拼图或非 16:9 素材生产视频: '{img_path}' is {w}x{h} (aspect {aspect:.3f}, expected 16:9). "
+            f"Never feed overview grids, contact sheets, or 4:3/3:4 crops into I2V."
+        )
+
+    if eff_handoff is not None:
+        if (w, h) != MASTER_SIZE or fmt != "PNG":
+            raise ValueError(
+                f"严禁使用预处理产物的缩略图、降采样或重编码副本去生产视频: '{img_path}' is {w}x{h} {fmt or 'UNKNOWN'}, "
+                f"expected byte-identical {MASTER_SIZE[0]}x{MASTER_SIZE[1]} PNG from confirmed preprocessing package ({eff_handoff})."
+            )
+        record = load_verified_handoff(eff_handoff)
+        info = production_frame_hashes(record)
+        if actual_sha in info["covers"].values():
+            raise ValueError(
+                f"严禁使用封面图去生产视频: '{img_path}' matches a preprocessing cover JPEG in {eff_handoff}."
+            )
+        eff_finale = bool(is_finale or (shot_key and shot_key in info["finale_keys"]))
+        if actual_sha in info["lettered_finales"].values():
+            raise ValueError(
+                f"Finale clean-plate violation on '{img_path}': this file is the lettered target still frames/<finale>/*.png. "
+                f"Animate the clean unlettered plate {FINALE_PLATES_DIR}/<finale>/{{first,last}}.png from {eff_handoff} instead."
+            )
+        if shot_key:
+            use_plate = eff_finale and any(plate_file(shot_key, s) in info["authorized"] for s in FRAME_SIDES)
+            candidates = (
+                [plate_file(shot_key, side) if use_plate else frame_file(shot_key, side)]
+                if side in FRAME_SIDES
+                else [plate_file(shot_key, s) if use_plate else frame_file(shot_key, s) for s in FRAME_SIDES]
+            )
+            expected_hashes = {rel: info["authorized"][rel] for rel in candidates if rel in info["authorized"]}
+            if not expected_hashes:
+                raise ValueError(f"Shot {shot_key!r} is not an approved shot in preprocessing handoff {eff_handoff}")
+            if actual_sha not in expected_hashes.values():
+                raise ValueError(
+                    f"严禁使用预处理产物的缩略图或篡改/重缩放图像去生产视频: '{img_path}' (sha256={actual_sha[:12]}...) "
+                    f"does not match confirmed {MASTER_SIZE[0]}x{MASTER_SIZE[1]} PNG {list(expected_hashes.keys())} in {eff_handoff}."
+                )
+            matched_rel = next(rel for rel, sha in expected_hashes.items() if sha == actual_sha)
+        else:
+            if actual_sha not in info["authorized"].values():
+                raise ValueError(
+                    f"严禁使用预处理产物的缩略图或未授权图像去生产视频: '{img_path}' (sha256={actual_sha[:12]}...) "
+                    f"does not match any authorized {MASTER_SIZE[0]}x{MASTER_SIZE[1]} frame/plate in {eff_handoff}."
+                )
+            matched_rel = next(rel for rel, sha in info["authorized"].items() if sha == actual_sha)
+        return {
+            "path": str(img_path),
+            "width": w,
+            "height": h,
+            "format": fmt,
+            "sha256": actual_sha,
+            "handoff": str(eff_handoff),
+            "matched_handoff_file": matched_rel,
+        }
+
+    if w < int(min_size[0]) or h < int(min_size[1]):
+        raise ValueError(
+            f"严禁使用低分辨率缩略图去生产视频: '{img_path}' is {w}x{h}, below minimum production frame size "
+            f"{min_size[0]}x{min_size[1]} (native {MASTER_SIZE[0]}x{MASTER_SIZE[1]} required for preprocessing frames)."
+        )
+    return {
+        "path": str(img_path),
+        "width": w,
+        "height": h,
+        "format": fmt,
+        "sha256": actual_sha,
+        "handoff": None,
+        "matched_handoff_file": None,
+    }
+
+
+def verify_preprocess_frames(inputs, handoff, *, required_keys=None, finale_keys=()):
+    """Audit staged local directories or frame files against a confirmed preprocessing handoff."""
+    receipt_path = Path(handoff)
+    record = load_verified_handoff(receipt_path)
+    info = production_frame_hashes(record)
+    pkg_root = receipt_path.parent.parent.parent
+
+    collected = []
+    issues = []
+    for raw in inputs:
+        target = Path(raw)
+        if not target.exists():
+            issues.append(f"Input path does not exist: {target}")
+            continue
+        if target.is_file():
+            collected.append(target)
+            continue
+        # If someone points at the package root itself, check only frames/ and refs/plates/ rather than covers/
+        scan_roots = (
+            [d for d in (target / "frames", target / FINALE_PLATES_DIR) if d.is_dir()]
+            if (target / HANDOFF_RECEIPT).is_file() and target.resolve() == pkg_root.resolve()
+            else [target]
+        )
+        for sroot in scan_roots:
+            try:
+                inside_pkg = sroot.resolve().is_relative_to(pkg_root.resolve())
+            except (OSError, ValueError):
+                inside_pkg = False
+            for dirpath, dirnames, filenames in os.walk(sroot):
+                if inside_pkg:
+                    dirnames[:] = [d for d in sorted(dirnames) if d.lower() not in OS_METADATA_DIRS]
+                else:
+                    dirnames.sort()
+                for fn in sorted(filenames):
+                    fp = Path(dirpath) / fn
+                    if inside_pkg and is_os_metadata(fp):
+                        continue
+                    if inside_pkg:
+                        try:
+                            rel_pkg = fp.resolve().relative_to(pkg_root.resolve()).as_posix()
+                            if rel_pkg in info["lettered_finales"]:
+                                continue
+                        except (OSError, ValueError):
+                            pass
+                    if fp.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".bmp"} or "synophoto_thumb" in fn.lower():
+                        collected.append(fp)
+
+    if not collected and not issues:
+        issues.append("No frame images found in supplied inputs")
+
+    verified = []
+    seen_rels = set()
+    eff_finales = set(finale_keys or ()) | set(info["finale_keys"])
+    for fp in collected:
+        try:
+            res = validate_production_frame(fp, handoff=receipt_path)
+            verified.append(res)
+            if res.get("matched_handoff_file"):
+                seen_rels.add(res["matched_handoff_file"])
+        except (ValueError, OSError) as exc:
+            issues.append(str(exc))
+
+    missing_required = []
+    for key in required_keys or ():
+        is_fin = key in eff_finales
+        use_plate = is_fin and any(plate_file(key, s) in info["authorized"] for s in FRAME_SIDES)
+        first_rel = plate_file(key, "first") if use_plate else frame_file(key, "first")
+        if first_rel not in seen_rels:
+            missing_required.append(first_rel)
+    if missing_required:
+        issues.append(
+            f"Missing verified {MASTER_SIZE[0]}x{MASTER_SIZE[1]} preprocessing start frame(s) for manifest shots: {missing_required}"
+        )
+
+    return {
+        "status": "passed" if not issues else "failed",
+        "handoff": str(receipt_path),
+        "checked_count": len(collected),
+        "verified_count": len(verified),
+        "matched_files": sorted(seen_rels),
+        "issues": issues,
+    }
 
 
 def screen_script_text(text):

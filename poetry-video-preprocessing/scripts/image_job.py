@@ -19,6 +19,7 @@ from character_style import character_anchor_for, check_anchor_hygiene, characte
 from episode_standards import hash_file
 from frame_review import board_font
 from preprocess import now, read_json, require, write_json, write_text
+from wardrobe import shot_readings, validate_wardrobe, worn_readings
 
 
 def _labeled_cast_board(entries: list[tuple[Path, str]], out: Path, root: Path) -> Path:
@@ -102,6 +103,7 @@ def prepare_image_job(
     max_refs: int = 4,
     include_scenic_light: bool = False,
     auto_prefix: bool = True,
+    cover_only: bool = False,
 ) -> dict:
     require(kind in ("sheet", "scene-master", "pilot", "frame"),
             f"Unsupported image-job kind {kind!r}; expected sheet, scene-master, pilot or frame")
@@ -111,6 +113,9 @@ def prepare_image_job(
     spec_path = episode / project["keyframes_spec"]
     spec, bible, bible_path = continuity.load_spec_and_bible(spec_path)
     require(bible is not None, "continuity_bible.json is required before preparing image jobs")
+    by_key = {s["key"]: s for s in spec["shots"]}
+    if not cover_only and (kind == "sheet" or continuity.shot_characters(by_key.get(shot_key, {}), bible)):
+        validate_wardrobe(episode, project, bible, by_key)
 
     reject_board = resolve_reject_board(spec_path, spec)
     reject_hash = hash_file(reject_board) if reject_board else None
@@ -159,10 +164,11 @@ def prepare_image_job(
                 f"the channel's official 3D Guofeng animation {female_note}character sculpting benchmark - "
                 "3D RENDERING SHADER & PROPORTION STYLE ONLY (UNRELATED PERSON - NEVER COPY THIS PERSON'S FACE, JAW, "
                 "EYES, BROWS, NOSE, MOUTH, BEARD, EXPRESSION, AGE OR CLOTHES): match ONLY its 5.5-6.4 head stylized "
-                "animated craft, simplified smooth 3D facial planes, noticeably enlarged expressive eyes with sculpted "
-                "eyelids, smooth solid grouped hair locks and warm matte porcelain-clay shading; sculpt a COMPLETELY "
-                "DIFFERENT, UNRELATED INDIVIDUAL's face, bone structure, age, build, hairstyle, headwear, dynasty "
-                "garments, gender-appropriate footwear and ornaments strictly from the character brief",
+                "animated craft, simplified smooth 3D facial planes, large open clearly rounded expressive animated "
+                "eyes with thick sculpted eyelids and centered dark luminous irises, smooth solid grouped hair locks "
+                "and warm matte porcelain-clay shading; sculpt a COMPLETELY DIFFERENT, UNRELATED INDIVIDUAL's face, "
+                "bone structure, age, build, hairstyle, headwear, richly tailored dynasty garments, gender-appropriate "
+                "footwear and ornaments strictly from the character brief",
             ))
         if include_scenic_light:
             refs.append((scenic.resolve(), "soft ambient channel lighting harmony only (never override character sculpting)"))
@@ -338,6 +344,9 @@ def prepare_image_job(
             job_name = name or f"{shot_key}_{side}"
 
     body = prompt_text.strip()
+    if kind == "sheet":
+        for cue in worn_readings(bible, character, char_state):
+            body += f" Make this verse-grounded garment legible in the full figure: {cue['costume_detail']}."
     wardrobe = []
     for cid, state in cast_states:
         ch = (bible.get("characters") or {}).get(cid) or {}
@@ -352,7 +361,7 @@ def prepare_image_job(
                 details.append(face_lock)
             if identity:
                 details.extend(text for text in (identity.carry_over, identity.shift) if text and text not in body)
-        outfit = continuity.costume_for_state(bible, cid, state)
+        outfit = continuity.costume_for_state(bible, cid, state, on_camera=kind != "sheet")
         if outfit and outfit not in body:
             details.append(outfit)
         if details:
@@ -360,27 +369,79 @@ def prepare_image_job(
     if wardrobe:
         if kind == "sheet":
             female_sheet = bool(character and is_female_character(character, bible))
+            ch_entry = (bible.get("characters") or {}).get(character) or {}
+            plain_ok = continuity.allows_plain_attire(ch_entry, char_state, bible, cid=character)
+            richness_cue = (
+                ""
+                if plain_ok
+                else (
+                    "Render theatrical Light Chaser 3D Guofeng feature-film costume richness: layered dynasty tailoring "
+                    "with contrasting crisp inner collar and cuff linings, luminous mineral-dyed silk/damask/gauze sheen, "
+                    "subtle woven jacquard or embroidered brocade borders on collar, cuffs and hem, structured belt or "
+                    "brocade waist sash with jade or gilt clasp and hanging pendant/tassel, and complete coordinated "
+                    "period headwear and ornaments from the specification. "
+                )
+            )
             extra_cue = (
                 "For feminine continuous-sole silk/embroidered footwear and head ornaments, follow the role and active outfit, including the specified count, material and wearer's side. "
                 if female_sheet
                 else "Include gender- and role-appropriate continuous-sole period footwear and headwear. "
             )
-            lead = ("Retain the facial identity in the named earlier portrayal. Use the active episode brief for age, "
-                    "performance, garment layers and ornament placement. " + extra_cue) if identity else (
+            lead = ("Retain the facial identity in the named earlier portrayal while keeping large open clearly rounded "
+                    "expressive animated eyes with centered dark luminous irises and relaxed natural brows. Use the active "
+                    "episode brief for age, performance, garment layers and ornament placement. " + richness_cue + extra_cue) if identity else (
                 "Sculpt a COMPLETELY NEW, UNRELATED INDIVIDUAL's face, bone structure, age and expression "
                 "(strictly distinct from the benchmark reference's face - never a same-face costume swap), "
-                "paired with dynasty garments, textiles, footwear, hairstyle, headwear and ornaments from these specifications "
-                "(never default to generic peasant clothes or copy the benchmark's robe). " + extra_cue
+                "always keeping large open clearly rounded expressive animated eyes with centered dark luminous irises, "
+                "relaxed natural brows and a frank warm dignified gaze, paired with richly tailored dynasty garments, "
+                "textiles, footwear, hairstyle, headwear and ornaments from these specifications. " + richness_cue + extra_cue
             )
         else:
-            lead = "Follow these wardrobe details wherever visible in the requested framing. "
+            has_theatrical_cast = any(
+                not continuity.allows_plain_attire((bible.get("characters") or {}).get(cid), st, bible, cid=cid)
+                for cid, st in cast_states
+            )
+            lead = (
+                "Keep large open clearly rounded expressive animated eyes with centered irises and a frank gaze, "
+                "and preserve full theatrical period costume richness (layered collars and cuffs, luminous silk/damask "
+                "weave, embroidered or brocade borders, waist sash/pendants and coordinated headwear/ornaments) "
+                "wherever visible in the requested framing. "
+                if has_theatrical_cast
+                else "Keep large open clearly rounded expressive animated eyes with centered irises and follow these wardrobe details wherever visible in the requested framing. "
+            )
         body = body.rstrip(". ") + ". " + lead + " ".join(wardrobe)
+    paper_context_parts = [body]
+    if shot_key and shot_key in by_key:
+        cur_shot = by_key[shot_key]
+        paper_context_parts.extend(str(cur_shot.get(f) or "") for f in ("prompt", "action", "framing"))
+        cur_sb = cur_shot.get("storyboard")
+        if isinstance(cur_sb, dict):
+            paper_context_parts.extend(str(cur_sb.get(f) or "") for f in ("framing", "first", "action", "last", "visual_evidence"))
+        items_map = bible.get("items") or {}
+        for iid in continuity.effective_items(cur_shot, bible):
+            if iid in items_map:
+                paper_context_parts.append(str(items_map[iid].get("lock") or ""))
+    if continuity.needs_diegetic_ink_cue(" ".join(paper_context_parts)) and continuity.DIEGETIC_PAPER_INK_CUE not in body:
+        body = f"{body.rstrip('. ')}. {continuity.DIEGETIC_PAPER_INK_CUE}"
     if is_character_job and auto_prefix:
         body = continuity.animated_character_prompt(body)
     final_prompt = f"{body.rstrip('. ')}. {continuity.roles_sentence([role for _, role in refs])}"
+    if is_character_job and kind in ("pilot", "frame"):
+        shot = by_key[shot_key]
+        if shot_readings(bible, shot_key):
+            endpoint = shot.get("storyboard", {}).get(side)
+            if endpoint:
+                final_prompt += f" Depict this {side} endpoint of the clothing action: {endpoint}."
+        moment = continuity.state_description(shot, "entry_state" if side == "first" else "exit_state")
+        if moment:
+            final_prompt += f" Apply the visible state at this {side} endpoint to the referenced design: {moment}."
 
-    issues = continuity.footwear_issues(job_name, final_prompt) + continuity.character_style_issues(
-        job_name, final_prompt, character=is_character_job,
+    issues = (
+        continuity.footwear_issues(job_name, final_prompt)
+        + continuity.character_style_issues(job_name, final_prompt, character=is_character_job)
+        + continuity.eerie_imagery_issues(job_name, final_prompt)
+        + continuity.eye_style_issues(job_name, final_prompt)
+        + continuity.blank_paper_issues(job_name, final_prompt)
     )
     require(not issues, " | ".join(issues))
 

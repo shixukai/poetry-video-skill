@@ -266,7 +266,7 @@ def initialize(episode):
     created = not config_path.exists()
     if created:
         write_json(config_path, {"author": receipt["author"], "title": receipt["title"], "size": list(MASTER_SIZE),
-                                 "recitation_arc": "", **STANDARD_INPUTS})
+                                 "recitation_arc": "", "wardrobe_from_verse": receipt["status"] == "clear", **STANDARD_INPUTS})
     config = read_json(config_path)
     anchors = resolve_channel_anchors()
     seeded_anchors = {}
@@ -366,8 +366,9 @@ def edition_plan(edition, config, episode, shots, project):
     return order, recited_text
 
 
-def load_plan(episode, check_files, *, config=None):
+def load_plan(episode, check_files, *, config=None, legacy_clues=True):
     import continuity
+    from wardrobe import validate_wardrobe
 
     if config is None:
         config = read_json(episode / "preprocess.json")
@@ -398,6 +399,7 @@ def load_plan(episode, check_files, *, config=None):
     used = {r["key"] for order in orders.values() for r in order}
     expected = {key for key, s in shots.items() if s.get("continuity", True) and not s.get("reference_only")}
     require(used == expected, f"Shots absent from both edit lists: {sorted(expected - used)}")
+    validate_wardrobe(episode, config, bible, {key: shots[key] for key in used}, legacy_clues=legacy_clues)
 
     # Keep masters and references available to the production linter, but never
     # interpret an unused reference as part of the edition's action timeline.
@@ -459,7 +461,7 @@ def process_project(command, episode, root, *, read_only=False, requested_master
         write_json(receipt, {"status": "requires_verification"})
     project = read_json(episode / "preprocess.json")
     shots, orders, size, bible, refs, continuity_warnings = load_plan(
-        episode, command not in ("plan", "compose-finale"), config=project,
+        episode, command not in ("plan", "compose-finale"), config=project, legacy_clues=not read_only,
     )
     reference = project.get("finale_reference")
     card = next(iter(orders.values()))[-1]["finale_card"]
@@ -658,12 +660,13 @@ def main():
                 max_refs=args.max_refs,
                 include_scenic_light=args.include_scenic_light,
                 auto_prefix=not args.no_auto_prefix,
+                cover_only=checked["status"] == "cover_revision",
             )
         elif args.command == "character-style":
             from character_style import character_style
 
             project = read_json(episode / "preprocess.json")
-            require_clear_dedup(episode, project, allow_cover_revision=True)
+            checked = require_clear_dedup(episode, project, allow_cover_revision=True)
             report = character_style(
                 episode,
                 episode / project["keyframes_spec"],
@@ -671,6 +674,7 @@ def main():
                 prepare=not (args.check or args.confirm_pilot),
                 confirm_pilot=args.confirm_pilot,
                 confirm_note=args.note,
+                wardrobe_project=project if checked["status"] == "clear" else None,
             )
         elif args.command == "deliver":
             from episode_delivery import deliver

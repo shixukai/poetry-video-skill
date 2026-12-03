@@ -34,7 +34,7 @@ if _aipipe_env:
 from aipipe import compute, config as aipipe_config  # noqa: E402
 
 DEFAULT_NEGATIVE = (
-    "text, chinese characters, calligraphy, watermark, seal stamp, border, frame, "
+    "floating subtitle overlay, UI text, on-screen caption, watermark, corner logo, picture frame border, "
     "scene cut, camera jump, camera shake, handheld shake, camera drift, jitter, wobble, "
     "warping background, texture boiling, morphing face, extra limbs, live-action photo, "
     "greasy plastic skin, oversaturated neon, blurry, flicker, distorted anatomy, "
@@ -294,12 +294,21 @@ def main() -> int:
                     help="Keyframe spec with continuity_bible: appends the shot's locked set/costume/prop/vehicle "
                          "descriptions to --prompt so they stay stable through the clip (use with --shot)")
     ap.add_argument("--shot", default=None, help="Shot key in --continuity-spec (default: --image file stem)")
+    ap.add_argument("--preprocess-handoff", type=Path, default=None,
+                    help="Confirmed preprocessing handoff.json; enforces native 1920x1080 PNG + exact SHA-256 match "
+                         "(auto-discovered when --image is inside a preprocessing package)")
+    ap.add_argument("--side", choices=["auto", "first", "last"], default="auto",
+                    help="Preprocessing endpoint side when validating against --preprocess-handoff (default: auto)")
+    ap.add_argument("--finale-plate", action="store_true",
+                    help="Mark this shot as a closing-card shot requiring clean unlettered refs/plates/<finale>/*.png")
     ap.add_argument("--print-prompt", action="store_true", help="Print the final prompt and exit (no GPU work)")
     args = ap.parse_args()
     if args.length < 9 or (args.length - 1) % 8 != 0:
         ap.error(f"--length must be 8n+1 (e.g. 241, 289, 313); got {args.length}")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
     import continuity as cont  # noqa: E402
+    from episode_standards import validate_production_frame  # noqa: E402
     if args.continuity_spec:
         c_spec, c_bible, _ = cont.load_spec_and_bible(args.continuity_spec)
         key = args.shot or args.image.stem
@@ -310,9 +319,29 @@ def main() -> int:
             args.prompt = f"{args.prompt.rstrip('. ')}. {cont.i2v_clause(c_shot, c_bible)}"
         else:
             print(f"[ltx-i2v] WARNING: shot '{key}' has no continuity bible entry; prompt left unchanged", file=sys.stderr)
-    issues = cont.footwear_issues(args.shot or args.image.stem, args.prompt)
+    label = args.shot or args.image.stem
+    issues = (
+        cont.footwear_issues(label, args.prompt)
+        + cont.eerie_imagery_issues(label, args.prompt)
+        + cont.eye_style_issues(label, args.prompt)
+        + cont.blank_paper_issues(label, args.prompt)
+    )
     if issues:
         ap.error(issues[0])
+    if not args.print_prompt or args.image.exists() or args.preprocess_handoff is not None:
+        inferred_side = None if args.side == "auto" else args.side
+        if inferred_side is None and args.image.stem.lower() in ("first", "last"):
+            inferred_side = args.image.stem.lower()
+        try:
+            frame_meta = validate_production_frame(
+                args.image,
+                handoff=args.preprocess_handoff,
+                shot_key=args.shot,
+                side=inferred_side,
+                is_finale=args.finale_plate,
+            )
+        except (ValueError, OSError) as exc:
+            ap.error(str(exc))
     if args.print_prompt:
         print(args.prompt)
         return 0

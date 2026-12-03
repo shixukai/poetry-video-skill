@@ -1,6 +1,6 @@
 interface:
   display_name: "Poetry Video Publishing"
-  short_description: "Publish poetry videos on Douyin, Toutiao, XHS & archive"
+  short_description: "Publish poetry videos to Douyin, Toutiao, Bilibili & Xiaohongshu"
   default_prompt: "Use $poetry-video-publishing to prepare, submit, archive, or review performance of finished classical Chinese poetry videos."
 policy:
   allow_implicit_invocation: true

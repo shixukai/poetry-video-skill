@@ -36,7 +36,14 @@ from pathlib import Path
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_ROOT.parent / "shared" / "scripts"))
 from appreciation import check_production_appreciation, edition_segments
-from episode_standards import MASTER_SIZE, find_preprocess_handoff, hash_file, plan_card
+from episode_standards import (
+    MASTER_SIZE,
+    find_preprocess_handoff,
+    hash_file,
+    plan_card,
+    resolve_preprocess_shot_sources,
+    verify_preprocess_frames,
+)
 from finale_reference import inspect_reference, require_master
 from finale_template import check_handoff_finale, finale_css, finale_markup
 from screen_typography import (  # noqa: E402
@@ -911,6 +918,32 @@ def main() -> int:
             raise ValueError("The synthesized voice summary differs from the appreciation voice plan. Regenerate the audio.")
     finale = plan_card(plan_segs, manifest.get("full_poem_finale"), manifest)
     assessment = check_handoff_finale(manifest, manifest_dir, finale, FONTS_SRC)
+    handoff_receipt = find_preprocess_handoff(manifest, manifest_dir)
+    if handoff_receipt and handoff_receipt.is_file():
+        for dir_field in ("preprocess_frames_dir", "keyframes_dir"):
+            raw_dir = manifest.get(dir_field)
+            if not raw_dir:
+                continue
+            cand_dir = Path(raw_dir) if Path(raw_dir).is_absolute() else (manifest_dir / raw_dir)
+            if not cand_dir.is_dir():
+                continue
+            has_imgs = any(
+                p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+                for p in cand_dir.rglob("*")
+            )
+            if has_imgs or dir_field == "preprocess_frames_dir":
+                req_keys = (
+                    [sh["keyframe"] for sh in manifest.get("shots", []) if sh.get("keyframe")]
+                    if dir_field == "preprocess_frames_dir"
+                    else None
+                )
+                fin_keys = [sh["keyframe"] for sh in manifest.get("shots", []) if sh.get("span") == "finale" and sh.get("keyframe")]
+                pf_report = verify_preprocess_frames([cand_dir], handoff_receipt, required_keys=req_keys, finale_keys=fin_keys)
+                if pf_report["status"] != "passed":
+                    raise RuntimeError(
+                        f"PREPROCESS THUMBNAIL / FRAME INTEGRITY GATE FAILED on {cand_dir}:\n  - "
+                        + "\n  - ".join(pf_report["issues"])
+                    )
     require_master(assessment, args.match_finale)
     if assessment.get("reference") is not None:
         # An imported reference may be proven, but this edition's encoded hold does not exist yet.
@@ -1021,6 +1054,12 @@ def main() -> int:
             if master_fps == 24:
                 entry["gflow_duration_s"] = max(3, int(-(-need // 1)))
                 entry["gflow_needs_extend"] = entry["gflow_duration_s"] > 15
+            if handoff_receipt and handoff_receipt.is_file() and sh.get("keyframe"):
+                entry["preprocess_sources"] = resolve_preprocess_shot_sources(
+                    handoff_receipt,
+                    sh["keyframe"],
+                    is_finale=(sh.get("span") == "finale"),
+                )
             plan.append(entry)
         print(json.dumps({
             "fps": master_fps,

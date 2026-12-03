@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts
 from channel_storage import episode_transfer_paths, resolve_storage, status_paths
 from episode_standards import (
     HANDOFF_RECEIPT, check_cover_copy, confirmed_cover_hashes, cover_images,
-    hash_file as sha256_file, is_os_metadata,
+    hash_file as sha256_file, is_os_metadata, validate_production_frame,
 )
 from finale_reference import reference_card, require_master, type_profile, valid_evidence
 from poem_index import (
@@ -111,7 +111,7 @@ def copy_tree_clean(src: Path, dst: Path, exts: set[str] | None = None) -> int:
     dst.mkdir(parents=True, exist_ok=True)
     count = 0
     for item in sorted(src.iterdir()):
-        if not item.is_file():
+        if not item.is_file() or is_os_metadata(item):
             continue
         if exts and item.suffix.lower() not in exts:
             continue
@@ -326,7 +326,18 @@ def cmd_stage(args: argparse.Namespace) -> int:
         copied["counts"]["audio_and_srt"] = n_aud
 
     if args.keyframes_dir:
-        copied["counts"]["keyframes"] = copy_tree_clean(Path(args.keyframes_dir), materials / "keyframes", {".jpg", ".jpeg", ".png"})
+        kf_src = Path(args.keyframes_dir)
+        if kf_src.is_dir():
+            for item in sorted(kf_src.iterdir()):
+                if not item.is_file() or is_os_metadata(item):
+                    continue
+                if item.suffix.lower() in {".jpg", ".jpeg", ".png"}:
+                    try:
+                        validate_production_frame(item, handoff=args.preprocess_handoff)
+                    except (ValueError, OSError) as exc:
+                        print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
+                        return 2
+        copied["counts"]["keyframes"] = copy_tree_clean(kf_src, materials / "keyframes", {".jpg", ".jpeg", ".png"})
 
     if args.clips_dir:
         copied["counts"]["clips"] = copy_tree_clean(Path(args.clips_dir), materials / "clips", {".mp4"})

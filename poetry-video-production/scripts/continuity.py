@@ -31,7 +31,7 @@ CHAR_STYLE_PREFIX = (
     "Pixar / Light Chaser theatrical stylized 3D Guofeng animated feature film still, "
     "stylized 5.5-6.4 head animated proportions tailored to the character's age and build, "
     "simplified smooth sculpted 3D facial planes, "
-    "noticeably enlarged expressive animated eyes with thick sculpted eyelids, "
+    "large open clearly rounded expressive animated eyes with thick sculpted eyelids, generous vertical eye opening, centered dark luminous irises, relaxed natural eyebrows and a frank warm dignified gaze, "
     "hair grouped into broad sculpted masses, warm matte porcelain-clay skin with continuous soft 3D volume wrapping across the character's distinct sculpted facial structure"
 )
 # Locks are injected verbatim into LTX I2V prompts, so they must obey the I2V prompt discipline
@@ -62,6 +62,117 @@ FLAT_CHARACTER_RENDERING = re.compile(
     r"(?:颜料|平涂色块|硬边色块)(?:塑出|画出|拼出|拼成)(?:一[张个颗])?(?:脸|人脸|头|五官)"
     r"|(?:脸部|人脸|五官|面部)(?:用|以|采用)(?:硬边色块|平涂色块|矢量平涂)"
     r"|\bflat[- ](?:vector|gouache|cel[- ]shaded)[- ](?:face|portrait|character)\b",
+    re.IGNORECASE,
+)
+EERIE_IMAGERY_TRIGGERS = re.compile(
+    r"阴森(?:森)?|阴气(?:森森|逼人|弥漫)?|阴风(?:惨惨|阵阵|呼啸|森森)?|阴惨|阴鸷|阴恻恻|阴魂|阴间|阴曹"
+    r"|阴(?:冷|暗|沉)(?:诡异|恐怖)|阴郁恐怖"
+    r"|幽森|幽魂|幽灵|幽冥|幽鬼|幽绿"
+    r"|诡异|瘆人|渗人|毛骨悚然|不寒而栗|寒毛直竖"
+    r"|恐怖(?:氛围|感|片|电影|场景|画面|灯光|布光|底光|风格)?|惊悚(?:氛围|感|片|场景|画面)?"
+    r"|鬼火|鬼影|鬼魅|鬼气|鬼怪|鬼片|厉鬼|女鬼|闹鬼|孤魂野鬼|百鬼|怨灵|恶灵|亡灵|邪灵|死灵|魔鬼"
+    r"|惨绿|鬼火绿|病态绿|诡异绿|惨白|死气沉沉|死鱼眼"
+    r"|骷髅|白骨|枯骨|尸骸|尸体|腐尸|僵尸|丧尸|血腥|血淋淋|鲜血淋漓|血手印"
+    r"|死黑(?:虚空|背景|暗部)?|漆黑虚空|黑雾弥漫|暗黑(?:恐怖|奇幻|惊悚|风格)|阴间滤镜"
+    r"|\b(?:eerie|creepy|spooky|sinister|macabre|ghastly|ghostly|haunted|horror|eldritch"
+    r"|nightmarish|morbid|grisly|gruesome|grimdark|jumpscare|ominous|foreboding|unsettling"
+    r"|dread[- ]?filled|terrifying)\b"
+    r"|\b(?:ghosts?|wraiths?|phantoms?|spect(?:er|re)s?|poltergeists?|banshees?|demons?|demonic"
+    r"|undead|zombies?|ghouls?|vampires?|corpses?|cadavers?|skeletons?|will[- ]?o'?[- ]?the[- ]?wisps?)\b"
+    r"|\b(?:human|bleached|grinning|floating|piled)[- ]+skulls?\b"
+    r"|\bskulls?\b(?![/\-]|\s+(?:shape|structure|silhouette|proportion|anatomy|form|contour|geometry|and\s+jaw))"
+    r"|\b(?:bleached|piled|scattered)[- ]+bones?\b"
+    r"|\bskeletal[- ]+(?:hands?|fingers?|trees?|branches?|figures?|remains?)\b"
+    r"|\b(?:bloody|blood[- ]?(?:soaked|stained)|gore|gory)\b"
+    r"|\b(?:sickly|toxic|corpse|putrid|unnatural)[- ]+(?:green|cyan|teal|glow|mist|fog|haze|light(?:ing)?)\b"
+    r"|\b(?:corpse[- ]?pale|deathly[- ]?pale|ashen[- ]?corpse|dead[- ]?eyes?|vacant[- ]?staring[- ]?eyes?"
+    r"|hollow[- ]?eye[- ]?sockets?|sunken[- ]?dark[- ]?eye[- ]?sockets?)\b"
+    r"|\b(?:underlit[- ]?horror|flashlight[- ]?under[- ]?lighting|pitch[- ]?black[- ]?void"
+    r"|suffocating[- ]?darkness|oppressive[- ]?darkness|gothic[- ]?horror|dark[- ]?fantasy)\b",
+    re.IGNORECASE,
+)
+SHIFTY_EYE_TRIGGERS = re.compile(
+    r"贼眉鼠眼|鼠目(?:寸光)?|三角眼|眯眯眼|眯(?:着|缝|起)?眼|细长(?:眼|眸|丹凤眼)|狭长(?:眼|眸)|吊梢眼|丹凤眼"
+    r"|斜眼|斜睨|偷瞄|贼溜溜|贼笑|奸笑|狞笑|狡黠(?:的)?(?:目光|眼神|微笑|笑)|奸猾|鬼祟|小眼睛|豆豆眼"
+    r"|\b(?:beady|shifty|sly|cunning|weaselly|rat[- ]?like|fox[- ]?like|slit[- ]?like|squinting|squinty"
+    r"|pinched|triangular|narrow(?:ed)?|slanted|slender|upturned)[ -]+(?:eyes?|gaze|glance|stare|squint)\b"
+    r"|\b(?:rat[- ]?eyed|beady[- ]?eyed|sly[- ]?eyed|narrow[- ]?eyed|slit[- ]?eyed|fox[- ]?eyed"
+    r"|phoenix[- ]?(?:tilted[- ]?)?eyes?|side[- ]?eye|sideways[- ]?(?:glance|glare|smirk|leer)"
+    r"|sly[- ]?(?:smirk|grin|smile|glance|look)|cunning[- ]?(?:smirk|grin|smile|look)"
+    r"|smirking|sneering|leering|cocked[- ]?(?:eyebrow|brow)|pinched[- ]?(?:eyebrows?|brows?))\b",
+    re.IGNORECASE,
+)
+BLANK_PAPER_RE = re.compile(
+    r"白纸|空白(?:信纸|纸张|纸页|书页|信笺|诗笺|笺纸|卷轴|画卷|纸面)"
+    r"|无字(?:白纸|信纸|纸张|纸页|书页|信笺|诗笺|笺纸|卷轴|书册)"
+    r"|素白纸|纯白纸|一片空白的(?:纸|信|卷|书页)"
+    r"|\b(?:(?:blank|empty|unwritten|unmarked)(?:[ -]+(?:white|ivory|cream|pale|clean))?|(?:plain|stark|pure|bare)[ -]+white)"
+    r"[ -]+(?:paper|sheets?[ -]+of[ -]+paper|letter(?:[ -]?paper)?|parchment|scroll|pages?|book[ -]+pages?|manuscript|note|stationer?y|epistle)\b",
+    re.IGNORECASE,
+)
+PAPER_MEDIA_RE = re.compile(
+    r"信纸|信笺|诗笺|笺纸|家书|书信|尺素|信件|宣纸|纸张|纸页|书页|诗稿|手稿|书卷|诗卷|卷轴|奏折|折子|摊开的书|翻开的书"
+    r"|\b(?:(?:cream|ivory|folded|unfolded|aged|xuan|rice|mulberry|letter|writing)[ -]+paper"
+    r"|sheets?[ -]+of[ -]+paper|(?:folded|unfolded|family|personal|poet'?s|handwritten)[ -]+letter"
+    r"|\bletter\b(?!-spacing)|epistle|manuscript|parchment|stationer?y"
+    r"|open[ -]+(?:book|letter|manuscript|folio|volume)|(?:book|manuscript|letter)[ -]+pages?"
+    r"|(?:paper|bamboo|silk|hand|poem|poetry|unrolled|open|hanging|calligraphy)[ -]+scrolls?"
+    r"|scroll[ -]+of[ -]+(?:paper|silk|verse|poetry)|poem[ -]+sheet)\b",
+    re.IGNORECASE,
+)
+CLOSED_PAPER_RE = re.compile(
+    r"封缄|密封|封口|未拆|合上|合拢|卷起|捆扎|信封"
+    r"|\b(?:sealed[ -]+envelope|closed[ -]+(?:book|scroll|envelope|letter|volume)|rolled[ -]+(?:up|closed|shut)|tied[ -]+scroll|unopened)\b",
+    re.IGNORECASE,
+)
+WRITTEN_INK_RE = re.compile(
+    r"墨迹|字迹|笔迹|行书|楷书|草书|小楷|行草|竖排|题字|诗行|墨字|手书|印字|雕版|乌丝栏|朱丝栏|落墨|写满|密密麻麻的字|书法|墨痕"
+    r"|\b(?:ink(?:ed)?|handwrit(?:ten|ing)|brushwork|brush[ -]?strokes?|written|inscribed|calligraph(?:y|ic)"
+    r"|vertical[ -]+columns?|ruled[ -]+(?:lines?|columns?|borders?)|dark[ -]?ink|printed[ -]+(?:lines?|columns?|characters?)"
+    r"|chinese[ -]+(?:characters?|script|strokes?)|verse[ -]+lines?|script[ -]+columns?)\b",
+    re.IGNORECASE,
+)
+DIEGETIC_PAPER_INK_CUE = (
+    "Every visible physical letter, sheet of paper, unrolled scroll or open book page in the scene is warm ivory "
+    "handmade Xuan paper with subtle fiber grain, natural fold creases or faint traditional ruled column lines, "
+    "visibly filled with vertical columns of refined dark-ink Chinese brush handwriting with varied brushstroke weight."
+)
+PLAIN_ATTIRE_RE = re.compile(
+    r"朴素|简朴|素朴|素面|素衣|素袍|素裙|素衫|素布|素色(?:布袍|布衣|长袍|长裙|衣衫|儒衫)"
+    r"|普通(?:布袍|布衣|长袍|长裙|衣衫)|无纹|无饰|不施装饰|单调(?:布衣|素衣)|灰布(?:袍|衣|衫)"
+    r"|\b(?:plain|simple|austere|drab|featureless|monochrome|undecorated|unadorned|spartan|homely)"
+    r"(?:[ -]+(?:grey|gray|brown|beige|tan|blue|indigo|white|black|green|dark|pale|muted|cotton|linen|cloth|hemp|silk|wool)){0,2}"
+    r"[ -]+(?:robe|tunic|gown|dress|skirt|garment|attire|outfit|clothes|jacket|hanfu|ruqun|beizi|belt|sash|cloth)\b"
+    r"|\b(?:undecorated|unadorned|bare)[ -]+(?:hair|hairstyle|bun|chignon|collar|cuffs?|sleeves?|hem|robe|dress|skirt|tunic)\b",
+    re.IGNORECASE,
+)
+PLAIN_ROLE_OK_RE = re.compile(
+    r"农|渔|樵|耕|牧|舟子|艄公|船夫|田园|村|贫|隐士|劳作|丧|孝|病|寝|睡|尼|姑|道姑|女冠|出家|僧|和尚|道士|比丘"
+    r"|\b(?:farmer|peasant|villager|fisherman|fisher|boatman|oarsman|ferryman|woodcutter|shepherd|herdboy"
+    r"|plou?ghman|labou?rer|rural|agrarian|rustic|beggar|hermit|mourning|bereaved|sleeping|bedside|ill|sick"
+    r"|nun|monk|monastic|daoist|buddhist)\b",
+    re.IGNORECASE,
+)
+VERSE_PLAIN_CLOTH_RE = re.compile(
+    r"布衣|布袍|粗布|短褐|素衣|素服|蓑衣|葛衣|麻衣|芒鞋|箬笠|白衣|缁衣|緇衣|青布"
+)
+COSTUME_TEXTILE_CRAFT_RE = re.compile(
+    r"丝|绸|绫|罗|纱|锦|缎|绣|刺绣|暗纹|提花|织锦|织金|云纹|团花|花纹|滚边|缘边|镶边|绣边"
+    r"|夹袄|褙子|披帛|中衣|护领|叠领|双层|里衬|褶裙|百褶|马面裙|华服|朝服|官袍|圆领袍|襕衫|道袍|直裰|鹤氅|大氅|明光铠|铠甲|甲胄|貂裘|狐裘|织纹"
+    r"|\b(?:silk|satin|damask|brocade|jacquard|gauze|luo|embroider(?:ed|y)|woven[- ]?(?:pattern|motif|floral|cloud|trim)"
+    r"|trim(?:med)?|piped|piping|border(?:ed)?|lining|layered|contrasting|pleated|pibo|shawl|beizi|ruqun"
+    r"|yuanlingpao|gongfu|lanshan|daopao|zhiduo|hechang|armor|armour|lamellar|fur[- ]?(?:lined|trimmed|coat)|velvet)\b",
+    re.IGNORECASE,
+)
+COSTUME_ORNAMENT_DETAIL_RE = re.compile(
+    r"玉|金|银|珠|翠|步摇|簪|钗|梳|篦|冠|幞头|幅巾|东坡巾|乌纱|抹额|耳坠|耳饰|耳环|发带"
+    r"|革带|玉带|蹀躞|金扣|玉扣|帽正|玉佩|宫绦|禁步|香囊|鱼袋|络子|流苏|佩剑|折扇|花钿|云头|绣花鞋|绣履|官靴|马靴|朝靴|头盔|兜鍪"
+    r"|暗纹|提花|织锦|刺绣|绣边|滚边|缘边"
+    r"|\b(?:jade|gold|gilt|gilded|silver|pearl|amber|coral|kingfisher|enamel|tortoiseshell|clasp|buckle|pendant"
+    r"|tassel|sachet|pouch|brocade[- ]?(?:sash|belt|trim|border)|silk[- ]?(?:sash|ribbon|belt)|leather[- ]?(?:official[- ]?)?belt"
+    r"|official[- ]?belt|girdle|diexie|gedai|jinbu|hairpin|hair[- ]?pin|comb|buyao|zanhua|huadian|crown|diadem"
+    r"|futou|fujin|dongpojin|wushamao|helmet|doumou|earrings?|ear[- ]?drops?|ornament|ornaments"
+    r"|embroider(?:ed|y)|damask|jacquard|cloud[- ]?toe|court[- ]?boots?|riding[- ]?boots?|sword|scabbard|folding[- ]?fan)\b",
     re.IGNORECASE,
 )
 VEHICLE_OCCUPANT_RE = re.compile(
@@ -111,9 +222,9 @@ UNADORNED_STATE_RE = re.compile(
     re.IGNORECASE,
 )
 FACIAL_GEOMETRY_RE = re.compile(
-    r"方颌|方脸|长脸|瘦削|清癯|瓜子脸|鹅蛋脸|圆脸|尖下巴|下颌|高颧|颧骨|眉弓|剑眉|柳叶眉|浓眉|细眉|丹凤眼|杏眼|圆眼|眼尾|鹰钩鼻|直鼻|挺鼻|鼻梁|鼻尖|薄唇|厚唇|胡须|长须|短须|无须|山羊须|络腮|霜白"
+    r"方颌|方脸|长脸|瘦削|清癯|瓜子脸|鹅蛋脸|圆脸|尖下巴|下颌|高颧|颧骨|眉弓|剑眉|柳叶眉|浓眉|细眉|大圆眼|圆润大眼|杏眼|圆眼|眼尾|鹰钩鼻|直鼻|挺鼻|鼻梁|鼻尖|薄唇|厚唇|胡须|长须|短须|无须|山羊须|络腮|霜白"
     r"|\b(?:oval|round(?:ed)?|gaunt|elongated|narrow|square|angular|heart[- ]shaped|pointed|tapered|slender|broad|fuller)[ -]+(?:face|jaw|chin|cheeks?|cheekbones?|brow|nose)"
-    r"|\b(?:jawline|cheekbones?|brow[ -]?ridge|eyebrows?|brows?|almond[ -]?eyes?|phoenix[ -]?eyes?|upturned[ -]?eyes?|drooping[ -]?eyes?|aquiline|nose[ -]?bridge|clean[- ]shaven|goatee|mustache|moustache|beard|frost[- ]streaked)\b",
+    r"|\b(?:jawline|cheekbones?|brow[ -]?ridge|eyebrows?|brows?|round(?:ed)?[ -]?eyes?|open[ -]?round(?:ed)?[ -]?eyes?|almond[ -]?eyes?|aquiline|nose[ -]?bridge|clean[- ]shaven|goatee|mustache|moustache|beard|frost[- ]streaked)\b",
     re.IGNORECASE,
 )
 
@@ -148,6 +259,63 @@ def character_style_issues(where: str, positive_visual_text: str, *, character: 
             return [f"{where}: character prompts need visible animated shape and surface cues "
                     "(for example simplified facial planes, grouped hair and warm matte skin)"]
     return []
+
+
+def eerie_imagery_issues(where: str, positive_visual_text: str) -> list[str]:
+    match = EERIE_IMAGERY_TRIGGERS.search(positive_visual_text)
+    if match:
+        return [
+            f"{where}: eerie/horror imagery trigger '{match.group()}' is prohibited (even negated words bleed in at "
+            "CFG 1.0); describe clear, breathable, humane poetic lighting and atmosphere instead (e.g. luminous "
+            "moonlit indigo mist, soft overcast silver-jade daylight, or warm amber lantern glow with readable faces)"
+        ]
+    return []
+
+
+def eye_style_issues(where: str, positive_visual_text: str) -> list[str]:
+    match = SHIFTY_EYE_TRIGGERS.search(positive_visual_text)
+    if match:
+        return [
+            f"{where}: prohibited shifty/narrow/sly eye cue '{match.group()}' (贼眉鼠眼 is banned); "
+            "use large, open, clearly rounded animated eyes with centered dark luminous irises, relaxed natural "
+            "eyebrows, and a frank warm dignified gaze (圆眼睛为准)"
+        ]
+    return []
+
+
+def blank_paper_issues(where: str, positive_visual_text: str) -> list[str]:
+    match = BLANK_PAPER_RE.search(positive_visual_text)
+    if match:
+        return [
+            f"{where}: prohibited blank-paper cue '{match.group()}' (纸张/信件不得是白纸); describe warm ivory "
+            "handmade Xuan paper with subtle fiber grain, fold creases or ruled column borders visibly filled with "
+            "vertical columns of refined dark-ink Chinese brush handwriting"
+        ]
+    return []
+
+
+def needs_diegetic_ink_cue(text: str) -> bool:
+    return bool(PAPER_MEDIA_RE.search(text) and not CLOSED_PAPER_RE.search(text))
+
+
+def allows_plain_attire(ch: dict | None, state_id: str = "default", bible: dict | None = None, *, cid: str | None = None) -> bool:
+    if not isinstance(ch, dict):
+        return False
+    if ch.get("plain_attire_ok") is True:
+        return True
+    role_context = " ".join(str(ch.get(k) or "") for k in ("role", "label"))
+    if PLAIN_ROLE_OK_RE.search(role_context) or UNADORNED_STATE_RE.search(str(state_id or "")):
+        return True
+    if bible and cid:
+        for cue in bible.get("wardrobe_readings") or []:
+            if (
+                isinstance(cue, dict)
+                and cue.get("character") == cid
+                and cue.get("state", "default") == state_id
+                and VERSE_PLAIN_CLOTH_RE.search(str(cue.get("quote") or ""))
+            ):
+                return True
+    return False
 
 
 def animated_character_prompt(body: str) -> str:
@@ -249,14 +417,24 @@ def effective_items(shot: dict, bible: dict) -> list[str]:
     return out  # an explicitly declared item always stays (e.g. the removed hat lying on the table)
 
 
-def costume_for_state(bible: dict, cid: str, state_id: str) -> str:
-    """Visible outfit and headwear selected for this character and occasion."""
-    return _state_def(bible["characters"][cid].get("states"), state_id)["text"].strip()
+def costume_for_state(bible: dict, cid: str, state_id: str, *, on_camera: bool = False) -> str:
+    """Keep a cast sheet's temporary styling out of the recurring garment description."""
+    states = bible["characters"][cid].get("states") or {}
+    costume = _state_def(states, state_id)["text"].strip()
+    state = states.get(state_id)
+    if on_camera and isinstance(state, dict) and "sheet_only_pose" in state:
+        pose = state["sheet_only_pose"]
+        if not isinstance(pose, str) or not pose.strip() or costume.count(pose) != 1:
+            raise ValueError(f"{cid}/{state_id}: sheet_only_pose must quote one identifiable clause of the outfit text")
+        costume = costume.replace(pose, "", 1).strip()
+        if not costume.strip(" .。,，;；"):
+            raise ValueError(f"{cid}/{state_id}: keep the garment construction in the on-camera outfit")
+    return costume
 
 
 def _char_text(bible: dict, cid: str, state_id: str) -> str:
     ch = bible["characters"][cid]
-    costume = costume_for_state(bible, cid, state_id)
+    costume = costume_for_state(bible, cid, state_id, on_camera=True)
     label = ch.get("label", cid)
     txt = f"{label}: {ch.get('lock', '').strip()}"
     return f"{txt}; {costume}" if costume else txt
@@ -422,7 +600,10 @@ def compose_keyframe_prompt(shot: dict, bible: dict, roles: list[str]) -> str:
         body = animated_character_prompt(body)
     if entry:
         body = f"{body.rstrip('. ')}. At the opening instant, {entry}"
-    return (f"{body.rstrip('. ')}. Continuity lock - {continuity_clause(shot, bible)}. "
+    cont_txt = continuity_clause(shot, bible)
+    if needs_diegetic_ink_cue(f"{body} {cont_txt}") and DIEGETIC_PAPER_INK_CUE not in body:
+        body = f"{body.rstrip('. ')}. {DIEGETIC_PAPER_INK_CUE}"
+    return (f"{body.rstrip('. ')}. Continuity lock - {cont_txt}. "
             f"{roles_sentence(roles)} Full-bleed 16:9.")
 
 
@@ -497,7 +678,13 @@ def _mentions(alias: str, text: str) -> bool:
 
 
 def _lock_problems(where: str, lock: str) -> list[str]:
-    out = footwear_issues(where, lock) + character_style_issues(where, lock)
+    out = (
+        footwear_issues(where, lock)
+        + character_style_issues(where, lock)
+        + eerie_imagery_issues(where, lock)
+        + eye_style_issues(where, lock)
+        + blank_paper_issues(where, lock)
+    )
     low = lock.lower()
     for w in I2V_BANNED_WORDS:
         if re.search(rf"(?<![a-z]){w}(?![a-z])", low):
@@ -591,6 +778,26 @@ def lint(
             st = _state_def(states, sid)
             st_text = st["text"].strip()
             issues += _lock_problems(f"character {cid} state {sid}", st_text)
+            worn = effective_items({"use_char": True, "characters": [cid], "char_state": sid}, bible)
+            active_owned = " ".join(items[i].get("lock", "") for i in worn if i in items
+                                    and items[i].get("owner", cid) == cid)
+            outfit_combined = f"{st_text} {active_owned}".strip()
+            if st_text and not allows_plain_attire(ch, sid, bible, cid=cid):
+                plain_hit = PLAIN_ATTIRE_RE.search(st_text)
+                if plain_hit:
+                    warnings.append(
+                        f"character {cid} state {sid}: attire reads overly plain/austere ('{plain_hit.group()}'); "
+                        "upgrade non-labor roles to Light Chaser theatrical richness with contrasting layered collars, "
+                        "luminous silk/damask weave, embroidered or brocade borders, waist belt/pendant and coordinated "
+                        "headwear/ornaments (see continuity-bible.md#dress-for-the-passage)"
+                    )
+                if not (COSTUME_TEXTILE_CRAFT_RE.search(outfit_combined) and COSTUME_ORNAMENT_DETAIL_RE.search(outfit_combined)):
+                    warnings.append(
+                        f"character {cid} state {sid}: outfit lacks theatrical textile/trim or accessory richness "
+                        "(reads too plain); specify layered silk/damask/gauze tailoring with woven or embroidered "
+                        "borders AND refined waist/head accessories (e.g. gilt/jade belt clasp, pendant, sash tassel, "
+                        "or coordinated headwear/ornaments) (see continuity-bible.md#dress-for-the-passage)"
+                    )
             if female and st_text and not unadorned_ok and not UNADORNED_STATE_RE.search(sid):
                 mens_shoe_hit = PLAIN_MENS_FOOTWEAR_RE.search(st_text)
                 if mens_shoe_hit:
@@ -599,12 +806,9 @@ def lint(
                         "differentiate women's footwear (e.g. slender embroidered silk slippers, upturned cloud-toe shoes, "
                         "or piped dyed-silk flat shoes with continuous soles) from men's footwear"
                     )
-                worn = effective_items({"use_char": True, "characters": [cid], "char_state": sid}, bible)
-                active_ornaments = " ".join(items[i].get("lock", "") for i in worn if i in items
-                                            and items[i].get("owner", cid) == cid)
                 removed_ornament = any(FEMALE_HAIR_ORNAMENT_RE.search(items[i].get("lock", ""))
                                        for i in st["removes"] if i in items and items[i].get("owner") == cid)
-                if not FEMALE_HAIR_ORNAMENT_RE.search(st_text + " " + active_ornaments) and not removed_ornament:
+                if not FEMALE_HAIR_ORNAMENT_RE.search(outfit_combined) and not removed_ornament:
                     warnings.append(
                         f"character {cid} state {sid}: female state names no hair ornaments/headpieces; "
                         "describe the chosen coiffure and its visible ornaments for this occasion "
@@ -633,6 +837,12 @@ def lint(
             issues.append(f"item {iid}: lock missing/too vague (name shape, material, color, size, distinctive mark, "
                           f"and which hand/side it is on)")
         issues += _lock_problems(f"item {iid}", lock)
+        if not it.get("sealed_closed") and needs_diegetic_ink_cue(lock) and not WRITTEN_INK_RE.search(lock):
+            warnings.append(
+                f"item {iid}: paper/letter/scroll lock mentions no visible brush-ink writing or ruled column borders "
+                "(risks rendering as blank white paper); describe warm handmade Xuan paper with vertical columns of "
+                "refined dark-ink Chinese brush handwriting (see art-bible.md#diegetic-paper-letters-and-ink-writing)"
+            )
         occ = str(it.get("occupants") or "").strip()
         if occ:
             issues += _lock_problems(f"item {iid}.occupants", occ)
@@ -647,6 +857,8 @@ def lint(
             if not str(sc.get(f, "")).strip():
                 issues.append(f"scene {sid}: missing {f}")
             issues += _lock_problems(f"scene {sid}.{f}", str(sc.get(f, "")))
+        if sc.get("palette"):
+            issues += _lock_problems(f"scene {sid}.palette", str(sc.get("palette", "")))
         for st_id, st in (sc.get("states") or {}).items():
             for f, v in st.items():
                 issues += _lock_problems(f"scene {sid} state {st_id}.{f}", str(v))
@@ -668,6 +880,9 @@ def lint(
             val = str(s.get(field) or "")
             issues += footwear_issues(f"{k}.{field}", val)
             issues += character_style_issues(f"{k}.{field}", val)
+            issues += eerie_imagery_issues(f"{k}.{field}", val)
+            issues += eye_style_issues(f"{k}.{field}", val)
+            issues += blank_paper_issues(f"{k}.{field}", val)
         sb = s.get("storyboard")
         if isinstance(sb, dict):
             # Screen visual descriptions only; text_cue quotes the original poem verbatim.
@@ -675,6 +890,9 @@ def lint(
                 val = str(sb.get(field) or "")
                 issues += footwear_issues(f"{k}.storyboard.{field}", val)
                 issues += character_style_issues(f"{k}.storyboard.{field}", val)
+                issues += eerie_imagery_issues(f"{k}.storyboard.{field}", val)
+                issues += eye_style_issues(f"{k}.storyboard.{field}", val)
+                issues += blank_paper_issues(f"{k}.storyboard.{field}", val)
         if not uses_continuity(s, bible):
             continue
         if not s.get("action") and not s.get("prompt"):
@@ -727,6 +945,15 @@ def lint(
             issues += _lock_problems(f"{k}.{field}", description)
             shot_text.append(description)
         text = " ".join(shot_text).lower()
+        sb_blob = " ".join(str(sb.get(f) or "") for f in ("framing", "first", "action", "last", "visual_evidence")) if isinstance(sb, dict) else ""
+        item_blob = " ".join(str((items.get(iid) or {}).get("lock") or "") for iid in eff)
+        paper_blob = " ".join([*shot_text, sb_blob, item_blob])
+        if not s.get("sealed_paper_ok") and needs_diegetic_ink_cue(paper_blob) and not WRITTEN_INK_RE.search(paper_blob):
+            warnings.append(
+                f"{k}: shot depicts physical paper/letter/scroll without describing visible brush-ink writing "
+                "(risks rendering as blank white paper); describe warm handmade Xuan paper with vertical columns of "
+                "refined dark-ink Chinese brushwork (see art-bible.md#diegetic-paper-letters-and-ink-writing)"
+            )
         for iid, it in items.items():
             for bad in it.get("forbid", []):
                 if _mentions(bad, text):

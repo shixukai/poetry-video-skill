@@ -90,7 +90,16 @@ def _render_cast_section(bible):
         lines.extend([f"### {label}", ""])
         note = str(ch.get("design_note") or "").strip()
         if note:
-            lines.extend([note, "", "<details>", "<summary>查看造型制作细节</summary>", ""])
+            lines.extend([note, ""])
+        for cue in (bible or {}).get("wardrobe_readings", []):
+            if cue.get("character") == cid:
+                lines.extend([f"**服饰所据原句**　“{cue['quote']}”", "", cue["reading"], "",
+                              f"**衣装落点**　{cue['costume_detail']}", ""])
+                for key, evidence in cue["shots"].items():
+                    lines.append(f"- `{key}`　{evidence}")
+                lines.append("")
+        if note:
+            lines.extend(["<details>", "<summary>查看造型制作细节</summary>", ""])
         meta = []
         if ch.get("gender"):
             meta.append(str(ch["gender"]).strip())
@@ -107,14 +116,19 @@ def _render_cast_section(bible):
             lines.append(f"- **面容与体态锁定**　{str(ch['lock']).strip()}")
         states = ch.get("states") or {}
         if isinstance(states, dict) and states:
-            for sid, _raw in states.items():
+            for sid, state in states.items():
                 text = _state_def(states, sid)["text"].strip()
                 if text:
                     state_label = "默认服饰与配饰" if sid == "default" else f"状态 `{sid}` 服饰与配饰"
+                    if isinstance(state, dict) and state.get("sheet_only_pose"):
+                        state_label += "（定妆时）"
                     lines.append(f"- **{state_label}**　{text}")
         if note:
             lines.extend(["", "</details>"])
         lines.append("")
+    for cue in (bible or {}).get("wardrobe_readings", []):
+        if cue.get("kind") == "indirect":
+            lines.extend([f"**服饰意象**　“{cue['quote']}”　{cue['reading']}", ""])
     return lines
 
 

@@ -36,14 +36,17 @@
     "face_likeness_qa_sheet_required": true,
     "whole_episode_style_qa_sheet_required": true,
     "text_only_character_shots_banned": true,
-    "stylized_3d_proportions": "5.5-6.4 heads target (4.8-6.6 allowed; EP04 Xin Qiji male benchmark ~5.8-6.3 heads, EP04 female benchmark ~5.2-6.2 heads), simplified smooth sculpted 3D facial planes, noticeably enlarged expressive animated eyes with thick sculpted eyelids, hair and beard sculpted as smooth solid grouped 3D locks, clean warm matte porcelain-clay SSS skin",
+    "stylized_3d_proportions": "5.5-6.4 heads target (4.8-6.6 allowed; EP04 Xin Qiji male benchmark ~5.8-6.3 heads, EP04 female benchmark ~5.2-6.2 heads), simplified smooth sculpted 3D facial planes, large open clearly rounded expressive animated eyes with thick sculpted eyelids, centered luminous irises and relaxed natural brows (no shifty/narrow/squinting eyes), hair and beard sculpted as smooth solid grouped 3D locks, clean warm matte porcelain-clay SSS skin, theatrical layered period costume richness",
     "banned_character_styles": [
       "live_action_photography",
       "ue5_metahuman_semirealistic_game_cg",
       "realistic_7_8_head_human_anatomy",
       "photorealistic_skin_pores_and_individual_beard_hairs",
       "glossy_plastic_skin",
-      "2d_flat_illustration_or_cel_shading"
+      "2d_flat_illustration_or_cel_shading",
+      "eerie_or_horror_atmosphere",
+      "shifty_narrow_or_sly_eyes_zeimeishuyan",
+      "overly_plain_monochrome_attire"
     ],
     "style_prompt_lint": "python poetry-video-production/scripts/check_consistency.py style-prompt --character <positive-prompt.txt>"
   },
@@ -249,6 +252,8 @@
   "composition_laws": {
     "narrative_shots": "100% edge-to-edge full-bleed 16:9, ZERO blank beige margin",
     "calligraphy_shots": "integrated organically over living luminous sky/clouds with soft backlit halo, ZERO opaque rectangle",
+    "eerie_or_horror_imagery_banned": true,
+    "blank_white_paper_props_banned": true,
     "opening_breathing_lead_in_s": 3.50,
     "pinned_verse_during_appreciation": true,
     "seamless_causal_bridge_required": true,

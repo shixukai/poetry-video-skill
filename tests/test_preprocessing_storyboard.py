@@ -406,6 +406,126 @@ class StoryboardTests(unittest.TestCase):
         self.cli("character-style")
         self.assertEqual(self.cli("character-style", extra=("--check",))["status"], "passed")
 
+    def wardrobe_fixture(self, line, garment, visible):
+        e = self.episode
+        spec = self.add_cast()
+        for shot in spec["shots"][1:3]:
+            shot["characters"] = ["poet"]
+        spec["shots"][1]["storyboard"].update(first=visible, action=visible)
+        put(e / "spec.json", spec)
+        for edition, files in self.editions.items():
+            path = e / files["voice_plan"]
+            voice = json.loads(path.read_text("utf-8"))
+            voice["jobs"][0]["segments"][0]["text"] = line
+            put(path, voice)
+            if edition == "appreciation":
+                path = e / files["manifest"]
+                cut = json.loads(path.read_text("utf-8"))
+                cut["appreciation_review"]["passages"][0]["verse"] = line + "小扣柴扉久不开。"
+                put(path, cut)
+        bible = json.loads((e / "bible.json").read_text("utf-8"))
+        bible["characters"]["poet"]["states"] = {"default": garment}
+        put(e / "bible.json", bible)
+        return bible
+
+    def test_literal_clothing_binds_source_state_shot_prompt_and_visual_review(self):
+        e = self.episode
+        garment = "有内衬的薄罗下裙，腰侧垂着两根窄带"
+        visible = "女子拈开裙腰的带子，一幅薄罗垂过膝头。"
+        bible = self.wardrobe_fixture("轻解罗裳，", garment, visible)
+        job_args = ("--kind", "sheet", "--character", "poet", "--prompt", "宋代人物三视图。")
+        for command, args in (("plan", ()), ("image-job", job_args), ("character-style", ("--check",))):
+            self.assertIn("罗裳", self.cli(command, expected=2, extra=args)["detail"])
+        cue = {"kind": "literal", "quote": "轻解罗裳", "reading": "罗为轻薄丝料，裳在下身，本镜取解带义。",
+               "character": "poet", "state": "default", "costume_detail": garment, "shots": {"look up": visible}}
+        bible["wardrobe_readings"] = [cue]
+        for field, wrong, message in (("quote", "轻解罗裳裾", "verbatim"),
+                                      ("costume_detail", "宽袖长袍", "actual outfit"),
+                                      ("shots", {"path": visible}, "must show poet/default"),
+                                      ("shots", {"look up": "拂开落花"}, "what can be seen")):
+            saved, cue[field] = cue[field], wrong
+            put(e / "bible.json", bible)
+            self.assertIn(message, self.cli("plan", expected=2)["detail"])
+            cue[field] = saved
+        for wrong, message in (("厚棉褶裙", "silk gauze"), ("轻罗直领长衫", "lower garment")):
+            cue["costume_detail"] = bible["characters"]["poet"]["states"]["default"] = wrong
+            put(e / "bible.json", bible)
+            self.assertIn(message, self.cli("plan", expected=2)["detail"])
+        cue["costume_detail"] = bible["characters"]["poet"]["states"]["default"] = garment
+        put(e / "bible.json", bible)
+        spec = json.loads((e / "spec.json").read_text("utf-8"))
+        spec["shots"][1]["storyboard"]["action"] = "她回头看向水面。"
+        put(e / "spec.json", spec)
+        self.assertIn("visible handling", self.cli("plan", expected=2)["detail"])
+        spec["shots"][1]["storyboard"]["action"] = visible
+        sheet_pose = "，定妆时腰侧系着一个蝴蝶结"
+        tied, loose = "手指拈着腰侧的带结", "两根松开的带尾从裙腰垂下"
+        bible["characters"]["poet"]["states"]["default"] = {"text": garment + sheet_pose, "sheet_only_pose": sheet_pose}
+        put(e / "bible.json", bible)
+        spec["shots"][1].setdefault("entry_state", {})["waist_tie"] = tied
+        spec["shots"][1].setdefault("exit_state", {})["waist_tie"] = loose
+        spec["shots"][2].setdefault("entry_state", {})["waist_tie"] = loose
+        put(e / "spec.json", spec)
+        self.cli("plan")
+        self.assertIn("服饰所据原句", (e / "分镜说明.md").read_text("utf-8"))
+        self.assertIn(garment + sheet_pose, self.cli("image-job", extra=job_args)["prompt"])
+        pilot = self.cli("image-job", extra=("--kind", "pilot", "--shot", "look up", "--prompt", "临水近景。"))
+        self.assertIn(visible, pilot["prompt"])
+        self.assertIn(tied, pilot["prompt"])
+        self.assertNotIn(sheet_pose, pilot["prompt"])
+        self.assertNotIn(loose, pilot["prompt"])
+        sample = e / "frames/look up/first.png"
+        sample.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (128, 96), "#4a6955").save(sample)
+        path, record = self.prepare_cast_readings()
+        for row in record["rows"].values():
+            row["wardrobe_observations"] = {"轻解罗裳": garment}
+        put(path, record)
+        self.assertIn("wardrobe_observations", self.cli("character-style", expected=2, extra=("--check",))["detail"])
+        for row in record["rows"].values():
+            row["wardrobe_observations"]["轻解罗裳"] = "腰际结尾可分辨，裙摆的杏白里层从薄边透出。"
+        put(path, record)
+        self.cli("character-style", extra=("--confirm-pilot",))
+        self.assertEqual(self.cli("character-style", extra=("--check",))["status"], "passed")
+        for key, side in (("look up", "last"), (spec["shots"][2]["key"], "first")):
+            prompt = self.cli("image-job", extra=("--kind", "frame", "--shot", key, "--side", side, "--prompt", "临水近景。"))["prompt"]
+            self.assertIn(garment, prompt)
+            self.assertIn(loose, prompt)
+            self.assertNotIn(sheet_pose, prompt)
+            self.assertNotIn(tied, prompt)
+        cue["reading"] += "复层落在膝侧。"
+        put(e / "bible.json", bible)
+        self.assertIn("changed", self.cli("character-style", expected=2, extra=("--check",))["detail"])
+
+    def test_two_named_garments_need_two_readings(self):
+        garment, visible = "帽面有锦织花纹", "抬头时帽面织纹迎光显出。"
+        bible = self.wardrobe_fixture("锦帽貂裘，", garment, visible)
+        cue = {"kind": "literal", "quote": "锦帽", "reading": "头上的织锦帽在迎风时显出织纹。",
+               "character": "poet", "costume_detail": garment, "shots": {"look up": visible}}
+        bible["wardrobe_readings"] = [cue]
+        put(self.episode / "bible.json", bible)
+        self.assertIn("貂裘", self.cli("plan", expected=2)["detail"])
+        cue["quote"] = "锦帽貂裘"
+        put(self.episode / "bible.json", bible)
+        self.assertIn("each named garment", self.cli("plan", expected=2)["detail"])
+        cue["kind"] = "context"
+        put(self.episode / "bible.json", bible)
+        self.assertIn("锦帽", self.cli("plan", expected=2)["detail"])
+
+    def test_inferred_costumes_and_offscreen_garments_have_distinct_readings(self):
+        self.project["wardrobe_from_verse"] = True
+        put(self.episode / "preprocess.json", self.project)
+        garment, visible = "布履的薄底粘了泥", "人物抬脚，鞋边粘着苔痕。"
+        bible = self.wardrobe_fixture("不见征衣，", garment, visible)
+        bible["wardrobe_readings"] = [{"kind": "indirect", "quote": "征衣", "reading": "远人的衣服只在牵挂中出现。"}]
+        put(self.episode / "bible.json", bible)
+        self.assertIn("contextual", self.cli("plan", expected=2)["detail"])
+        bible["wardrobe_readings"].append({"kind": "context", "quote": "小扣柴扉", "reading": "户外访人，鞋上可以带泥。",
+                                           "character": "poet", "costume_detail": garment, "shots": {"look up": visible}})
+        put(self.episode / "bible.json", bible)
+        self.cli("plan")
+        self.assertIn("远人的衣服只在牵挂中出现。", (self.episode / "分镜说明.md").read_text("utf-8"))
+
     def test_owned_ornament_state_and_motivated_change(self):
         spec = self.add_cast()
         e = self.episode
@@ -736,7 +856,7 @@ class StoryboardTests(unittest.TestCase):
         self.assertIn(official_attire, md)
         self.assertIn(musician_attire, md)
 
-        # 3. Sheet image-job explicitly rejects face cloning, injects role + face lock + state wardrobe, and reinforces female footwear/ornaments.
+        # 3. Sheet image-job explicitly rejects face cloning, injects role + face lock + state wardrobe, and reinforces theatrical richness, round eyes, and female footwear/ornaments.
         sheet_job = self.cli("image-job", extra=(
             "--kind", "sheet", "--character", "poet", "--prompt", "中唐江州司马三视图，平底官靴。",
         ))
@@ -744,13 +864,34 @@ class StoryboardTests(unittest.TestCase):
         self.assertIn("Mid-Tang demoted court official", sheet_job["prompt"])
         self.assertIn(official_lock, sheet_job["prompt"])
         self.assertIn(official_attire, sheet_job["prompt"])
+        self.assertIn("large open clearly rounded expressive animated eyes", sheet_job["prompt"])
+        self.assertIn("theatrical Light Chaser 3D Guofeng feature-film costume richness", sheet_job["prompt"])
         female_sheet_job = self.cli("image-job", extra=(
             "--kind", "sheet", "--character", "friend", "--prompt", "中唐琵琶女三视图，绣花云头丝履。",
         ))
         self.assertIn("feminine continuous-sole silk/embroidered footwear", female_sheet_job["prompt"])
         self.assertIn(musician_attire, female_sheet_job["prompt"])
 
-        # 4. Genuine rural labor role (e.g. boatman/farmer) wearing coarse hemp emits zero peasant-default warning.
+        # 3b. Overly plain / bare-collared non-labor attire triggers plan warnings; shifty eyes are hard-blocked at plan & image-job.
+        bible["characters"]["poet"]["states"] = {
+            "default": "Plain pale-blue cotton robe tied with a dark cloth belt, soft black cloth cap, plain cloth shoes."
+        }
+        put(self.episode / "bible.json", bible)
+        plain_warned = " | ".join(self.cli("plan")["continuity_warnings"])
+        self.assertIn("overly plain/austere", plain_warned)
+        self.assertIn("lacks theatrical textile/trim or accessory richness", plain_warned)
+        bible["characters"]["poet"]["states"] = {"default": official_attire}
+        bible["characters"]["poet"]["lock"] = official_lock + " Narrow squinting eyes with a sly smirk."
+        put(self.episode / "bible.json", bible)
+        self.assertIn("贼眉鼠眼", self.cli("plan", expected=2)["detail"])
+        bible["characters"]["poet"]["lock"] = official_lock
+        put(self.episode / "bible.json", bible)
+        shifty_err = self.cli("image-job", expected=2, extra=(
+            "--kind", "sheet", "--character", "poet", "--prompt", "贼眉鼠眼的书生三视图，眯眯眼斜睨。",
+        ))
+        self.assertIn("贼眉鼠眼", shifty_err["detail"])
+
+        # 4. Genuine rural labor role (e.g. boatman/farmer) wearing coarse hemp emits zero peasant/plain warning and skips ornate costume injection.
         bible["characters"]["poet"].update(
             role="Tang river boatman (船夫)",
             states={"default": "Dark coarse hemp short tunic, woven bamboo hat, rolled cuffs, straw sandals replaced by soft cloth shoes."},
@@ -758,6 +899,10 @@ class StoryboardTests(unittest.TestCase):
         put(self.episode / "bible.json", bible)
         rural_plan = self.cli("plan")
         self.assertEqual(rural_plan["continuity_warnings"], [])
+        rural_sheet_job = self.cli("image-job", extra=(
+            "--kind", "sheet", "--character", "poet", "--prompt", "唐代船夫三视图，软底布鞋。",
+        ))
+        self.assertNotIn("theatrical Light Chaser 3D Guofeng feature-film costume richness", rural_sheet_job["prompt"])
 
     def test_named_master_rejects_another_typography_tier_in_both_workflows(self):
         sys.path.insert(0, str(CLI.parents[2] / "shared/scripts"))
@@ -1751,10 +1896,70 @@ class StoryboardTests(unittest.TestCase):
         spec["shots"][1]["storyboard"]["first"] = "UE5 MetaHuman 风格书生抬头看墙头。"
         put(spec_path, spec)
         self.assertIn("realism/game-CG trigger", self.cli("plan", expected=2)["detail"])
-        # Original poem text in text_cue may still quote 屐齿 while visual description shows cloth shoes.
-        spec["shots"][1]["storyboard"].update(first="墙瓦先入画。", text_cue="屐齿印苍苔", visual_evidence="布鞋轻踏苔径。")
+        spec["shots"][1]["storyboard"]["first"] = "阴森的柴门笼罩在惨绿鬼火雾气中。"
+        put(spec_path, spec)
+        self.assertIn("eerie/horror imagery trigger", self.cli("plan", expected=2)["detail"])
+        # Legitimate overcast/secluded poetic atmosphere and original verse quotes in text_cue must pass.
+        spec["shots"][1]["storyboard"].update(
+            first="阴雨初歇的幽静小院，墙瓦与红杏在清朗柔光下清晰入画。",
+            text_cue="屐齿印苍苔",
+            visual_evidence="布鞋轻踏苔径，树阴与薄雾通透柔和。",
+        )
         put(spec_path, spec)
         self.cli("plan")
+
+        # Scene lighting/palette in continuity_bible.json and image-job prompts also block eerie/horror triggers.
+        bible_path = self.episode / "bible.json"
+        bible = json.loads(bible_path.read_text(encoding="utf-8"))
+        bible["scenes"]["garden"]["palette"] = "eerie sickly green horror"
+        put(bible_path, bible)
+        self.assertIn("eerie/horror imagery trigger", self.cli("plan", expected=2)["detail"])
+        bible["scenes"]["garden"].pop("palette")
+        put(bible_path, bible)
+
+        spec["shots"].insert(0, {
+            "key": "set_garden_wide",
+            "scene": "garden",
+            "reference_only": True,
+            "use_char": False,
+            "framing": "wide establishing view",
+            "action": "clear morning mist over the stone path",
+        })
+        put(spec_path, spec)
+        for bad_prompt in ("阴森诡异的柴门和惨白雾气。", "Wide shot of an eerie haunted courtyard in sickly green light."):
+            with self.subTest(bad_prompt=bad_prompt):
+                err = self.cli("image-job", expected=2, extra=(
+                    "--kind", "scene-master", "--shot", "set_garden_wide", "--prompt", bad_prompt,
+                ))
+                self.assertIn("eerie/horror imagery trigger", err["detail"])
+        ok_job = self.cli("image-job", extra=(
+            "--kind", "scene-master", "--shot", "set_garden_wide",
+            "--prompt", "Clear moonlit indigo mist over the mossy stone lane with a warm amber lantern by the wicket.",
+        ))
+        self.assertEqual(ok_job["status"], "ready")
+
+        # Blank white paper cues are hard-blocked; unwritten letter/paper props trigger a warning and auto-inject diegetic Xuan paper & ink brushwork in image-job.
+        spec["shots"][2]["storyboard"]["first"] = "案头摊着一张白纸和空白信纸。"
+        put(spec_path, spec)
+        self.assertIn("纸张/信件不得是白纸", self.cli("plan", expected=2)["detail"])
+        spec["shots"][2]["storyboard"]["first"] = "石桌边展开一封家书。"
+        put(spec_path, spec)
+        paper_warned = " | ".join(self.cli("plan")["continuity_warnings"])
+        self.assertIn("blank white paper", paper_warned)
+        spec["shots"][2]["storyboard"]["first"] = "石桌边展开一封微黄宣纸家书，纸面写满竖排小楷墨迹。"
+        put(spec_path, spec)
+        self.assertFalse(any("blank white paper" in w for w in self.cli("plan")["continuity_warnings"]))
+        blank_err = self.cli("image-job", expected=2, extra=(
+            "--kind", "scene-master", "--shot", "set_garden_wide",
+            "--prompt", "Close-up of a blank white letter paper resting on the stone bench.",
+        ))
+        self.assertIn("纸张/信件不得是白纸", blank_err["detail"])
+        letter_job = self.cli("image-job", extra=(
+            "--kind", "scene-master", "--shot", "set_garden_wide",
+            "--prompt", "Warm lamplight over an unfolded family letter resting beside the timber gate.",
+        ))
+        self.assertEqual(letter_job["status"], "ready")
+        self.assertIn("vertical columns of refined dark-ink Chinese brush handwriting", letter_job["prompt"])
 
     def test_legacy_folder_without_receipt_is_still_caught_by_dedup(self):
         put(self.delivery / "叶绍翁_游园不值_旧版/preprocess.json", {"author": "叶绍翁", "title": "游园不值"})

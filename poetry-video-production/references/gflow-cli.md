@@ -84,7 +84,12 @@ gflow capabilities          # print what this installed build can drive on flow.
 
 When a confirmed preprocessing package exists at `$POETRY_VIDEO_PREPROCESS_DIR/<author>_<poem_title>/`:
 - **Do NOT regenerate keyframes in production** for shots already supplied by `frames/<key>/first.png` and `last.png` (nor for the finale plate `refs/plates/<finale>/`).
-- **Stage read-only local copies before uploading to Flow:** Copy `frames/<key>/{first,last}.png` and `<package>/refs/plates/<finale>/{first,last}.png` into a local subfolder inside the production episode workspace (e.g. `<episode_dir>/preprocess_frames/`) rather than passing NAS UNC paths (`\\server\...`) or mapped network drives (`Z:\...`) directly to Chromium file upload inputs; never write back into `$POETRY_VIDEO_PREPROCESS_DIR`.
+- **IRON LAW — NEVER upload preprocessing thumbnails (`严禁使用预处理产物的缩略图去生产视频`):** Copy `frames/<key>/{first,last}.png` and `<package>/refs/plates/<finale>/{first,last}.png` **byte-identically (`1:1`, e.g. `shutil.copy2` — zero resizing, zero JPEG re-encoding, zero cropping from `分镜总览.jpg` / `qa/preprocess/*.jpg`, zero NAS `@eaDir/.../SYNOPHOTO_THUMB_*.jpg`, zero `covers/*.jpg`, and zero lettered `frames/<finale>/*.png`)** into a local subfolder inside the production episode workspace (e.g. `<episode_dir>/preprocess_frames/`) rather than passing NAS UNC paths (`\\server\...`) or mapped network drives (`Z:\...`) directly to Chromium file upload inputs; never write back into `$POETRY_VIDEO_PREPROCESS_DIR`.
+- **Mandatory pre-upload verification gate:** Before calling `gflow video i2v`, verify that every staged local file is a byte-identical native `1920×1080` PNG matching `handoff.json`:
+  ```bash
+  python scripts/check_consistency.py preprocess-frames <episode_dir>/preprocess_frames \
+    --preprocess-handoff <package>/qa/preprocess/handoff.json --manifest <manifest.json>
+  ```
 - Feed **both** `--initial-frame preprocess_frames/<key>_first.png --end-frame preprocess_frames/<key>_last.png` on locked-camera or matched-crop preprocessing shots (e.g. empty-lane character entrances, foot/hand actions, rack-focus, and clean crop pans/zooms). For identical-still ambient shots (`first.png == last.png`) or clean finale plates, pass `--initial-frame` only so `omni-1.2` maintains subtle living motion rather than freezing frames.
 
 ### Keyframes / Stills (0 Video Credits — Daily Image Quota Only, Scratch / Extra Shots Only)

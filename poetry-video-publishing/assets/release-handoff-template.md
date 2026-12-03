@@ -2,7 +2,7 @@
 
 ## 1. Release Bundle & Verification
 - **Episode Slug & Poem (`<author>_<poem_title>[_<subtitle>]`)**:
-- **Edition Released (`赏析版` [default] | `朗诵版` [only if explicitly requested]) & Version**:
+- **Edition and file version** — complete this section for each work. Bilibili defaults to both `赏析版` and `朗诵版`.
 - **16:9 Native Master Path & SHA-256** (`1920×1080`, native `30 fps` or `24 fps`, no 9:16 repackaging):
 - **Covers Selected (`cover_16x9_A` / `cover_16x9_B` + `cover_4x3_xiaohongshu.jpg` [4:3] + `cover_3x4_vertical.jpg` [3:4]) Paths & SHA-256**:
 - **Final Title (`<= 30` codepoints, edition clearly distinguished, zero studio names/4K claims)**:
@@ -30,6 +30,15 @@
 - **Xiaohongshu** (`16:9` landscape video + `4:3` cover `1440×1080`):
   - Combined handoff given (title + literary `#古诗词` body + paste-ready `16:9` master & `cover_4x3_xiaohongshu.jpg` directory/file paths): `yes / n/a`
   - Action taken: `ready for user submission` | `n/a`
+- **Bilibili (哔哩哔哩 / B站)** (standalone `视频投稿`)
+  - Record the following fields separately for each edition submitted in this release.
+  - Public title and matching master — `<title containing 赏析版 or 朗诵版>`, `<filename and SHA-256>`
+  - Duplicate check in submissions and drafts — `<result>`
+  - Landscape cover and crop preview — `<A or B, preview result>`
+  - Category, tags and chapter times used — `<values for this edition>`
+  - Rights and AI declaration — `<自制 or 转载>`, `<declaration selected>`
+  - Release timing — `immediate` | `<authorized date and time in Asia/Shanghai>`
+  - Action taken — `submitted, creator review pending` | `ready for user submission` | `uncertain` | `n/a`
 
 ## 3. Storage & Verified Archive Move (`待发布` → `已发布`)
 - **Pre-publish (`$POETRY_VIDEO_PUBLISH_DIR/<slug>/`) verified path**:
@@ -37,4 +46,4 @@
 - **Archive scope (`appreciation` | `recitation` | `all`) & pending editions still in `待发布`**:
 - **Post-confirmation (`$POETRY_VIDEO_ARCHIVE_DIR/<slug>/`) destination path & read-back SHA-256**:
 - **Published index updated (`$POETRY_VIDEO_ARCHIVE_DIR/已发布诗词索引.md` — 作者 + 诗词题目)**: `yes / pending`
-- **User-supplied work ID / URL (recorded ONLY when user supplies evidence)**:
+- **User-supplied work ID / URL (e.g. Bilibili BV号, recorded ONLY when user supplies evidence)**:

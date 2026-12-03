@@ -282,7 +282,7 @@ def main() -> int:
     char_sheet = cont.resolve_path(base, spec.get("char_sheet"))
     negative = spec.get(
         "negative_prompt",
-        "text, watermark, signature, logo, 2d flat cartoon, heavy dark shadows, neon teal orange, "
+        "floating UI text overlay, subtitles, captions, watermark, corner logo, 2d flat cartoon, heavy dark shadows, neon teal orange, "
         "greasy shiny plastic skin, photorealistic real human photography, deformed hands, extra limbs",
     )
 
@@ -378,8 +378,8 @@ def main() -> int:
                     boot_anchor,
                     "the channel's stylized 3D animated character sculpting benchmark - 3D RENDERING SHADER & PROPORTION "
                     "STYLE ONLY (UNRELATED PERSON - NEVER COPY THIS PERSON'S FACE, JAW, EYES, BROWS, NOSE, BEARD OR AGE): "
-                    "match ONLY its 5.5-6.4 head animated craft, simplified smooth 3D facial planes, noticeably enlarged "
-                    "expressive eyes with sculpted eyelids, grouped solid hair/beard locks and matte porcelain-clay "
+                    "match ONLY its 5.5-6.4 head animated craft, simplified smooth 3D facial planes, large open clearly rounded "
+                    "expressive animated eyes with sculpted eyelids and centered dark irises, grouped solid hair/beard locks and matte porcelain-clay "
                     "shading; sculpt a completely distinct, unrelated individual's face, bone structure, age, dynasty "
                     "garments, hairstyle, headwear and accessories",
                 ),
@@ -396,8 +396,8 @@ def main() -> int:
                 char_style_anchor,
                 "the channel's stylized 3D animated character sculpting benchmark - 3D RENDERING SHADER STYLE ONLY "
                 "(UNRELATED PERSON - NEVER COPY THIS PERSON'S FACE, JAW, EYES, BROWS, NOSE OR BEARD): match ONLY its "
-                "5.5-6.4 head animated craft, simplified smooth 3D facial planes, noticeably enlarged expressive eyes "
-                "with sculpted eyelids, grouped solid hair/beard locks and matte porcelain-clay shading; preserve 100% "
+                "5.5-6.4 head animated craft, simplified smooth 3D facial planes, large open clearly rounded expressive animated eyes "
+                "with sculpted eyelids and centered dark irises, grouped solid hair/beard locks and matte porcelain-clay shading; preserve 100% "
                 "of the depicted person's distinct face and costume from their character sheet",
             ))
             prompt_text = f"{cont.animated_character_prompt(prompt_text).rstrip('. ')}. {cont.roles_sentence([r for _, r in refs])}"
@@ -436,8 +436,13 @@ def main() -> int:
         t0 = time.time()
         seed = int(s.get("seed", 108200 + orig_index[s["key"]])) + args.seed_offset
         prompt, refs = plan(s)
-        issues = cont.footwear_issues(s["key"], prompt) + cont.character_style_issues(
-            s["key"], prompt, character=bool(s.get("use_char") or s.get("use_char_style_anchor")))
+        issues = (
+            cont.footwear_issues(s["key"], prompt)
+            + cont.character_style_issues(s["key"], prompt, character=bool(s.get("use_char") or s.get("use_char_style_anchor")))
+            + cont.eerie_imagery_issues(s["key"], prompt)
+            + cont.eye_style_issues(s["key"], prompt)
+            + cont.blank_paper_issues(s["key"], prompt)
+        )
         if issues:
             ap.error(issues[0])
         if args.dry_run:

@@ -37,7 +37,8 @@ TOKENS_PATH = SHARED_ROOT / "config" / "brand-tokens.json"
 sys.path.insert(0, str(SHARED_ROOT / "scripts"))
 from appreciation import check_production_appreciation, edition_segments
 from episode_standards import (BANNED_SCRIPT_GROUPS as BANNED_GROUPS, check_cover_copy, confirmed_cover_hashes,
-                               screen_script_text)
+                               is_os_metadata, screen_script_text, validate_production_frame,
+                               verify_preprocess_frames)
 
 
 def load_tokens() -> dict[str, Any]:
@@ -557,12 +558,12 @@ def _expand_images(items: list[str]) -> list[Path]:
     for item in items:
         p = Path(item)
         if p.is_dir():
-            found.extend(sorted(q for q in p.iterdir() if q.suffix.lower() in IMG_EXTS))
+            found.extend(sorted(q for q in p.iterdir() if q.is_file() and not is_os_metadata(q) and q.suffix.lower() in IMG_EXTS))
         elif p.is_file():
             found.append(p)
         else:
             parent = p.parent if str(p.parent) not in ("", ".") else Path(".")
-            found.extend(sorted(q for q in parent.glob(p.name) if q.suffix.lower() in IMG_EXTS))
+            found.extend(sorted(q for q in parent.glob(p.name) if q.is_file() and not is_os_metadata(q) and q.suffix.lower() in IMG_EXTS))
     seen: set[Path] = set()
     unique: list[Path] = []
     for p in found:
@@ -587,6 +588,19 @@ def cmd_keyframe_sheet(args: argparse.Namespace) -> int:
     if not imgs:
         print(json.dumps({"status": "error", "message": "No input images found"}, ensure_ascii=False))
         return 2
+
+    thumb_issues: list[str] = []
+    for p in imgs:
+        try:
+            validate_production_frame(p)
+        except (ValueError, OSError) as exc:
+            thumb_issues.append(str(exc))
+    if thumb_issues:
+        print(json.dumps({
+            "status": "failed",
+            "issues": thumb_issues,
+        }, ensure_ascii=False, indent=2))
+        return 1
 
     tw = int(args.tile_width)
     th = round(tw * 9 / 16)
@@ -755,6 +769,30 @@ def cmd_polyphone(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_preprocess_frames(args: argparse.Namespace) -> int:
+    required_keys: list[str] | None = None
+    finale_keys: list[str] = []
+    if args.manifest is not None:
+        if not args.manifest.is_file():
+            print(json.dumps({"status": "error", "message": f"Manifest not found: {args.manifest}"}, ensure_ascii=False))
+            return 2
+        manifest = json.loads(args.manifest.read_text(encoding="utf-8-sig"))
+        required_keys = [sh["keyframe"] for sh in manifest.get("shots", []) if sh.get("keyframe")]
+        finale_keys = [sh["keyframe"] for sh in manifest.get("shots", []) if sh.get("span") == "finale" and sh.get("keyframe")]
+    try:
+        report = verify_preprocess_frames(
+            args.inputs,
+            args.preprocess_handoff,
+            required_keys=required_keys,
+            finale_keys=finale_keys,
+        )
+    except (ValueError, OSError) as exc:
+        print(json.dumps({"status": "failed", "issues": [str(exc)]}, ensure_ascii=False, indent=2))
+        return 1
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["status"] == "passed" else 1
+
+
 def cmd_publish_kit(args: argparse.Namespace) -> int:
     from PIL import Image
 
@@ -918,12 +956,16 @@ def cmd_footwear(args: argparse.Namespace) -> int:
 
 
 def cmd_style_prompt(args: argparse.Namespace) -> int:
-    check = _cont().character_style_issues
+    cont = _cont()
     issues = []
     for filename in args.inputs:
         path = Path(filename)
         try:
-            issues.extend(check(str(path), path.read_text(encoding="utf-8-sig"), character=args.character))
+            text = path.read_text(encoding="utf-8-sig")
+            issues.extend(cont.character_style_issues(str(path), text, character=args.character))
+            issues.extend(cont.eerie_imagery_issues(str(path), text))
+            issues.extend(cont.eye_style_issues(str(path), text))
+            issues.extend(cont.blank_paper_issues(str(path), text))
         except (OSError, UnicodeError) as exc:
             issues.append(f"{path}: {exc}")
     print(json.dumps({"status": "failed" if issues else "passed", "issues": issues}, ensure_ascii=False, indent=2))
@@ -1270,11 +1312,20 @@ def main() -> int:
     p_pk.add_argument("--master-height", type=int, default=1080, help="Master vertical resolution for resolution-claim check (default 1080)")
     p_pk.set_defaults(func=cmd_publish_kit)
 
+    p_pf = sub.add_parser(
+        "preprocess-frames",
+        help="Verify staged/imported preprocessing frames are native 1920x1080 PNGs matching handoff.json (blocks all thumbnails)",
+    )
+    p_pf.add_argument("inputs", nargs="+", help="Staged directory, preprocessing package, or frame PNG files")
+    p_pf.add_argument("--preprocess-handoff", type=Path, required=True, help="Confirmed <package>/qa/preprocess/handoff.json")
+    p_pf.add_argument("--manifest", type=Path, default=None, help="Optional edition manifest; verifies every shot's start frame is present")
+    p_pf.set_defaults(func=cmd_preprocess_frames)
+
     p_fw = sub.add_parser("footwear", help="Check positive visual prompts for prohibited wooden footwear")
     p_fw.add_argument("inputs", nargs="+", help="UTF-8 prompt files used for image or animation generation")
     p_fw.set_defaults(func=cmd_footwear)
 
-    p_sp = sub.add_parser("style-prompt", help="Check positive visual prompts for realism / game-CG drift triggers")
+    p_sp = sub.add_parser("style-prompt", help="Check positive visual prompts for realism / game-CG drift, eerie / horror imagery, shifty-eye, and blank-paper triggers")
     p_sp.add_argument("inputs", nargs="+", help="UTF-8 prompt files used for character sheet or keyframe generation")
     p_sp.add_argument("--character", action="store_true", help="Also require character shape and matte shading cues")
     p_sp.set_defaults(func=cmd_style_prompt)

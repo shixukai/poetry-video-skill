@@ -9,6 +9,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 import continuity
 from build_publish_covers import checked_cover_reviews, cover_decision, cover_review_rows
 from character_style import character_anchor_for, is_female_character, pending_reading, require_endpoints
+from wardrobe import require_observations, shot_readings
 from episode_standards import fingerprint, hash_file as file_hash
 
 from finale_card import cached_layer, plate_path
@@ -182,6 +183,9 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
         elif shot.get("storyboard", {}).get("text_cue"):
             notes = shot["storyboard"]
             card_context = {"text_cue": notes["text_cue"], "visual_evidence": notes["visual_evidence"]}
+        if cues := shot_readings(bible, key):
+            card_context["wardrobe_readings"] = [{"quote": cue["quote"], "character": cue["character"],
+                                                  "expected": cue["shots"][key]} for cue in cues]
         groups["pairs"].append({
             "id": f"shot/{key}", "sig": fingerprint(shot_signatures[key], pixels),
             "left": (f"{key}  FIRST", files["first"]), "right": (f"{key}  LAST", files["last"]),
@@ -248,6 +252,8 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
                                   "result": prior.get("result", "pending"), "observation": prior.get("observation", "")})
                 if group == "pairs":
                     decisions[-1]["style_observation"] = prior.get("style_observation", "")
+                    if cues := row["context"].get("wardrobe_readings"):
+                        decisions[-1]["wardrobe_observations"] = prior.get("wardrobe_observations") or {c["quote"]: "" for c in cues}
                 if cast := row["context"].get("characters"):
                     decisions[-1]["character_style"] = prior.get("character_style") or {
                         side: {cid: pending_reading() for cid in cast} for side in ("first", "last")}
@@ -269,6 +275,7 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
         if cast := row["context"].get("characters"):
             require_endpoints(decision.get("character_style"), cast, row["id"])
         if row["id"].startswith("shot/"):
+            require_observations(decision, row["context"].get("wardrobe_readings", []), row["id"])
             style = decision.get("style_observation")
             require(isinstance(style, str) and style.strip(),
                     f"{row['id']}: compare both frames with the channel reference and record a visible match in style_observation")

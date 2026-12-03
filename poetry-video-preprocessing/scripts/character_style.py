@@ -8,6 +8,7 @@ from channel_storage import resolve_channel_anchors
 from character_reference import MIN_CHAR_ANCHOR_WIDTH, check_anchor_hygiene, read_identity_reference
 from episode_standards import BRAND, fingerprint, hash_file
 from preprocess import QA_DIR, now, read_json, require, write_json
+from wardrobe import require_observations, shot_readings, validate_wardrobe, worn_readings
 
 
 _CHAR_CFG = BRAND.get("character_consistency") or {}
@@ -33,7 +34,7 @@ def pending_reading(*, is_sheet=False, include_closer_to=False):
 def require_reading(reading, label, *, is_sheet=False, require_closer_to=False, pilot_wardrobe=False,
                     returning=False, legacy_sheet=False):
     require(isinstance(reading, dict) and reading.get("result") == "pass",
-            f"{label} needs a character style review. Check facial shapes, grouped hair and beard, and skin lighting. Rework realistic CG features.")
+            f"{label} needs a character style review. Check large open rounded eyes and relaxed brows (reject shifty/narrow eyes), facial shapes, grouped hair and beard, skin lighting, and theatrical costume richness. Rework realistic CG features.")
     notes = []
     for field in ("shape", "surface"):
         value = reading.get(field)
@@ -75,7 +76,7 @@ def require_reading(reading, label, *, is_sheet=False, require_closer_to=False, 
         wf_note = wf.strip().casefold().strip("。.!！") if isinstance(wf, str) else ""
         require(
             wf_note not in rubber_stamp,
-            f"{label}: record the visible wardrobe in wardrobe_fit. Check the primary ornament and its wearer-relative side, garment layers, trim or footwear according to the framing.",
+            f"{label}: record the visible wardrobe in wardrobe_fit. Check layered collars/linings, woven or embroidered trim, waist hardware/pendants, primary headwear/ornament and wearer-relative side, or footwear according to the framing; reject overly plain monochrome attire on non-labor roles.",
         )
         require(wf_note not in notes, f"{label}: describe wardrobe_fit separately from the facial and surface observations.")
 
@@ -130,8 +131,10 @@ def character_anchor_for(cid, spec_path, spec, bible, bible_path, default_anchor
     return default_anchor
 
 
-def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=False, confirm_note=""):
+def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=False, confirm_note="", wardrobe_project=None):
     spec, bible, bible_path = continuity.load_spec_and_bible(spec_path)
+    if wardrobe_project is not None and bible:
+        validate_wardrobe(episode, wardrobe_project, bible, {s["key"]: s for s in spec["shots"]})
     candidates = [shot for shot in spec["shots"] if continuity.uses_continuity(shot, bible) and shot.get("use_char")]
     require(bible or not any(s.get("use_char") for s in spec["shots"]), "Character shots require a continuity bible")
     # A cover-only portrait may be the named scene-lit pilot in a landscape film.
@@ -225,6 +228,16 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
     sample_sources = {key: identities[key].evidence() for key in sample_keys if key in identities}
     if sample_sources:
         signatures[f"sample/{sample}"] = fingerprint(signatures[f"sample/{sample}"], sample_sources)
+    garment_reviews = {f"sample/{sample}": shot_readings(bible, sample)}
+    for cid, state in sorted(cast):
+        key = f"sheet/{cid}/{state}"
+        cues = worn_readings(bible, cid, state)
+        garment_reviews[key] = cues
+        if cues:
+            signatures[key] = fingerprint(signatures[key], continuity.costume_for_state(bible, cid, state), cues)
+    wardrobe_signatures = {key: signatures[key] for key in sample_keys if garment_reviews[key]}
+    if wardrobe_signatures:
+        signatures[f"sample/{sample}"] = fingerprint(signatures[f"sample/{sample}"], wardrobe_signatures)
     pilot_sig = fingerprint(signatures)
     qa = episode / QA_DIR
     record = qa / "character_style.json"
@@ -276,6 +289,8 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
             reading.setdefault("closer_to", "")
             if not is_sheet and not legacy_confirmed:
                 reading.setdefault("wardrobe_fit", "")
+            if garment_reviews[key]:
+                reading.setdefault("wardrobe_observations", {cue["quote"]: "" for cue in garment_reviews[key]})
             rows[key] = {**reading, "image": str(path), "signature": signatures[key]}
         confirmed_sig = saved_doc.get("creator_confirmed_signature")
         confirmed_valid = confirmed_sig == pilot_sig
@@ -313,6 +328,7 @@ def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=Fa
         require_reading(row, key, is_sheet=is_sheet, require_closer_to=True,
                         pilot_wardrobe=not is_sheet and not legacy_confirmed, returning=key in identities,
                         legacy_sheet=legacy_sheet)
+        require_observations(row, garment_reviews[key], key)
         if is_sheet:
             ratios[key] = round(row["body_height_px"] / row["head_height_px"], 2)
 
