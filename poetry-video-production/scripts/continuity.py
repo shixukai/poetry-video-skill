@@ -31,7 +31,8 @@ CHAR_STYLE_PREFIX = (
     "Pixar / Light Chaser theatrical stylized 3D Guofeng animated feature film still, "
     "stylized 5.5-6.4 head animated proportions tailored to the character's age and build, "
     "simplified smooth sculpted 3D facial planes, "
-    "large open clearly rounded expressive animated eyes with thick sculpted eyelids, generous vertical eye opening, centered dark luminous irises, relaxed natural eyebrows and a frank warm dignified gaze, "
+    "large open clearly rounded expressive animated eyes with thick sculpted eyelids and generous vertical eye opening "
+    "(preserving round eye anatomy while allowing natural gaze shifts and subtle emotional brow and eyelid acting), "
     "hair grouped into broad sculpted masses, warm matte porcelain-clay skin with continuous soft 3D volume wrapping across the character's distinct sculpted facial structure"
 )
 # Locks are injected verbatim into LTX I2V prompts, so they must obey the I2V prompt discipline
@@ -618,8 +619,8 @@ def i2v_clause(shot: dict, bible: dict) -> str:
         if exit_pose:
             parts.append(f"By the end, {exit_pose}.")
         return " ".join(parts)
-    return (f"Everything stays exactly as in the first frame and consistent with the rest of the sequence - "
-            f"{continuity_clause(shot, bible)}.")
+    return (f"Retain the appearance of the setting, lighting, costumes and objects while executing the described "
+            f"physical action and framing progression - {continuity_clause(shot, bible)}.")
 
 
 def state_description(shot: dict, field: str) -> str:

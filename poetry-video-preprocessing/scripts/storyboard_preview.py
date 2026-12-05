@@ -12,7 +12,16 @@ import continuity
 from episode_standards import COVER_LAYOUTS, FRAME_SIDES, cover_filename, frame_file, hash_file
 from finale_card import plate_path
 from preprocess import QA_DIR, read_json, scene_master_file, write_text
-from storyboard import EDITION_NAMES, GENERATED_MARK, ROLE_NAMES, generated_path, shot_directions, shot_notes
+from storyboard import (
+    EDITION_NAMES,
+    GENERATED_MARK,
+    ROLE_NAMES,
+    generated_path,
+    shot_acting_arc,
+    shot_camera_note,
+    shot_directions,
+    shot_notes,
+)
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "assets" / "storyboard-preview.html"
 HEADER = "<!doctype html>" + GENERATED_MARK
@@ -117,8 +126,11 @@ def shot_html(images, bible, shot, row, position):
     pair = grid((images.figure(images.episode / frame_file(key, side), SIDES[side], alt=f"{title} · {SIDES[side]}")
                  for side in FRAME_SIDES), "pair")
     framing, first, action, last, cut = shot_directions(shot, row, position)
+    cam_note = shot_camera_note(shot)
+    acting_arc = shot_acting_arc(shot)
     cue = notes.get("text_cue")
-    fields = [("景别与构图", framing), ("起幅", first), ("动作", action), ("落幅", last),
+    fields = [("景别与构图", framing), ("运镜设计", cam_note), ("起幅", first), ("表演节拍", acting_arc),
+              ("动作", action), ("落幅", last),
               ("对应词句", cue if all(cue != words for _, words in row["script"]) else None),
               ("诗意落点", notes.get("visual_evidence")), ("由上一镜切入", cut)]
     details = "".join(f'<div class="shotline"><dt>{label}</dt><dd>{escape(value)}</dd></div>'

@@ -434,6 +434,10 @@ def load_plan(episode, check_files, *, config=None, legacy_clues=True):
         for w in report.get("warnings") or []:
             if w not in continuity_warnings:
                 continuity_warnings.append(w)
+    from storyboard import camera_diversity_warnings
+    for w in camera_diversity_warnings({k: shots[k] for k in used}, orders):
+        if w not in continuity_warnings:
+            continuity_warnings.append(w)
     width, height = config.get("size", MASTER_SIZE)
     require(all(type(n) is int and n > 0 for n in (width, height)) and width * 9 == height * 16,
             "Use a positive 16:9 delivery size")

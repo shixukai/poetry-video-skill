@@ -19,6 +19,7 @@ Subcommands:
                    After explicit interactive user confirmation, move an already-produced preprocessing package
                    from <POETRY_VIDEO_PREPROCESS_DIR>/<slug>/ to <POETRY_VIDEO_PREPROCESS_ARCHIVE_DIR>/<slug>/
                    (SMB-safe copy + full SHA-256 read-back verify + remove, preserving the package byte-identically).
+  audit            Read-only NAS channel-folder hygiene audit across 预处理/预处理归档/待评审/待发布/已发布 & 已发布诗词索引.md
   status           Show currently configured environment variables, published index status, and episode folders
   check-duplicate  Check 已发布诗词索引.md and 已发布/待发布/待评审 folders before creating new content
 """
@@ -91,10 +92,13 @@ def _produced_episode_locations(storage: dict[str, object], slug: str) -> list[s
         ep_dir = root / slug
         if not ep_dir.is_dir():
             continue
-        has_artifact = any(
-            p.is_file() and (p.suffix.lower() == ".mp4" or p.name in ("delivery_receipt.json", "archive_receipt.json"))
-            for p in ep_dir.iterdir()
-        )
+        try:
+            has_artifact = any(
+                p.is_file() and (p.suffix.lower() == ".mp4" or p.name in ("delivery_receipt.json", "archive_receipt.json"))
+                for p in ep_dir.iterdir()
+            )
+        except OSError:
+            continue
         if has_artifact:
             locations.append(key)
     arc_dir = storage.get("archive_dir")
@@ -220,6 +224,60 @@ def cmd_stage(args: argparse.Namespace) -> int:
                 ),
             }, ensure_ascii=False))
             return 2
+
+    rec_man = getattr(args, "recitation_manifest", None)
+    app_man = getattr(args, "appreciation_manifest", None)
+    if bool(rec_man) != bool(app_man):
+        print(json.dumps({
+            "status": "error",
+            "message": "Pass both --recitation-manifest and --appreciation-manifest together when checking dual-edition recitation sync.",
+        }, ensure_ascii=False))
+        return 2
+    if rec_man and app_man:
+        _scripts_dir = str(Path(__file__).resolve().parent)
+        if _scripts_dir not in sys.path:
+            sys.path.insert(0, _scripts_dir)
+        from dual_edition import check_dual_recitation
+
+        try:
+            sync_rep = check_dual_recitation(rec_man, app_man)
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
+            return 2
+        if sync_rep["status"] != "passed":
+            print(json.dumps({
+                "status": "error",
+                "message": "Dual-edition recitation sync check failed; update and rebuild both editions together.",
+                "issues": sync_rep["issues"],
+            }, ensure_ascii=False))
+            return 2
+
+    revision_notice: str | None = None
+    if prev_rec:
+        prev_hashes: dict[str, str] = {}
+        if prev_rec.get("master_file") and prev_rec.get("master_sha256"):
+            prev_hashes[prev_rec["master_file"]] = prev_rec["master_sha256"]
+        for entry in (prev_rec.get("extra_masters") or []):
+            if entry.get("file") and entry.get("sha256"):
+                prev_hashes[entry["file"]] = entry["sha256"]
+        incoming_hashes = {m.name: sha256_file(m) for m in masters}
+        rec_names = [n for n in prev_hashes if "朗诵版" in n and n in incoming_hashes]
+        app_names = [n for n in prev_hashes if "赏析版" in n and n in incoming_hashes]
+        if rec_names and app_names:
+            rec_changed = any(incoming_hashes[n] != prev_hashes[n] for n in rec_names)
+            app_changed = any(incoming_hashes[n] != prev_hashes[n] for n in app_names)
+            if rec_changed and not app_changed and not getattr(args, "allow_recitation_only_revision", False):
+                print(json.dumps({
+                    "status": "error",
+                    "message": (
+                        f"Recitation master {rec_names} changed since last stage while sister appreciation master {app_names} is unchanged. "
+                        "Any revision affecting the recitation portion must update, rebuild, and re-stage both editions together "
+                        "(or pass --allow-recitation-only-revision only for a strictly recitation-exclusive visual fix)."
+                    ),
+                }, ensure_ascii=False))
+                return 2
+            if app_changed and not rec_changed:
+                revision_notice = "Only 赏析版 changed since last stage; valid only if edits are confined to Act II narration."
 
     kit = Path(args.publish_kit_dir) if args.publish_kit_dir else dest_sub / "publish_kit"
     cover_hashes = {}
@@ -372,11 +430,14 @@ def cmd_stage(args: argparse.Namespace) -> int:
             if stale.is_file():
                 stale.unlink()
     (dest_sub / "delivery_receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps({
+    staged_payload = {
         "status": "staged",
         **receipt,
         "preprocess_archive_hint": _preprocess_archive_hint(args.slug),
-    }, ensure_ascii=False, indent=2))
+    }
+    if revision_notice:
+        staged_payload["revision_notice"] = revision_notice
+    print(json.dumps(staged_payload, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -438,67 +499,93 @@ def cmd_approve(args: argparse.Namespace) -> int:
             print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
             return 2
     pub_dir.mkdir(parents=True, exist_ok=True)
-    if dst_sub.exists():
-        if not args.force:
-            print(json.dumps({
-                "status": "error",
-                "message": f"Publish folder already exists: {dst_sub}. Re-run with --force only if replacing it is intended.",
-            }, ensure_ascii=False))
-            return 2
-        shutil.rmtree(dst_sub)
-
-    # SMB-safe move: copytree -> verify file list/sizes + master sha256 -> only then remove source
-    shutil.copytree(src_sub, dst_sub)
-
-    def _tree(d: Path) -> dict[str, int]:
-        return {p.relative_to(d).as_posix(): p.stat().st_size for p in d.rglob("*") if p.is_file()}
-
-    problems: list[str] = []
-    if _tree(src_sub) != _tree(dst_sub):
-        problems.append("file list or sizes differ after copy")
-    rec_p = dst_sub / "delivery_receipt.json"
-    if rec_p.is_file():
-        rec_chk = json.loads(rec_p.read_text(encoding="utf-8"))
-        if rec_chk.get("cover_sha256"):
-            try:
-                check_cover_copy(dst_sub / "publish_kit", rec_chk["cover_sha256"])
-            except (ValueError, OSError) as exc:
-                problems.append(str(exc))
-        m_name, m_sha = rec_chk.get("master_file"), rec_chk.get("master_sha256")
-        if m_name and m_sha:
-            m_path = dst_sub / m_name
-            if not m_path.is_file() or sha256_file(m_path) != m_sha:
-                problems.append(f"master sha256 mismatch for {m_name}")
-        for em in (rec_chk.get("extra_masters") or []):
-            en, es = em.get("file"), em.get("sha256")
-            if en and es:
-                ep = dst_sub / en
-                if not ep.is_file() or sha256_file(ep) != es:
-                    problems.append(f"extra master sha256 mismatch for {en}")
-    if problems:
-        shutil.rmtree(dst_sub, ignore_errors=True)
+    if dst_sub.exists() and not args.force:
         print(json.dumps({
             "status": "error",
-            "message": "Copy verification failed; source left untouched in review dir",
-            "problems": problems,
-        }, ensure_ascii=False, indent=2))
-        return 3
+            "message": f"Publish folder already exists: {dst_sub}. Re-run with --force only if replacing it is intended.",
+        }, ensure_ascii=False))
+        return 2
 
-    if rec_p.is_file():
-        rec = json.loads(rec_p.read_text(encoding="utf-8"))
-        rec["stage"] = "ready_to_publish"
-        rec["approved_at_utc"] = datetime.now(timezone.utc).isoformat()
-        rec["destination_dir"] = str(dst_sub)
-        rec_p.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+    def _tree(d: Path) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for p in d.rglob("*"):
+            if not p.is_file():
+                continue
+            if any(is_os_metadata(part) for part in (p, *p.relative_to(d).parents[:-1])):
+                continue
+            out[p.relative_to(d).as_posix()] = p.stat().st_size
+        return out
 
-    shutil.rmtree(src_sub)
-    print(json.dumps({
+    src_tree = _tree(src_sub)
+    # SMB-safe move: copytree into temp sibling -> verify file list/sizes + covers + master sha256 -> atomic expose -> remove source
+    with TemporaryDirectory(prefix=".approve-transfer-", dir=pub_dir) as tmp:
+        staged_dst = Path(tmp) / args.slug
+        shutil.copytree(src_sub, staged_dst)
+
+        problems: list[str] = []
+        if src_tree != _tree(staged_dst):
+            problems.append("file list or sizes differ after copy")
+        rec_p = staged_dst / "delivery_receipt.json"
+        if rec_p.is_file():
+            rec_chk = json.loads(rec_p.read_text(encoding="utf-8-sig"))
+            if rec_chk.get("cover_sha256"):
+                try:
+                    check_cover_copy(staged_dst / "publish_kit", rec_chk["cover_sha256"])
+                except (ValueError, OSError) as exc:
+                    problems.append(str(exc))
+            m_name, m_sha = rec_chk.get("master_file"), rec_chk.get("master_sha256")
+            if m_name and m_sha:
+                m_path = staged_dst / m_name
+                if not m_path.is_file() or sha256_file(m_path) != m_sha:
+                    problems.append(f"master sha256 mismatch for {m_name}")
+            for em in (rec_chk.get("extra_masters") or []):
+                en, es = em.get("file"), em.get("sha256")
+                if en and es:
+                    ep = staged_dst / en
+                    if not ep.is_file() or sha256_file(ep) != es:
+                        problems.append(f"extra master sha256 mismatch for {en}")
+        if problems:
+            print(json.dumps({
+                "status": "error",
+                "message": "Copy verification failed; source left untouched in review dir",
+                "problems": problems,
+            }, ensure_ascii=False, indent=2))
+            return 3
+
+        if rec_p.is_file():
+            rec = json.loads(rec_p.read_text(encoding="utf-8-sig"))
+            rec["stage"] = "ready_to_publish"
+            rec["approved_at_utc"] = datetime.now(timezone.utc).isoformat()
+            rec["destination_dir"] = str(dst_sub)
+            rec_p.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        if dst_sub.exists():
+            retired = Path(tmp) / ".replaced"
+            os.replace(dst_sub, retired)
+            try:
+                os.replace(staged_dst, dst_sub)
+            except OSError:
+                os.replace(retired, dst_sub)
+                raise
+        else:
+            os.replace(staged_dst, dst_sub)
+
+    cleanup_warning: str | None = None
+    try:
+        shutil.rmtree(src_sub)
+    except OSError as exc:
+        cleanup_warning = f"Verified copy succeeded in {dst_sub}, but could not remove source {src_sub}: {exc}"
+
+    payload: dict[str, object] = {
         "status": "approved_moved",
         "slug": args.slug,
         "from": str(src_sub),
         "to": str(dst_sub),
         "preprocess_archive_hint": _preprocess_archive_hint(args.slug),
-    }, ensure_ascii=False, indent=2))
+    }
+    if cleanup_warning:
+        payload["source_cleanup_warning"] = cleanup_warning
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -690,6 +777,108 @@ def cmd_archive_preprocess(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_audit(_args: argparse.Namespace) -> int:
+    """Read-only NAS channel-folder hygiene audit across all five episode queues and 已发布诗词索引.md."""
+    storage = resolve_storage()
+    pre_dir, pre_arc, rev_dir, pub_dir, arc_dir = (
+        storage[key] for key in ("preprocess_dir", "preprocess_archive_dir", "review_dir", "publish_dir", "archive_dir")
+    )
+    idx_path = (arc_dir / PUBLISHED_INDEX_FILENAME) if arc_dir is not None else None
+    idx_rows = _read_published_index(idx_path) if idx_path is not None else []
+    indexed_slugs = {row.get("slug", "") for row in idx_rows if row.get("slug")}
+
+    def _inspect_queue(root: Path | None, label: str) -> tuple[list[str], list[dict[str, str]], list[dict[str, str]], list[str]]:
+        slugs: list[str] = []
+        bad_dirs: list[dict[str, str]] = []
+        empty_indexed: list[dict[str, str]] = []
+        no_archive_rec: list[str] = []
+        if root is None or not root.is_dir():
+            return slugs, bad_dirs, empty_indexed, no_archive_rec
+        for sub in sorted(root.iterdir()):
+            if not sub.is_dir() or sub.name.startswith(".") or is_os_metadata(sub):
+                continue
+            slugs.append(sub.name)
+            try:
+                entries = [p for p in sub.iterdir() if not is_os_metadata(p)]
+            except OSError as exc:
+                bad_dirs.append({"queue": label, "slug": sub.name, "path": str(sub), "reason": f"unreadable: {exc}"})
+                continue
+            if not entries:
+                if label == "archive_dir" and sub.name in indexed_slugs:
+                    empty_indexed.append({"queue": label, "slug": sub.name, "path": str(sub), "reason": "empty_indexed_placeholder"})
+                else:
+                    bad_dirs.append({"queue": label, "slug": sub.name, "path": str(sub), "reason": "empty_directory"})
+                continue
+            if label == "archive_dir":
+                has_mp4 = any(p.is_file() and p.suffix.lower() == ".mp4" for p in entries)
+                if has_mp4 and not (sub / "archive_receipt.json").is_file():
+                    no_archive_rec.append(sub.name)
+        return slugs, bad_dirs, empty_indexed, no_archive_rec
+
+    pre_slugs = sorted(
+        p.name for p in pre_dir.iterdir() if p.is_dir() and not p.name.startswith(".") and not is_os_metadata(p)
+    ) if (pre_dir and pre_dir.is_dir()) else []
+    rev_slugs, rev_bad, _, _ = _inspect_queue(rev_dir, "review_dir")
+    pub_slugs, pub_bad, _, _ = _inspect_queue(pub_dir, "publish_dir")
+    arc_slugs, arc_bad, empty_archived_placeholders, missing_archive_receipt = _inspect_queue(arc_dir, "archive_dir")
+
+    unreadable_or_empty_dirs = rev_bad + pub_bad + arc_bad
+
+    # Cross-queue duplicate episodes across video delivery queues
+    queue_map: dict[str, list[str]] = {}
+    for label, names in (("review_dir", rev_slugs), ("publish_dir", pub_slugs), ("archive_dir", arc_slugs)):
+        for s in names:
+            queue_map.setdefault(s, []).append(label)
+    cross_queue_duplicates = [
+        {"slug": s, "queues": qs} for s, qs in sorted(queue_map.items()) if len(qs) > 1
+    ]
+
+    # Preprocessing packages still sitting in 预处理/ for published vs in-review episodes
+    arc_set = set(arc_slugs) | indexed_slugs
+    active_video_set = set(rev_slugs) | set(pub_slugs)
+    unarchived_preprocess_published = [s for s in pre_slugs if s in arc_set]
+    unarchived_preprocess_in_review = [s for s in pre_slugs if s not in arc_set and s in active_video_set]
+
+    # Published folders missing from 已发布诗词索引.md
+    missing_from_published_index: list[str] = []
+    for s in arc_slugs:
+        if s in indexed_slugs:
+            continue
+        a, t = _parse_slug_author_title(s)
+        matched = any(_match_poem(a, t, r.get("author", ""), r.get("poem_title", "")) in ("exact", "likely") for r in idx_rows)
+        if not matched:
+            missing_from_published_index.append(s)
+
+    needs_attention = bool(
+        unreadable_or_empty_dirs
+        or cross_queue_duplicates
+        or unarchived_preprocess_published
+        or missing_from_published_index
+    )
+    report = {
+        "status": "needs_attention" if needs_attention else "clean",
+        **status_paths(storage),
+        "counts": {
+            "preprocess_pending": len(pre_slugs),
+            "pending_review": len(rev_slugs),
+            "ready_to_publish": len(pub_slugs),
+            "archived_published": len(arc_slugs),
+            "published_index_rows": len(idx_rows),
+        },
+        "unreadable_or_empty_dirs": unreadable_or_empty_dirs,
+        "cross_queue_duplicates": cross_queue_duplicates,
+        "unarchived_preprocess_published": unarchived_preprocess_published,
+        "missing_from_published_index": missing_from_published_index,
+        "informational": {
+            "unarchived_preprocess_in_review": unarchived_preprocess_in_review,
+            "empty_archived_placeholders": empty_archived_placeholders,
+            "missing_archive_receipt": missing_archive_receipt,
+        },
+    }
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 1 if needs_attention else 0
+
+
 def cmd_status(_args: argparse.Namespace) -> int:
     storage = resolve_storage()
     pre_dir, pre_arc, rev_dir, pub_dir, arc_dir = (
@@ -816,6 +1005,12 @@ def main() -> int:
     p_st.add_argument("--preprocess-handoff", type=Path, help="Confirmed handoff (defaults to this slug's preprocessing package when available)")
     p_st.add_argument("--replace-masters", action="store_true",
                       help="Allow replacing the staged master set even if an earlier edition master is omitted (intentional removal only)")
+    p_st.add_argument("--recitation-manifest", type=Path, default=None,
+                      help="Optional recitation manifest; paired with --appreciation-manifest to verify dual-recitation sync")
+    p_st.add_argument("--appreciation-manifest", type=Path, default=None,
+                      help="Optional appreciation manifest; paired with --recitation-manifest to verify dual-recitation sync")
+    p_st.add_argument("--allow-recitation-only-revision", action="store_true",
+                      help="Allow re-staging a modified 朗诵版 master while 赏析版 is unchanged (strictly non-shared visual fix only)")
     p_st.set_defaults(func=cmd_stage)
 
     p_ap = sub.add_parser("approve", help="Move approved <slug>/ from $POETRY_VIDEO_REVIEW_DIR to $POETRY_VIDEO_PUBLISH_DIR")
@@ -836,6 +1031,9 @@ def main() -> int:
     p_pa.add_argument("--allow-unproduced", action="store_true",
                       help="Allow archiving even when <slug> is not yet present in 待评审/待发布/已发布 (explicit override only)")
     p_pa.set_defaults(func=cmd_archive_preprocess)
+
+    p_aud = sub.add_parser("audit", help="Read-only NAS channel-folder hygiene audit across all queues and 已发布诗词索引.md")
+    p_aud.set_defaults(func=cmd_audit)
 
     p_stat = sub.add_parser("status", help="Show env-configured delivery directories, index status, and episode queues")
     p_stat.set_defaults(func=cmd_status)

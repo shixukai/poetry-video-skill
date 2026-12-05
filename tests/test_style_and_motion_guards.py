@@ -839,6 +839,195 @@ class StyleAndMotionGuardTests(unittest.TestCase):
             self.assertEqual(rc2, 0, rep2)
             self.assertFalse(any("Bilibili" in w for w in rep2["warnings"]), rep2["warnings"])
 
+    def test_ltx2_end_image_and_camera_move_graph_and_prompt_lint(self):
+        from PIL import Image
+
+        models = {
+            "ckpt": "ltx-2.3-22b-distilled-1.1.safetensors",
+            "text_encoder": "gemma_3_12B_it_fp8_scaled.safetensors",
+            "upscaler": "ltx-2.3-spatial-upscaler-x2-1.1.safetensors",
+        }
+        # 1. With --end-image + --camera-move and upscale=True
+        g_up = ltx.build_ltx2_i2v_graph(
+            models, "first.png",
+            "Smooth slow dolly-in toward her eyes as she lowers the porcelain cup and exhales.",
+            length=185, fps=30.0, end_image_ref="last.png", end_strength=0.72, camera_move=True, upscale=True,
+        )
+        self.assertEqual(g_up["50"]["inputs"]["image"], "last.png")
+        self.assertEqual(g_up["53"]["class_type"], "LTXVAddGuide")
+        self.assertEqual(g_up["53"]["inputs"]["frame_idx"], -1)
+        self.assertAlmostEqual(g_up["53"]["inputs"]["strength"], 0.72)
+        self.assertEqual(g_up["54"]["class_type"], "LTXVCropGuides")
+        self.assertEqual(g_up["9"]["inputs"]["video_latent"], ["53", 2])
+        self.assertEqual(g_up["21"]["inputs"]["samples"], ["54", 2])
+        self.assertEqual(g_up["25"]["inputs"]["guider"], ["58", 0])
+        self.assertEqual(g_up["16"]["inputs"]["samples"], ["26", 0])
+        neg = g_up["4"]["inputs"]["text"].lower()
+        self.assertNotIn("camera drift", neg)
+        self.assertIn("camera shake", neg)
+        self.assertIn("texture boiling", neg)
+        self.assertNotIn("3d cgi", neg)
+
+        # 2. With --end-image and upscale=False
+        g_no_up = ltx.build_ltx2_i2v_graph(
+            models, "first.png", "Smooth rising crane glide over the autumn river.",
+            length=185, fps=30.0, end_image_ref="last.png", end_strength=0.78, upscale=False,
+        )
+        self.assertEqual(g_no_up["16"]["inputs"]["samples"], ["54", 2])
+        self.assertEqual(g_no_up["17"]["inputs"]["samples"], ["15", 1])
+        self.assertNotIn("58", g_no_up)
+        # Auto-detected camera move intent from "crane glide" drops "camera drift"
+        self.assertNotIn("camera drift", g_no_up["4"]["inputs"]["text"].lower())
+
+        # 3. Prompt lint catches over-dampening & locked-vs-camera-move conflict
+        over_damp = (
+            "Locked steady calm framing. He slowly, gently, softly lifts the cup steadily "
+            "while serene quiet mist drifts lazily and faintly."
+        )
+        warns_d = ltx.analyze_motion_prompt(over_damp, camera_move=False)
+        self.assertTrue(any("over_dampened_prompt" in w for w in warns_d), warns_d)
+        warns_c = ltx.analyze_motion_prompt("Static locked frame: smooth dolly-in toward his face.", camera_move=True)
+        self.assertTrue(any("conflicting_camera_prompt" in w for w in warns_c), warns_c)
+        warns_ok = ltx.analyze_motion_prompt(
+            "Smooth dolly-in toward his eyes. He lifts the lacquer cup toward his lips, hesitates as his "
+            "fingers tighten on the rim, then drops his gaze to the quivering wine reflection.",
+            camera_move=True,
+        )
+        self.assertEqual(warns_ok, [])
+
+        # 4. --end-image also enforces anti-thumbnail validation
+        with TemporaryDirectory() as td:
+            p1 = Path(td) / "first.png"
+            bad_end = Path(td) / "last_small.png"
+            Image.new("RGB", (1920, 1080), (40, 50, 60)).save(p1, format="PNG")
+            Image.new("RGB", (960, 540), (45, 55, 65)).save(bad_end, format="PNG")
+            r_bad = subprocess.run(
+                [
+                    sys.executable, "-B", "-X", "utf8", str(SCRIPTS / "gen_ltx2_i2v.py"),
+                    "--image", str(p1), "--end-image", str(bad_end),
+                    "--prompt", "Smooth dolly-in toward the gate.",
+                    "--output", str(Path(td) / "out.mp4"), "--print-prompt",
+                ],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertNotEqual(r_bad.returncode, 0)
+            self.assertIn("--end-image", r_bad.stderr)
+
+        # 5. Local <20 GB VRAM guard catches risky length/upscale combinations and stays quiet on Colab or safe drafts
+        self.assertEqual(ltx.analyze_local_vram_risk(is_remote=True, vram_gb=96.0, length=289, upscale=True), [])
+        self.assertEqual(ltx.analyze_local_vram_risk(is_remote=False, vram_gb=16.0, length=121, upscale=False), [])
+        self.assertEqual(ltx.analyze_local_vram_risk(is_remote=False, vram_gb=16.0, length=153, upscale=False), [])
+        w_len = ltx.analyze_local_vram_risk(is_remote=False, vram_gb=16.0, length=241, upscale=True)
+        self.assertTrue(any("local_vram_length_risk" in w for w in w_len), w_len)
+        self.assertTrue(any("local_vram_upscale_risk" in w for w in w_len), w_len)
+        w_up = ltx.analyze_local_vram_risk(is_remote=False, vram_gb=16.0, length=153, upscale=True)
+        self.assertFalse(any("local_vram_length_risk" in w for w in w_up), w_up)
+        self.assertTrue(any("local_vram_upscale_risk" in w for w in w_up), w_up)
+
+    def test_motion_gate_similarity_3x3_allows_smooth_zoom_and_warns_under_animated_or_endpoint_mismatch(self):
+        import numpy as np
+        import check_consistency as cc
+
+        tw, th = cc._MOTION_W // 3, cc._MOTION_H // 3
+        scale = 1920.0 / cc._MOTION_W
+        T = 60
+
+        # 1. Pure radial camera zoom/dolly-in (up to ~5px radial shift at outer tiles) -> ~0 non-rigid boiling
+        eps = 0.015 * np.sin(np.linspace(0, 6 * np.pi, T))
+        zoom_tiles = np.zeros((9, T, 2), dtype=np.float32)
+        for ty in range(3):
+            for tx in range(3):
+                idx = ty * 3 + tx
+                zoom_tiles[idx, :, 0] = 0.5 + (tx - 1) * tw * eps
+                zoom_tiles[idx, :, 1] = -0.3 + (ty - 1) * th * eps
+        bg_zoom = cc._bg_wobble_similarity_3x3(zoom_tiles, tw, th, scale)
+        self.assertLess(bg_zoom, 0.01)
+
+        # 2. True independent non-rigid diffusion boiling across tiles -> stays high (> 1.2 px)
+        rng = np.random.default_rng(42)
+        boil_tiles = rng.normal(0.0, 2.5 / scale, size=(9, T, 2)).astype(np.float32)
+        bg_boil = cc._bg_wobble_similarity_3x3(boil_tiles, tw, th, scale)
+        self.assertGreater(bg_boil, 1.5)
+
+        # 3. Expressive motion & endpoint reach warnings (non-blocking)
+        lim = cc._motion_limits({})
+        base = {
+            "fps": 30.0, "judder_hz": 5.0, "judder_prominence": 2.0, "active_judder_prominence": 2.0,
+            "cadence_amp": 0.05, "dup_frame_ratio": 0.0, "max_twos_run": 0, "max_hitch_px": 0.1,
+            "shake_rms_px": 0.05, "bg_wobble_rms_px": 0.1, "wobble_rms_px": 0.2,
+            "motion_1s_mad": 1.8, "endpoint_reach_mad": 24.5,
+        }
+        issues, warns = cc.evaluate_motion(base, lim, 30.0)
+        self.assertEqual(issues, [])
+        self.assertTrue(any("under_animated" in w for w in warns), warns)
+        self.assertTrue(any("endpoint_mismatch" in w for w in warns), warns)
+
+        healthy = {**base, "motion_1s_mad": 7.5, "endpoint_reach_mad": 9.2}
+        issues_ok, warns_ok = cc.evaluate_motion(healthy, lim, 30.0)
+        self.assertEqual(issues_ok, [])
+        self.assertEqual(warns_ok, [])
+
+    def test_expressive_acting_and_camera_diversity_and_endpoint_mad(self):
+        from PIL import Image
+
+        # 1. CHAR_STYLE_PREFIX locks rounded eye anatomy without forcing flat neutral gaze on every shot
+        self.assertIn("large open clearly rounded expressive animated eyes", cont.CHAR_STYLE_PREFIX)
+        self.assertNotIn("centered dark luminous irises", cont.CHAR_STYLE_PREFIX)
+        self.assertNotIn("relaxed natural eyebrows", cont.CHAR_STYLE_PREFIX)
+
+        # 2. i2v_clause fallback no longer freezes shots with "Everything stays exactly as in the first frame"
+        bible = {
+            "characters": {},
+            "items": {},
+            "scenes": {
+                "river": {"lock": "autumn riverbank with white reed plumes", "time_of_day": "night",
+                          "weather": "clear", "light": "warm lantern glow"}
+            },
+        }
+        clause = cont.i2v_clause({"key": "s01", "scene": "river", "use_char": False}, bible)
+        self.assertNotIn("Everything stays exactly as in the first frame", clause)
+        self.assertIn("framing progression", clause)
+
+        # 3. Preprocessing storyboard camera diversity warnings + rendering
+        sys.path.insert(0, str(REPO / "shared/scripts"))
+        sys.path.insert(0, str(REPO / "poetry-video-preprocessing/scripts"))
+        import frame_review as fr  # noqa: E402
+        import storyboard as sb  # noqa: E402
+
+        orders = {"recitation": [{"key": "s1"}, {"key": "s2"}, {"key": "s3"}, {"key": "fin"}]}
+        all_locked = {
+            "s1": {"key": "s1", "camera_move": "locked_still"},
+            "s2": {"key": "s2", "camera_move": "locked_still"},
+            "s3": {"key": "s3", "camera_move": "locked_still"},
+            "fin": {"key": "fin", "camera_move": "locked_still"},
+        }
+        cw = sb.camera_diversity_warnings(all_locked, orders)
+        self.assertTrue(any("camera_diversity" in w for w in cw), cw)
+
+        varied = {
+            "s1": {"key": "s1", "camera_move": "slow_dolly_in", "endpoint_delta_type": "camera_progression"},
+            "s2": {"key": "s2", "camera_move": "lateral_track", "endpoint_delta_type": "camera_progression"},
+            "s3": {"key": "s3", "camera_move": "locked_still", "endpoint_delta_type": "same_frame_acting"},
+            "fin": {"key": "fin", "camera_move": "locked_still", "endpoint_delta_type": "deliberate_hold"},
+        }
+        self.assertEqual(sb.camera_diversity_warnings(varied, orders), [])
+
+        bad_val = {"s1": {"key": "s1", "camera_move": "whip_spin", "endpoint_delta_type": "magic"}}
+        bw = sb.camera_diversity_warnings(bad_val, {"recitation": [{"key": "s1"}, {"key": "fin"}]})
+        self.assertTrue(any("unknown camera_move" in w for w in bw), bw)
+        self.assertTrue(any("unknown endpoint_delta_type" in w for w in bw), bw)
+
+        # 4. Endpoint MAD detects near-static pairs vs real visual progression
+        with TemporaryDirectory() as td:
+            a = Path(td) / "a.png"
+            b_same = Path(td) / "b_same.png"
+            b_diff = Path(td) / "b_diff.png"
+            Image.new("RGB", (320, 180), (60, 70, 80)).save(a, format="PNG")
+            Image.new("RGB", (320, 180), (62, 71, 81)).save(b_same, format="PNG")
+            Image.new("RGB", (320, 180), (140, 120, 100)).save(b_diff, format="PNG")
+            self.assertLess(fr._endpoint_mad(a, b_same), 6.0)
+            self.assertGreater(fr._endpoint_mad(a, b_diff), 20.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -80,6 +80,78 @@ def frame_line(episode, key, side, label, description):
     return line
 
 
+ALLOWED_CAMERA_MOVES = (
+    "slow_dolly_in",
+    "pull_back_reveal",
+    "lateral_track",
+    "crane_rise",
+    "crane_descend",
+    "tilt_follow",
+    "rack_focus",
+    "locked_still",
+)
+CAMERA_MOVE_LABELS = {
+    "slow_dolly_in": "缓推近",
+    "pull_back_reveal": "缓拉远",
+    "lateral_track": "平移跟拍",
+    "crane_rise": "缓升俯览",
+    "crane_descend": "缓降落幅",
+    "tilt_follow": "仰俯摇镜",
+    "rack_focus": "焦点转移",
+    "locked_still": "静置定镜",
+}
+ALLOWED_ENDPOINT_DELTA_TYPES = ("same_frame_acting", "camera_progression", "deliberate_hold")
+
+
+def camera_diversity_warnings(shots, orders):
+    """Warn if declared camera choreography collapses into an all-locked static slideshow."""
+    warnings = []
+    finale_keys = {order[-1]["key"] for order in orders.values() if order}
+    non_finale = [shots[k] for k in shots if k not in finale_keys and not shots[k].get("reference_only")]
+    declared = []
+    for shot in non_finale:
+        key = shot["key"]
+        cam = shot.get("camera_move")
+        if cam is not None and str(cam).strip():
+            cam_s = str(cam).strip()
+            if cam_s not in ALLOWED_CAMERA_MOVES:
+                warnings.append(f"shot/{key}: unknown camera_move {cam_s!r} (expected one of {', '.join(ALLOWED_CAMERA_MOVES)})")
+            else:
+                declared.append((key, cam_s))
+        delta_t = shot.get("endpoint_delta_type")
+        if delta_t is not None and str(delta_t).strip() and str(delta_t).strip() not in ALLOWED_ENDPOINT_DELTA_TYPES:
+            warnings.append(
+                f"shot/{key}: unknown endpoint_delta_type {delta_t!r} "
+                f"(expected one of {', '.join(ALLOWED_ENDPOINT_DELTA_TYPES)})"
+            )
+    if len(declared) >= 3:
+        locked = sum(1 for _, c in declared if c == "locked_still")
+        ratio = locked / len(declared)
+        if ratio > 0.5:
+            warnings.append(
+                f"camera_diversity: {locked}/{len(declared)} ({ratio:.0%}) playable non-finale shots are locked_still "
+                f"(> 50% ceiling); add motivated camera_move choices (slow_dolly_in, pull_back_reveal, lateral_track, "
+                f"crane_rise, tilt_follow, rack_focus) so the film does not read as a static slideshow"
+            )
+    return warnings
+
+
+def shot_camera_note(shot):
+    notes = shot_notes(shot)
+    text = str(notes.get("camera") or "").strip()
+    cam = str(shot.get("camera_move") or "").strip()
+    label = CAMERA_MOVE_LABELS.get(cam, cam)
+    if label and text:
+        return f"{label}（{cam}）· {text}" if label not in text else text
+    return text or (f"{label}（{cam}）" if cam else None)
+
+
+def shot_acting_arc(shot):
+    notes = shot_notes(shot)
+    text = str(notes.get("acting_arc") or "").strip()
+    return text or None
+
+
 def shot_directions(shot, row, position, *, legacy_opening=False):
     """Resolve the same framing, endpoints, action and transition for Markdown and HTML."""
     from continuity import state_description
@@ -200,11 +272,17 @@ def render_storyboard(episode, project, shots, orders, bible=None, *, legacy_ope
                 if notes.get("text_cue"):
                     lines.extend([f"- **词句与画面**　“{notes['text_cue']}”　{notes['visual_evidence']}", ""])
                 framing, first, action, last, reason = shot_directions(shot, row, position, legacy_opening=legacy_opening)
+                cam_note = shot_camera_note(shot)
+                acting_arc = shot_acting_arc(shot)
                 if framing:
                     lines.append(f"- **景别与机位**　{framing}")
+                if cam_note:
+                    lines.append(f"- **运镜设计**　{cam_note}")
                 if reason:
                     lines.append(f"- **切入理由**　{reason}")
                 lines.append(frame_line(episode, key, "first", "首帧", first))
+                if acting_arc:
+                    lines.append(f"- **表演节拍**　{acting_arc}")
                 if action:
                     lines.append(f"- **镜内动作**　{action}")
                 lines.extend([frame_line(episode, key, "last", "尾帧", last), ""])

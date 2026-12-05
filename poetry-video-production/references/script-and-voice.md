@@ -10,6 +10,7 @@ Every episode MUST synthesize **two distinct voice tracks** using the latest `sc
    - **Act I — Uninterrupted Full-Poem Opening Recitation (starting at `3.5 s`):** Before ANY narration begins, the **Baritone (`role: poem`)** recites **100% of the complete original poem / ci from start to finish** across `2–4` consecutive zero-loop beats, with synced vertical calligraphy blooming gracefully over distinct cinema shots tracing the piece's visual arc.
    - **Act II.** Allow a `1.3–1.6 s` Guqin breath after the last verse, then enter the narration. Use the [shared appreciation script and read-through](../../shared/references/appreciation-script.md) for the opening sentence, the interpretation of each passage and the return to the poem. During each discussion the upper-right `.pinned-verse` rail displays its exact source lines using `pin_only: true` in `verse_overlays`.
 - Recite every original character in order and display the complete poem on the closing card for `5.5–7.5 s`.
+- **Recitation-sync rule:** Any revision to a `role: poem` line, `tts_text`, clause pauses, `patch_wav`, or poem-beat structure must be applied to **both** `朗诵版` and `赏析版` voice plans and re-synthesized together (edits confined to `赏析版` Act II narration may stay single-edition).
 
 ## 2. Locked CCTV-1 Dual-Register & Dual-Soundstage Voice
 - **NEVER use the same tone, cadence, or acoustics for poetic recitation and literary appreciation!**
@@ -35,5 +36,5 @@ Every episode MUST synthesize **two distinct voice tracks** using the latest `sc
 
 ## 4. Polyphone & Clean Caption Hygiene
 - Always run `scripts/check_consistency.py polyphone <script.txt>` against `config/polyphone-glossary.json` before TTS. The annotated `<字|PINYIN>` output is for IndexTTS only; Qwen3-TTS receives clean text (use a segment's `tts_text` for homophone workarounds).
-- **Patch flow for a misread sentence:** render it with `scripts/synthesize_poetry_emo_voice.py` (IndexTTS-2.5, `spk_prompt` = the same dry anchor, job `"skip_polish": true`), set that file as the segment's `patch_wav` in the voice plan, and rerun `scripts/synthesize_cctv_dual_register.py` — the patch then receives the identical role DSP and timeline placement.
+- **Patch flow for a misread sentence:** render it with `scripts/synthesize_poetry_emo_voice.py` (IndexTTS-2.5, `spk_prompt` = the same dry anchor, job `"skip_polish": true`), set that file as the segment's `patch_wav` in the voice plan, and rerun `scripts/synthesize_cctv_dual_register.py` — the patch then receives the identical role DSP and timeline placement. When patching a `role: poem` segment, apply the identical `patch_wav` and re-synthesize **both** `朗诵版` and `赏析版` voice plans together.
 - Screen captions and `.srt` files MUST contain 100% clean Hanzi (zero `<...|...>` tags).

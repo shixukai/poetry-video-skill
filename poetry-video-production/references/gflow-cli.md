@@ -2,7 +2,7 @@
 
 Contents: [1. Install & Config](#1-install-config-location--environment-variables) · [2. Network & Proxy](#2-network--proxy-setup-mandatory-labsgoogle-rule) · [3. Auth](#3-authentication--interactive-sign-in-rules) · [4. Preflight](#4-read-only-preflight-checks-zero-credits) · [5. 16:9 CLI Flags & Preprocessing Import](#5-exact-cli-flags-for-169-poetry-episodes) · [6. Browser Visibility & WAF Discipline](#6-browser-visibility-waf-discipline--credit-safety)
 
-Verified against `gflow-cli v0.109.0` (`gflow` on `PATH`, Playwright `1.65.2`) as an **optional cloud alternative** to the primary Colab Pro+ GPU pipeline ([colab-cli.md](colab-cli.md)).
+Verified against `gflow-cli v0.114.0` (`gflow` on `PATH`, Playwright `1.65.3`) as an **optional cloud alternative** to the primary Colab Pro+ GPU pipeline ([colab-cli.md](colab-cli.md)).
 
 `gflow-cli` automates [Google Flow](https://flow.google.com) directly through the creator's own signed-in Google account session (Google AI Pro / Ultra Flow credits and daily image quotas) — no Gemini or Vertex AI API key is required. It is an unofficial browser-session tool subject to Google's Terms of Service and anti-automation WAF checks; treat Colab Pro+ full-precision (`LTX-2.3 22B BF16` / `Qwen-Image-2.1 BF16`) as primary and use `gflow-cli` only when explicitly chosen (Nano Banana stills, `omni-1.2` native `24 fps` clips; Veo models are not a supported production route).
 
@@ -92,7 +92,7 @@ When a confirmed preprocessing package exists at `$POETRY_VIDEO_PREPROCESS_DIR/<
   python scripts/check_consistency.py preprocess-frames <episode_dir>/preprocess_frames \
     --preprocess-handoff <package>/qa/preprocess/handoff.json --manifest <manifest.json>
   ```
-- Feed **both** `--initial-frame preprocess_frames/<key>_first.png --end-frame preprocess_frames/<key>_last.png` on locked-camera or matched-crop preprocessing shots (e.g. empty-lane character entrances, foot/hand actions, rack-focus, and clean crop pans/zooms). For identical-still ambient shots (`first.png == last.png`) or clean finale plates, pass `--initial-frame` only so `omni-1.2` maintains subtle living motion rather than freezing frames.
+- Feed **both** `--initial-frame preprocess_frames/<key>_first.png --end-frame preprocess_frames/<key>_last.png` on BOTH locked-camera acting shots AND smooth camera-progression pairs (`slow_dolly_in`, `pull_back_reveal`, `lateral_track`, `crane_rise`, `crane_descend`, `tilt_follow`, `rack_focus`) whenever both endpoints share the same continuous scene geography and lighting (keeping `--duration <= 10`). For identical-still ambient shots (`first.png == last.png`), clean finale plates, or steep perspective/angle jumps that cause a mid-clip reframe hitch, pass `--initial-frame` only so `omni-1.2` maintains organic living motion.
 
 ### Keyframes / Stills (0 Video Credits — Daily Image Quota Only, Scratch / Extra Shots Only)
 
@@ -116,13 +116,14 @@ gflow image i2i "<prompt>" --ref char_style_anchor.jpg --ref char_sheet_poet.jpg
 # Create one Flow project per episode (prints project_id)
 gflow project create --title "<episode_slug>" --json
 
-# Start-frame + end-frame I2V (locked-camera shots sharing the same background; omni-1.2 caps at 10 s with --end-frame, 15 s without; ~3 credits/s at 720p)
-gflow video i2v --initial-frame first.png --end-frame last.png "<positive physical motion>" \
+# Start-frame + end-frame I2V (same-frame acting OR smooth camera progression inside one continuous set; omni-1.2 caps at 10 s with --end-frame, 15 s without; ~3 credits/s at 720p)
+gflow video i2v --initial-frame first.png --end-frame last.png \
+  "In a single continuous shot, no scene cuts. Consider micro-detail, facial expression, gaze shift, and natural timing. Smooth slow dolly-in from the opening framing to the closing framing: [0-2s] <start posture and initiating micro-action>; [2-5s] <emotional beat: hesitation, breath, brow/gaze turn>; [5-8s] <settled closing pose matching the final frame with natural cloth/light lag>. Quiet natural ambient room sound only, no dialogue, no music." \
   --aspect 16:9 --model omni-1.2 --duration 8 --resolution 720p --browser-visibility headed \
   --project <project_id> --max-credits 50 --out-file raw_shot01.mp4 --json
 
-# Start-frame-only I2V (prefer for moving tracking/pan/tilt shots whose first & last stills have shifted backgrounds, avoiding mid-clip reframe hitches; supports --duration 3..15 on omni-1.2)
-gflow video i2v --initial-frame first.png "<positive physical motion>" \
+# Start-frame-only I2V (prefer for steep perspective shifts where --end-frame triggers a mid-clip reframe hitch, identical-still ambient shots, or >10s scenic glides; supports --duration 3..15 on omni-1.2)
+gflow video i2v --initial-frame first.png "<timecoded camera move + 3-beat physical acting prompt>" \
   --aspect 16:9 --model omni-1.2 --duration 8 --resolution 720p --browser-visibility headed \
   --project <project_id> --max-credits 50 --out-file raw_shot02.mp4 --json
 
@@ -139,7 +140,12 @@ gflow video upscale <media_id> --scale 1080p --browser-visibility headed --proje
   - Verified output at `--aspect 16:9 --resolution 720p --duration N`: **`1280×720`, `24.0 fps` (`24/1` CFR), `h264/yuv420p` (`I-B-B-B-P` `bframes=3` GOP), actual duration `N.032–N.037 s`, plus `1` synthesized ambient audio stream**, billed at **`3 credits/s`** (`18 credits` for `6 s`).
   - **Audio stripping & 1080p upscale:** Flow's synthesized ambient audio stream is automatically stripped (`-an`) and `1280×720` is Lanczos-upscaled to `1920×1080` during `stabilize_and_conform.py` (no manual pre-strip or `gflow video upscale` needed).
   - **Server-side `I-B-B-B-P` codec cadence vs. `check_consistency.py motion --fps 24`:** Flow's H.264 encoder allocates ~30–60× more bits to every 4th `P`-frame than to intermediate `B`-frames, producing a subtle `24/4 = 6.0 Hz` quantization refresh on static backgrounds; `check_consistency.py motion` verifies periodic judder on active moving pixels and estimates rigid camera motion via a 3×3 tile median so native `24 fps` Flow shots pass while real `24 -> 30` blending, pulldown, and global camera hitches still hard-fail.
-  - **Locked camera vs. tracking shots with `--end-frame`:** Pass `--end-frame` when `first.png` and `last.png` share the exact same locked camera background or are exact matched crops of one master scene (smoothly locks start-to-end choreography, including empty-start entrances and rack focus). On moving tracking shots whose `first.png` and `last.png` have shifted 3D perspective geometry, `--end-frame` can force a sudden mid-clip background jump/reframe (`velocity_hitch > 0.75 px` near clip midpoint); omit `--end-frame` on those shots and pass `--browser-visibility headed`.
+  - **`omni-1.2` expressive prompting & timecoded acting beats (anti-wallpaper rule):** Never wrap every shot in `"Very slow, serene, continuous poetic motion ... Steady locked composition"` — that boilerplate flattens both facial acting and camera motion. Use `omni-1.2`'s native strengths on every narrative shot:
+    1. Start with `"In a single continuous shot, no scene cuts. Consider micro-detail, facial expression, gaze shift, and natural timing."` (prevents `omni-1.2`'s default multi-cut auto-editing while unlocking subtle performance detail).
+    2. State ONE motivated camera move matching `first.png → last.png` (`Smooth slow dolly-in`, `Gentle pull-back widening`, `Steady lateral tracking glide`, `Smooth crane rise`, `Smooth rack focus`, or deliberate `Composed still framing` on `<= 50%` of shots).
+    3. Structure the acting across **3 explicit timecoded beats** (e.g. `[0-2s]` start state + initiating gesture, `[2-5s]` hesitation / breath / brow & gaze turn, `[5-8s]` settled end state + cloth/flame/water lag) using observable physical behavior instead of abstract mood adjectives, with at most 2 dampening adverbs (`slowly/gently/softly`).
+    4. End with `"Quiet natural ambient sound only, no dialogue, no music."`
+  - **Same-frame acting vs. camera progression with `--end-frame`:** Pass `--end-frame` for BOTH same-frame acting AND smooth camera progressions (`slow_dolly_in`, `pull_back_reveal`, `lateral_track`, `crane_rise`, `rack_focus`) whenever `first.png` and `last.png` live in the same continuous 3D space and lighting (keeping `--duration` tightly matched to the action, typically `5–8 s`, never `> 10 s`). Omit `--end-frame` only when endpoints jump across incompatible 3D perspective angles that trigger a mid-clip reframe hitch (`velocity_hitch > 0.75 px`), or on identical-still ambient/finale plates.
   - **Short-distance locomotion & `--end-frame` overshoot ("moonwalk") guard:** When animating a short walking entrance or physical gesture with both `--initial-frame` and `--end-frame`, if `--duration` significantly exceeds the natural travel time (for example, a 2–3 s walk stretched across a 6 s clip with a brisk prompt), the subject can reach and overshoot the target position mid-clip and then slide backward ("moonwalk") during the final seconds to hit `--end-frame`. Match clip duration closely to physical travel distance (or specify a calm lead-in beat plus slow continuous forward-only steps), and **always inspect a dense `5–6 fps` zoomed frame strip** across the full clip on every walking, footstep, or hand-contact shot before accepting it.
 
 ### Mandatory `poetry-video-production` Compatibility Check (Native `"fps": 24` End-to-End)

@@ -232,6 +232,7 @@
     },
     "motion_gate": {
       "command": "python poetry-video-production/scripts/check_consistency.py motion <clips>",
+      "camera_motion_model": "similarity_3x3",
       "limits": {
         "max_judder_prominence": 10.0,
         "min_judder_amp": 0.15,
@@ -242,8 +243,33 @@
         "warn_shake_rms_px": 0.35,
         "max_bg_wobble_rms_px": 1.2,
         "warn_bg_wobble_rms_px": 0.7,
-        "warn_wobble_rms_px": 1.2
+        "warn_wobble_rms_px": 1.2,
+        "warn_min_motion_1s_mad": 3.5,
+        "warn_endpoint_reach_mad": 18.0
       }
+    },
+    "camera_and_acting": {
+      "allowed_camera_moves": [
+        "slow_dolly_in",
+        "pull_back_reveal",
+        "lateral_track",
+        "crane_rise",
+        "crane_descend",
+        "tilt_follow",
+        "rack_focus",
+        "locked_still"
+      ],
+      "endpoint_delta_types": [
+        "same_frame_acting",
+        "camera_progression",
+        "deliberate_hold"
+      ],
+      "max_locked_still_ratio": 0.5,
+      "character_acting_target_s": [4.0, 7.0],
+      "character_acting_warn_s": 8.5,
+      "scenic_camera_move_target_s": [6.0, 10.0],
+      "min_endpoint_mad_warn": 6.0,
+      "max_dampening_adverbs_per_prompt": 2
     },
     "xfade_dissolve_s": 0.80,
     "codec": "h264",

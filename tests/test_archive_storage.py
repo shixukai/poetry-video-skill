@@ -141,6 +141,70 @@ class ArchiveStorageTests(unittest.TestCase):
         self.assertEqual(bad_ver["status"], "failed")
         self.assertTrue(any(cover_name in item and "sha256 mismatch" in item for item in bad_ver["issues"]), bad_ver["issues"])
 
+    def test_deliver_approve_atomic_and_nas_audit_flags_hygiene_anomalies(self):
+        # 1. Stage a review episode and approve it atomically to 待发布
+        rev_slug = "杜甫_春夜喜雨"
+        rev_ep = self.root / "待评审" / rev_slug
+        rev_ep.mkdir(parents=True)
+        m1 = f"{rev_slug}_赏析版_master.mp4"
+        m2 = f"{rev_slug}_朗诵版_master.mp4"
+        (rev_ep / m1).write_bytes(b"app-video")
+        (rev_ep / m2).write_bytes(b"rec-video")
+        pk = rev_ep / "publish_kit"
+        pk.mkdir()
+        (pk / "publish_copy.md").write_text("copy", encoding="utf-8")
+        cover_hashes = {}
+        for cname in ("cover_16x9_A.jpg", "cover_16x9_B.jpg", "cover_4x3_xiaohongshu.jpg", "cover_3x4_vertical.jpg"):
+            data = f"img-{cname}".encode()
+            (pk / cname).write_bytes(data)
+            cover_hashes[cname] = hashlib.sha256(data).hexdigest()
+        rec = {
+            "schema_version": 2,
+            "slug": rev_slug,
+            "stage": "pending_review",
+            "master_file": m1,
+            "master_sha256": hashlib.sha256(b"app-video").hexdigest(),
+            "extra_masters": [{"file": m2, "sha256": hashlib.sha256(b"rec-video").hexdigest()}],
+            "cover_sha256": cover_hashes,
+        }
+        (rev_ep / "delivery_receipt.json").write_text(json.dumps(rec), encoding="utf-8")
+
+        approved = self.cli("approve", "--slug", rev_slug, script=PRODUCER)
+        self.assertEqual(approved["status"], "approved_moved")
+        self.assertFalse(rev_ep.exists())
+        pub_ep = self.root / "待发布" / rev_slug
+        self.assertTrue((pub_ep / m1).is_file())
+        self.assertEqual(json.loads((pub_ep / "delivery_receipt.json").read_text(encoding="utf-8"))["stage"], "ready_to_publish")
+
+        # 2. Introduce NAS hygiene anomalies and verify `deliver_episode.py audit` catches all of them
+        (self.root / "待评审" / "残留空壳").mkdir(parents=True)
+        (self.root / "待评审" / rev_slug).mkdir(parents=True)  # cross-queue duplicate with 待发布
+        (self.root / "已发布" / "王维_鹿柴").mkdir(parents=True)
+        (self.root / "已发布" / "王维_鹿柴" / "王维_鹿柴_赏析版_master.mp4").write_bytes(b"pub")
+        (self.root / "预处理" / "王维_鹿柴").mkdir(parents=True)  # unarchived preprocess for published poem
+        (self.root / "预处理" / rev_slug).mkdir(parents=True)    # in-review/pending preprocess (informational only)
+
+        bad = self.cli("audit", script=PRODUCER, code=1)
+        self.assertEqual(bad["status"], "needs_attention")
+        self.assertTrue(any(d["slug"] == "残留空壳" for d in bad["unreadable_or_empty_dirs"]), bad)
+        self.assertTrue(any(d["slug"] == rev_slug for d in bad["cross_queue_duplicates"]), bad)
+        self.assertIn("王维_鹿柴", bad["unarchived_preprocess_published"])
+        self.assertIn("王维_鹿柴", bad["missing_from_published_index"])
+        self.assertIn(rev_slug, bad["informational"]["unarchived_preprocess_in_review"])
+        self.assertIn("王维_鹿柴", bad["informational"]["missing_archive_receipt"])
+
+        # 3. Clean up the anomalies and verify `audit` reports clean (exit 0)
+        (self.root / "待评审" / "残留空壳").rmdir()
+        (self.root / "待评审" / rev_slug).rmdir()
+        (self.root / "预处理" / "王维_鹿柴").rmdir()
+        self.cli("init-index", script=PUBLISHER)
+        clean = self.cli("audit", script=PRODUCER, code=0)
+        self.assertEqual(clean["status"], "clean")
+        self.assertEqual(clean["unreadable_or_empty_dirs"], [])
+        self.assertEqual(clean["cross_queue_duplicates"], [])
+        self.assertEqual(clean["unarchived_preprocess_published"], [])
+        self.assertEqual(clean["missing_from_published_index"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, ImageStat
 import continuity
 from build_publish_covers import checked_cover_reviews, cover_decision, cover_review_rows
 from character_style import character_anchor_for, is_female_character, pending_reading, require_endpoints
@@ -18,6 +18,15 @@ from finale_card import cached_layer, plate_path
 from finale_template import template_digest
 from preprocess import read_json, require, write_json
 from storyboard import STORYBOARD_NAME
+
+
+def _endpoint_mad(first_path, last_path, *, sample_size=(160, 90)):
+    """Lightweight grayscale MAD (0-255) between first and last endpoints to catch static pairs."""
+    with Image.open(first_path) as a, Image.open(last_path) as b:
+        ga = a.convert("L").resize(sample_size, Image.Resampling.BILINEAR)
+        gb = b.convert("L").resize(sample_size, Image.Resampling.BILINEAR)
+        diff = ImageChops.difference(ga, gb)
+        return float(ImageStat.Stat(diff).mean[0])
 
 
 def check_image(path, size):
@@ -189,11 +198,27 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
         if cues := shot_readings(bible, key):
             card_context["wardrobe_readings"] = [{"quote": cue["quote"], "character": cue["character"],
                                                   "expected": cue["shots"][key]} for cue in cues]
+        ep_mad = _endpoint_mad(files["first"], files["last"])
+        is_hold = bool(
+            (isinstance(hold_reason, str) and hold_reason.strip())
+            or str(shot.get("endpoint_delta_type") or "").strip().lower() == "deliberate_hold"
+            or key in cards
+        )
+        low_motion_warn = (not is_hold) and (ep_mad < 6.0)
+        ep_delta = {"mad": round(ep_mad, 2), "low_motion_warning": low_motion_warn}
+        if low_motion_warn:
+            ep_delta["note"] = (
+                "First/last endpoint delta is very subtle (MAD < 6.0); widen pose, gaze or framing progression "
+                "on last.png (or declare deliberate_hold/hold_reason) so I2V does not collapse into a breathing still."
+            )
         groups["pairs"].append({
             "id": f"shot/{key}", "sig": fingerprint(shot_signatures[key], pixels),
             "left": (f"{key}  FIRST", files["first"]), "right": (f"{key}  LAST", files["last"]),
             "context": {"scene": shot["scene"], "action": shot.get("action"), "entry": shot.get("entry_state", {}),
                         "exit": shot.get("exit_state", {}), "script": usage[key],
+                        "endpoint_delta": ep_delta,
+                        **({"camera_move": shot["camera_move"]} if shot.get("camera_move") else {}),
+                        **({"endpoint_delta_type": shot["endpoint_delta_type"]} if shot.get("endpoint_delta_type") else {}),
                         **({"characters": cast} if cast else {}), **card_context},
         })
     if command == "verify":

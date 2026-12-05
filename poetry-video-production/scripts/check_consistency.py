@@ -4,6 +4,7 @@
 Subcommands:
   script            Screen narration text for textbook clichés, exam-style jargon, AI tone, and banned phrases.
   appreciation      Check the finished voice plan against its close-reading notes and any approved storyboard.
+  dual-recitation   Verify recitation voice, overlays, shared clips, and timing match across 朗诵版 and 赏析版.
   polyphone         Audit & apply IndexTTS-2.5 <字|PINYIN> polyphone annotations from config/polyphone-glossary.json.
   style-prompt      Screen positive visual prompts for banned CG/2D/eerie/shifty-eye/blank-paper triggers.
   footwear          Screen positive visual prompts for prohibited wooden clogs/geta/teeth soles.
@@ -81,6 +82,19 @@ def cmd_appreciation(args: argparse.Namespace) -> int:
     print(json.dumps({"status": "passed", "matched_passages": sum(map(len, discussed.values()))},
                      ensure_ascii=False))
     return 0
+
+
+def cmd_dual_recitation(args: argparse.Namespace) -> int:
+    sys.path.insert(0, str(SKILL_ROOT / "scripts"))
+    from dual_edition import check_dual_recitation
+
+    try:
+        report = check_dual_recitation(args.recitation, args.appreciation)
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        print(json.dumps({"status": "failed", "detail": str(exc)}, ensure_ascii=False))
+        return 1
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["status"] == "passed" else 1
 
 
 def _run_json(cmd: list[str]) -> dict[str, Any]:
@@ -275,7 +289,43 @@ def _judder_spectrum(d, fps: float) -> tuple[float, float, float, float]:
     return cadence_cv, cadence_amp, 0.0, 0.0
 
 
-def measure_motion(path: Path, *, wobble: bool = True, max_seconds: float | None = None) -> dict[str, Any]:
+def _bg_wobble_similarity_3x3(tiles_a, tw: int, th: int, scale: float) -> float:
+    """Estimate scene-wide non-rigid background boiling after removing rigid translation + isotropic zoom.
+
+    Each 3x3 tile at grid index (ty, tx) moves under global translation (tx_m, ty_m) plus isotropic
+    radial camera zoom eps as:
+      pred_x = tx_m + (tx - 1) * tw * eps
+      pred_y = ty_m + (ty - 1) * th * eps
+    Estimating (tx_m, ty_m, eps) via spatial medians across opposing outer tile pairs keeps the
+    estimator immune to 1-3 moving foreground tiles AND prevents smooth dolly-in / pull-back / crane
+    zooms from false-failing as background_boiling, while true non-rigid diffusion warping still fails.
+    """
+    import numpy as np
+
+    grid = tiles_a.reshape(3, 3, -1, 2)  # (row, col, T, xy)
+    tx_m = np.median(tiles_a[:, :, 0], axis=0)  # (T,)
+    ty_m = np.median(tiles_a[:, :, 1], axis=0)  # (T,)
+    eps_x = (grid[:, 2, :, 0] - grid[:, 0, :, 0]) / max(1.0, 2.0 * tw)  # (3, T)
+    eps_y = (grid[2, :, :, 1] - grid[0, :, :, 1]) / max(1.0, 2.0 * th)  # (3, T)
+    eps = np.median(np.concatenate([eps_x, eps_y], axis=0), axis=0)  # (T,)
+    pred = np.empty_like(tiles_a)
+    for ty in range(3):
+        for tx in range(3):
+            idx = ty * 3 + tx
+            pred[idx, :, 0] = tx_m + (tx - 1) * tw * eps
+            pred[idx, :, 1] = ty_m + (ty - 1) * th * eps
+    resid = tiles_a - pred
+    tile_rms = np.sqrt((resid ** 2).sum(axis=2).mean(axis=1)) * scale
+    return float(np.median(tile_rms))
+
+
+def measure_motion(
+    path: Path,
+    *,
+    wobble: bool = True,
+    max_seconds: float | None = None,
+    target_last_frame: Path | None = None,
+) -> dict[str, Any]:
     """Objective temporal-quality probe for one shot (no cuts inside).
 
     cadence_cv / judder_*: periodic frame-difference beating caused by frame-rate conversion or
@@ -348,21 +398,33 @@ def measure_motion(path: Path, *, wobble: bool = True, max_seconds: float | None
     shake = float(np.sqrt((hf ** 2).sum(axis=1).mean()) * scale)
     hf_shake_p2p = float(np.hypot(np.ptp(hf[:, 0]), np.ptp(hf[:, 1])) * scale)
     drift_p2p = float(np.hypot(np.ptp(traj[:, 0]), np.ptp(traj[:, 1])) * scale)
+    stride_1s = max(1, int(round(fps)))
+    if n > stride_1s:
+        motion_1s_mad = float(np.abs(F[stride_1s:] - F[:-stride_1s]).mean())
+    else:
+        motion_1s_mad = float(np.abs(F[-1] - F[0]).mean())
+    endpoint_reach_mad = None
+    if target_last_frame is not None and Path(target_last_frame).is_file():
+        from PIL import Image
+        with Image.open(target_last_frame) as im:
+            tgt = np.asarray(im.convert("L").resize((_MOTION_W, _MOTION_H), Image.Resampling.BILINEAR), dtype=np.float32)
+        endpoint_reach_mad = float(np.abs(F[-1] - tgt).mean())
     wob = None
     bg_wob = None
+    cam_zoom_pct = None
     if wobble:
-        tiles = []
-        for s in tile_shifts_a:
-            tt = np.cumsum(s, axis=0)
-            tiles.append(tt - _gauss_smooth(tt, fps * 0.25))
+        cum_tiles = np.array([np.cumsum(s, axis=0) for s in tile_shifts_a])  # (9, T, 2)
+        cum_grid = cum_tiles.reshape(3, 3, -1, 2)
+        eps_x_c = (cum_grid[:, 2, -1, 0] - cum_grid[:, 0, -1, 0]) / max(1.0, 2.0 * tw)
+        eps_y_c = (cum_grid[2, :, -1, 1] - cum_grid[0, :, -1, 1]) / max(1.0, 2.0 * th)
+        cam_zoom_pct = float(np.median(np.concatenate([eps_x_c, eps_y_c])) * 100.0)
+        tiles = [tt - _gauss_smooth(tt, fps * 0.25) for tt in cum_tiles]
         tiles_a = np.array(tiles)
         resid = tiles_a - tiles_a.mean(axis=0, keepdims=True)
         wob = float(np.sqrt((resid ** 2).sum(axis=2).mean()) * scale)
-        # Spatial median of per-tile HF residuals relative to the global median trajectory:
-        # ignores 1-4 moving foreground tiles (hands, riders, birds) while catching scene-wide boiling.
-        rel_med = tiles_a - np.median(tiles_a, axis=0, keepdims=True)
-        tile_rms = np.sqrt((rel_med ** 2).sum(axis=2).mean(axis=1)) * scale
-        bg_wob = float(np.median(tile_rms))
+        # Similarity-calibrated spatial median across 3x3 tiles: immune to 1-3 moving foreground tiles
+        # AND smooth radial camera zoom/dolly-in/pull-back, while catching true non-rigid boiling.
+        bg_wob = _bg_wobble_similarity_3x3(tiles_a, tw, th, scale)
     return {
         "file": str(path),
         "fps": round(fps, 3),
@@ -381,6 +443,9 @@ def measure_motion(path: Path, *, wobble: bool = True, max_seconds: float | None
         "shake_rms_px": round(shake, 3),
         "hf_shake_p2p_px": round(hf_shake_p2p, 2),
         "drift_p2p_px": round(drift_p2p, 1),
+        "camera_zoom_delta_pct": None if cam_zoom_pct is None else round(cam_zoom_pct, 2),
+        "motion_1s_mad": round(motion_1s_mad, 2),
+        "endpoint_reach_mad": None if endpoint_reach_mad is None else round(endpoint_reach_mad, 2),
         "bg_wobble_rms_px": None if bg_wob is None else round(bg_wob, 3),
         "wobble_rms_px": None if wob is None else round(wob, 3),
     }
@@ -398,6 +463,8 @@ def _motion_limits(tokens: dict[str, Any]) -> dict[str, float]:
         "max_bg_wobble_rms_px": 1.2,
         "warn_bg_wobble_rms_px": 0.7,
         "warn_wobble_rms_px": 1.2,
+        "warn_min_motion_1s_mad": 3.5,
+        "warn_endpoint_reach_mad": 18.0,
     }
     lim.update(((tokens.get("video") or {}).get("motion_gate") or {}).get("limits") or {})
     return lim
@@ -470,6 +537,18 @@ def evaluate_motion(
             )
     if (not bg_failed) and m.get("wobble_rms_px") is not None and m["wobble_rms_px"] > lim["warn_wobble_rms_px"]:
         warnings.append(f"local_wobble:{m['wobble_rms_px']}px > {lim['warn_wobble_rms_px']}px (foreground motion or local boiling; inspect by eye)")
+    min_1s = float(lim.get("warn_min_motion_1s_mad", 3.5))
+    if m.get("motion_1s_mad") is not None and m["motion_1s_mad"] < min_1s:
+        warnings.append(
+            f"under_animated:motion_1s_mad={m['motion_1s_mad']} < {min_1s} "
+            "(very low motion — check whether this shot collapsed into a near-static breathing wallpaper; ignore on deliberate quiet holds/finales)"
+        )
+    max_ep_mad = float(lim.get("warn_endpoint_reach_mad", 18.0))
+    if m.get("endpoint_reach_mad") is not None and m["endpoint_reach_mad"] > max_ep_mad:
+        warnings.append(
+            f"endpoint_mismatch:final_frame_vs_last_png={m['endpoint_reach_mad']} > {max_ep_mad} "
+            "(clip ending diverges from approved last.png; inspect reach or re-roll with --end-image)"
+        )
     return issues, warnings
 
 
@@ -490,8 +569,12 @@ def cmd_motion(args: argparse.Namespace) -> int:
     allow_set = {Path(x).name.casefold() for x in (getattr(args, "allow_shake_files", None) or [])}
     results = []
     failed = 0
+    end_frame = getattr(args, "end_frame", None)
+    if end_frame is not None and len(files) > 1:
+        print(json.dumps({"status": "error", "message": "--end-frame applies to a single clip input"}, ensure_ascii=False))
+        return 2
     for f in files:
-        m = measure_motion(f, wobble=not args.no_wobble, max_seconds=args.max_seconds)
+        m = measure_motion(f, wobble=not args.no_wobble, max_seconds=args.max_seconds, target_last_frame=end_frame)
         allow_shake = bool(getattr(args, "allow_camera_shake", False)) or (f.name.casefold() in allow_set)
         issues, warnings = evaluate_motion(m, lim, expect_fps, allow_camera_shake=allow_shake)
         failed += bool(issues)
@@ -1296,6 +1379,7 @@ def main() -> int:
     p_mo.add_argument("--max-seconds", type=float, default=None, help="Analyze only the first N seconds")
     p_mo.add_argument("--allow-camera-shake", action="store_true", help="Demote severe global_shake/background_boiling to warnings (intentional dynamic tracking shots only)")
     p_mo.add_argument("--allow-shake-files", nargs="*", default=[], help="Basenames exempted from hard-fail on global_shake/background_boiling")
+    p_mo.add_argument("--end-frame", type=Path, default=None, help="Optional approved last.png for single-clip endpoint reach check")
     p_mo.set_defaults(func=cmd_motion)
 
     p_cs = sub.add_parser("contact-sheet", help="Build cross-episode visual comparison sheet from rendered videos")
@@ -1357,6 +1441,14 @@ def main() -> int:
     p_cc.add_argument("--spec", default=None, help="Keyframe spec: cuts into a shot with continuity_break are labelled, not flagged")
     p_cc.add_argument("--tile-width", type=int, default=760)
     p_cc.set_defaults(func=cmd_continuity_clips)
+
+    p_dr = sub.add_parser(
+        "dual-recitation",
+        help="Verify recitation voice, overlays, shared clips, and timing stay synchronized across 朗诵版 and 赏析版",
+    )
+    p_dr.add_argument("--recitation", type=Path, required=True, help="Recitation edition manifest (朗诵版)")
+    p_dr.add_argument("--appreciation", type=Path, required=True, help="Appreciation edition manifest (赏析版)")
+    p_dr.set_defaults(func=cmd_dual_recitation)
 
     args = parser.parse_args()
     return args.func(args)

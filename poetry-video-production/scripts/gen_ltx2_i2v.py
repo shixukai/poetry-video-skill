@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,71 @@ DEFAULT_NEGATIVE = (
     "stop motion, animated on twos, low framerate, choppy, stutter, frame skip, "
     "duplicate frames, repeated frame, pulldown, telecine"
 )
+# Camera-move negative omits "camera drift" so intentional dolly/glide/crane/tilt moves are not suppressed,
+# while still suppressing handheld jitter, sudden jump cuts, boiling, and low-framerate stutter.
+CAMERA_MOVE_NEGATIVE = DEFAULT_NEGATIVE.replace("camera drift, ", "")
+
+CAMERA_MOVE_PROMPT_RE = re.compile(
+    r"\b(?:dolly[- ]?(?:in|out|back)?|push[- ]?in|pull[- ]?back|crane[- ]?(?:rise|up|down|descend)?|"
+    r"lateral[- ]?(?:glide|track(?:ing)?)|tracking[- ]?(?:glide|shot|move)|tilt(?:s|ing)?[- ]?(?:up|down|upward|downward)?|"
+    r"rack[- ]?focus|panning|pans?\s+(?:left|right|across)|rising\s+glide|glid(?:e|es|ing)\s+(?:forward|backward|leftward|rightward|upward|downward))\b",
+    re.IGNORECASE,
+)
+DAMPENING_ADVERB_RE = re.compile(
+    r"\b(?:locked|steady|steadily|gentl\w*|soft\w*|calm\w*|slow\w*|subtle\w*|faint\w*|unhurried\w*|lazily|quietly|serene\w*)\b",
+    re.IGNORECASE,
+)
+LOCKED_FRAME_RE = re.compile(r"\b(?:static\s+locked\s+frame|locked\s+steady)\b", re.IGNORECASE)
+
+
+def has_camera_move_intent(prompt: str) -> bool:
+    return bool(CAMERA_MOVE_PROMPT_RE.search(prompt or ""))
+
+
+def analyze_motion_prompt(prompt: str, *, camera_move: bool = False) -> list[str]:
+    """Return non-blocking coaching warnings when a motion prompt over-dampens acting or contradicts camera_move."""
+    warnings: list[str] = []
+    text = prompt or ""
+    damp = DAMPENING_ADVERB_RE.findall(text)
+    if len(damp) >= 6:
+        warnings.append(
+            f"over_dampened_prompt: {len(damp)} slow/soft/locked adverbs ({', '.join(damp[:6])}...) "
+            "may collapse LTX-2.3 into a near-static breathing still; keep <= 2 dampening adverbs and describe crisp physical beats"
+        )
+    if (camera_move or has_camera_move_intent(text)) and LOCKED_FRAME_RE.search(text):
+        warnings.append(
+            "conflicting_camera_prompt: prompt combines 'Static locked frame'/'Locked steady' with camera movement; "
+            "remove the locked prefix so the planned camera move can execute"
+        )
+    return warnings
+
+
+def analyze_local_vram_risk(
+    *,
+    is_remote: bool,
+    vram_gb: float | None,
+    length: int,
+    upscale: bool,
+) -> list[str]:
+    """Return non-blocking warnings when a local <20 GB GPU job exceeds the safe short-test envelope."""
+    if is_remote:
+        return []
+    eff_vram = float(vram_gb) if vram_gb is not None else 16.0
+    if eff_vram >= 20.0:
+        return []
+    warnings: list[str] = []
+    if length > 153:
+        warnings.append(
+            f"local_vram_length_risk: --length {length} (~{length / 30.0:.1f}s @ 30fps) exceeds the safe "
+            f"<=153f (~5s) envelope on {eff_vram:.1f} GB local VRAM; use --local-draft (--length 121..153 "
+            "--no-upscale) for offline motion trials or --node colab for full hero clips"
+        )
+    if upscale and length > 121:
+        warnings.append(
+            f"local_vram_upscale_risk: 2x spatial latent upscaler at --length {length} on {eff_vram:.1f} GB "
+            "local VRAM risks OOM or heavy offload; pass --no-upscale or --local-draft for fast local tests"
+        )
+    return warnings
 
 
 def resolve_temporal_size(length: int, requested: int = 0, vram_gb: float = 80.0) -> int:
@@ -57,7 +123,7 @@ def build_ltx2_i2v_graph(
     image_ref: str,
     prompt: str,
     *,
-    negative: str = DEFAULT_NEGATIVE,
+    negative: str | None = None,
     width: int = 768,
     height: int = 448,
     length: int = 241,
@@ -66,6 +132,9 @@ def build_ltx2_i2v_graph(
     sampler_name: str | None = None,
     seed: int = 1082,
     strength: float = 0.95,
+    end_image_ref: str | None = None,
+    end_strength: float = 0.75,
+    camera_move: bool = False,
     img_compression: int = 18,
     temporal_size: int = 0,
     temporal_overlap: int = 24,
@@ -77,6 +146,8 @@ def build_ltx2_i2v_graph(
     upscaler = models["upscaler"]
     eff_cond_fps = float(cond_fps) if cond_fps and float(cond_fps) > 0 else float(fps)
     eff_sampler = sampler_name if sampler_name and sampler_name != "auto" else "euler"
+    eff_camera_move = bool(camera_move) or has_camera_move_intent(prompt)
+    eff_negative = negative if negative is not None else (CAMERA_MOVE_NEGATIVE if eff_camera_move else DEFAULT_NEGATIVE)
     graph: dict[str, Any] = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt}},
         "2": {
@@ -88,7 +159,7 @@ def build_ltx2_i2v_graph(
             },
         },
         "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": prompt}},
-        "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": negative}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": eff_negative}},
         "5": {"class_type": "LTXVConditioning", "inputs": {"positive": ["3", 0], "negative": ["4", 0], "frame_rate": eff_cond_fps}},
         "40": {"class_type": "LoadImage", "inputs": {"image": image_ref}},
         "41": {
@@ -124,14 +195,53 @@ def build_ltx2_i2v_graph(
         "15": {"class_type": "LTXVSeparateAVLatent", "inputs": {"av_latent": ["14", 1]}},
     }
 
-    decode_src = "15"
+    stage1_video_ref: list[Any] = ["15", 0]
+    stage2_guider_id = "10"
+    if end_image_ref:
+        graph.update({
+            "50": {"class_type": "LoadImage", "inputs": {"image": end_image_ref}},
+            "51": {
+                "class_type": "ImageScale",
+                "inputs": {"image": ["50", 0], "upscale_method": "lanczos", "width": width, "height": height, "crop": "center"},
+            },
+            "52": {"class_type": "LTXVPreprocess", "inputs": {"image": ["51", 0], "img_compression": int(img_compression)}},
+            "53": {
+                "class_type": "LTXVAddGuide",
+                "inputs": {
+                    "positive": ["5", 0],
+                    "negative": ["5", 1],
+                    "vae": ["1", 2],
+                    "latent": ["43", 0],
+                    "image": ["52", 0],
+                    "frame_idx": -1,
+                    "strength": float(end_strength),
+                },
+            },
+            "54": {
+                "class_type": "LTXVCropGuides",
+                "inputs": {"positive": ["53", 0], "negative": ["53", 1], "latent": ["15", 0]},
+            },
+        })
+        graph["9"]["inputs"]["video_latent"] = ["53", 2]
+        graph["10"]["inputs"]["positive"] = ["53", 0]
+        graph["10"]["inputs"]["negative"] = ["53", 1]
+        stage1_video_ref = ["54", 2]
+        if upscale:
+            graph["58"] = {
+                "class_type": "CFGGuider",
+                "inputs": {"model": ["1", 0], "positive": ["54", 0], "negative": ["54", 1], "cfg": 1.0},
+            }
+            stage2_guider_id = "58"
+
+    decode_video_ref = stage1_video_ref
+    decode_audio_ref: list[Any] = ["15", 1]
     if upscale:
         up_w, up_h = width * 2, height * 2
         graph.update({
             "20": {"class_type": "LatentUpscaleModelLoader", "inputs": {"model_name": upscaler}},
             "21": {
                 "class_type": "LTXVLatentUpsampler",
-                "inputs": {"samples": ["15", 0], "upscale_model": ["20", 0], "vae": ["1", 2]},
+                "inputs": {"samples": stage1_video_ref, "upscale_model": ["20", 0], "vae": ["1", 2]},
             },
             "44": {
                 "class_type": "ImageScale",
@@ -153,18 +263,19 @@ def build_ltx2_i2v_graph(
             "24": {"class_type": "ManualSigmas", "inputs": {"sigmas": "0.909375, 0.725, 0.421875, 0.0"}},
             "25": {
                 "class_type": "SamplerCustomAdvanced",
-                "inputs": {"noise": ["23", 0], "guider": ["10", 0], "sampler": ["11", 0], "sigmas": ["24", 0], "latent_image": ["22", 0]},
+                "inputs": {"noise": ["23", 0], "guider": [stage2_guider_id, 0], "sampler": ["11", 0], "sigmas": ["24", 0], "latent_image": ["22", 0]},
             },
             "26": {"class_type": "LTXVSeparateAVLatent", "inputs": {"av_latent": ["25", 1]}},
         })
-        decode_src = "26"
+        decode_video_ref = ["26", 0]
+        decode_audio_ref = ["26", 1]
 
     eff_temporal = resolve_temporal_size(length, temporal_size)
     graph.update({
         "16": {
             "class_type": "VAEDecodeTiled",
             "inputs": {
-                "samples": [decode_src, 0],
+                "samples": decode_video_ref,
                 "vae": ["1", 2],
                 "tile_size": 512,
                 "overlap": 64,
@@ -172,7 +283,7 @@ def build_ltx2_i2v_graph(
                 "temporal_overlap": int(temporal_overlap),
             },
         },
-        "17": {"class_type": "LTXVAudioVAEDecode", "inputs": {"samples": [decode_src, 1], "audio_vae": ["7", 0]}},
+        "17": {"class_type": "LTXVAudioVAEDecode", "inputs": {"samples": decode_audio_ref, "audio_vae": ["7", 0]}},
         "18": {"class_type": "CreateVideo", "inputs": {"images": ["16", 0], "fps": float(fps), "audio": ["17", 0]}},
         "19": {
             "class_type": "SaveVideo",
@@ -202,6 +313,9 @@ def resolve_ltx_i2v(
     strength: float,
     img_compression: int,
     upscale: bool,
+    end_image_ref: str | None = None,
+    end_strength: float = 0.75,
+    camera_move: bool = False,
 ) -> tuple[str, dict[str, Any], compute.ResolvedNode]:
     models_cfg = cfg.get("models") or {}
     candidates: list[tuple[str, str]] = []
@@ -230,6 +344,9 @@ def resolve_ltx_i2v(
                     fps=fps,
                     seed=seed,
                     strength=strength,
+                    end_image_ref=end_image_ref,
+                    end_strength=end_strength,
+                    camera_move=camera_move,
                     img_compression=img_compression,
                     upscale=upscale,
                     prefix="poetry/preflight",
@@ -239,10 +356,16 @@ def resolve_ltx_i2v(
         except Exception as exc:
             last_err = exc
             if requested_model == variant_id:
-                raise SystemExit(f"LTX model ({variant_id}) unavailable on node={node}: {exc}") from None
+                msg = f"LTX model ({variant_id}) unavailable on node={node}: {exc}"
+                if "serve_heavy.py" in msg and _aipipe_env:
+                    msg += f"  [run: python {Path(_aipipe_env) / 'scripts' / 'serve_heavy.py'}]"
+                raise SystemExit(msg) from None
             print(f"[ltx-i2v] {cfg_key} unavailable on node={node} ({exc}); trying next variant...", file=sys.stderr)
 
-    raise SystemExit(str(last_err or f"No LTX I2V model available for node={node}"))
+    err_msg = str(last_err or f"No LTX I2V model available for node={node}")
+    if "serve_heavy.py" in err_msg and _aipipe_env:
+        err_msg += f"  [run: python {Path(_aipipe_env) / 'scripts' / 'serve_heavy.py'}]"
+    raise SystemExit(err_msg)
 
 
 def normalize_1080p(src: Path, dst: Path, fps: int = 30) -> None:
@@ -269,9 +392,12 @@ def main() -> int:
                     help="Model family (default: auto selects LTX-2.3 22B BF16 on Colab, LTX-2 19B locally)")
     ap.add_argument("--width", type=int, default=0, help="Base width (0 = auto: 960 on Colab >=32GB, 768 locally)")
     ap.add_argument("--height", type=int, default=0, help="Base height (0 = auto: 544 on Colab >=32GB, 448 locally)")
-    ap.add_argument("--length", type=int, default=241,
-                    help="Frames, must be 8n+1 (default 241 = 8.03 s @ 30 fps). Size each shot with "
-                         "build_episode_master.py --manifest <m> --plan-clips")
+    ap.add_argument("--length", type=int, default=None,
+                    help="Frames, must be 8n+1 (default 241 = 8.03 s @ 30 fps, or 121 = 4.03 s with --local-draft). "
+                         "Size each shot with build_episode_master.py --manifest <m> --plan-clips")
+    ap.add_argument("--local-draft", action="store_true",
+                    help="Safe offline 16 GB local GPU trial preset: sets --node local, --model ltx2, --no-upscale, "
+                         "--cond-fps 25 (when --fps=30 and --cond-fps=0), and defaults --length to 121 (4.03 s)")
     ap.add_argument("--fps", type=float, default=30.0,
                     help="Output video fps; keep equal to the manifest master fps (30 default, or 24 when manifest sets fps=24) so no frame-rate conversion (judder) is needed")
     ap.add_argument("--cond-fps", type=float, default=0.0,
@@ -281,7 +407,15 @@ def main() -> int:
                     help="Sampler override (default: auto = deterministic euler to prevent ancestral camera shake, "
                          "background boiling, and velocity hitches; pass euler_ancestral only as an explicit opt-in)")
     ap.add_argument("--seed", type=int, default=1082)
-    ap.add_argument("--strength", type=float, default=0.95)
+    ap.add_argument("--strength", type=float, default=0.95,
+                    help="Start-frame conditioning strength (default 0.95; use 0.85-0.90 for wider acting or camera progression)")
+    ap.add_argument("--end-image", type=Path, default=None,
+                    help="Optional approved last.png endpoint guided via LTXVAddGuide(frame_idx=-1) + LTXVCropGuides "
+                         "(attach ONLY to single-part or final-part segments)")
+    ap.add_argument("--end-strength", type=float, default=0.75,
+                    help="End-frame LTXVAddGuide strength when --end-image is set (default 0.75; typical range 0.65-0.85)")
+    ap.add_argument("--camera-move", action="store_true",
+                    help="Drop 'camera drift' from the negative prompt so intentional dolly/glide/crane/tilt moves execute cleanly")
     ap.add_argument("--img-compression", type=int, default=18)
     ap.add_argument("--temporal-size", type=int, default=0,
                     help="VAEDecodeTiled temporal chunk size (0 = auto >= length for single-chunk decode with zero 56-frame seam hitches)")
@@ -303,6 +437,18 @@ def main() -> int:
                     help="Mark this shot as a closing-card shot requiring clean unlettered refs/plates/<finale>/*.png")
     ap.add_argument("--print-prompt", action="store_true", help="Print the final prompt and exit (no GPU work)")
     args = ap.parse_args()
+    if args.local_draft:
+        if args.colab_url:
+            ap.error("--local-draft cannot be combined with --colab-url")
+        args.node = "local"
+        args.model = "ltx2"
+        args.no_upscale = True
+        if args.length is None:
+            args.length = 121
+        if args.cond_fps == 0.0 and abs(args.fps - 30.0) <= 0.01:
+            args.cond_fps = 25.0
+    elif args.length is None:
+        args.length = 241
     if args.length < 9 or (args.length - 1) % 8 != 0:
         ap.error(f"--length must be 8n+1 (e.g. 241, 289, 313); got {args.length}")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -328,6 +474,9 @@ def main() -> int:
     )
     if issues:
         ap.error(issues[0])
+    prompt_warnings = analyze_motion_prompt(args.prompt, camera_move=args.camera_move)
+    for w in prompt_warnings:
+        print(f"[ltx-i2v] WARNING: {w}", file=sys.stderr)
     if not args.print_prompt or args.image.exists() or args.preprocess_handoff is not None:
         inferred_side = None if args.side == "auto" else args.side
         if inferred_side is None and args.image.stem.lower() in ("first", "last"):
@@ -342,6 +491,17 @@ def main() -> int:
             )
         except (ValueError, OSError) as exc:
             ap.error(str(exc))
+    if args.end_image is not None and (not args.print_prompt or args.end_image.exists() or args.preprocess_handoff is not None):
+        try:
+            validate_production_frame(
+                args.end_image,
+                handoff=args.preprocess_handoff,
+                shot_key=args.shot,
+                side="last",
+                is_finale=args.finale_plate,
+            )
+        except (ValueError, OSError) as exc:
+            ap.error(f"--end-image: {exc}")
     if args.print_prompt:
         print(args.prompt)
         return 0
@@ -410,6 +570,9 @@ def main() -> int:
             strength=args.strength,
             img_compression=args.img_compression,
             upscale=not args.no_upscale,
+            end_image_ref=("<uploaded_end>" if args.end_image is not None else None),
+            end_strength=args.end_strength,
+            camera_move=args.camera_move,
         )
 
     # Auto native-1080p base resolution on high-VRAM Colab GPUs (96GB G4 / 80GB H100 / A100)
@@ -421,10 +584,24 @@ def main() -> int:
     else:
         gen_w, gen_h = args.width, args.height
 
+    vram_warnings = analyze_local_vram_risk(
+        is_remote=bool(resolved.is_remote),
+        vram_gb=resolved.vram_total_gb,
+        length=args.length,
+        upscale=not args.no_upscale,
+    )
+    for vw in vram_warnings:
+        print(f"[ltx-i2v] WARNING: {vw}", file=sys.stderr)
+
     comfy = resolved.comfy
     up_meta = comfy.upload(args.image, subfolder="poetry", overwrite=True)
     sub = up_meta.get("subfolder") or ""
     up_ref = f"{sub}/{up_meta['name']}" if sub else up_meta["name"]
+    end_ref = None
+    if args.end_image is not None:
+        end_meta = comfy.upload(args.end_image, subfolder="poetry", overwrite=True)
+        esub = end_meta.get("subfolder") or ""
+        end_ref = f"{esub}/{end_meta['name']}" if esub else end_meta["name"]
 
     eff_temporal_size = resolve_temporal_size(
         args.length,
@@ -443,6 +620,9 @@ def main() -> int:
         sampler_name=args.sampler,
         seed=args.seed,
         strength=args.strength,
+        end_image_ref=end_ref,
+        end_strength=args.end_strength,
+        camera_move=args.camera_move,
         img_compression=args.img_compression,
         temporal_size=eff_temporal_size,
         temporal_overlap=args.temporal_overlap,
@@ -492,6 +672,12 @@ def main() -> int:
         "cond_fps": eff_cond_fps,
         "sampler": eff_sampler,
         "temporal_size": eff_temporal_size,
+        "end_image": str(args.end_image) if args.end_image is not None else None,
+        "end_strength": args.end_strength if args.end_image is not None else None,
+        "camera_move": bool(args.camera_move) or has_camera_move_intent(args.prompt),
+        "local_draft": bool(args.local_draft),
+        "prompt_warnings": prompt_warnings,
+        "vram_warnings": vram_warnings,
         "prompt": args.prompt,
     }, ensure_ascii=False))
     return 0

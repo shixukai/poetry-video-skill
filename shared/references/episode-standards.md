@@ -45,8 +45,25 @@ The configured channel folders are shared. Each has exactly one owning command. 
 | `POETRY_VIDEO_REVIEW_DIR` (`待评审`) | `poetry-video-production/scripts/deliver_episode.py stage` | Both masters, cut reviews and `publish_kit/` | When the episode is ready for review |
 | `POETRY_VIDEO_PUBLISH_DIR` (`待发布`) | `deliver_episode.py approve` (adds); `poetry-video-publishing/scripts/archive_episode.py archive` (removes archived editions) | The approved review package | Added after explicit sign-off; removed per edition after confirmed archival |
 | `POETRY_VIDEO_ARCHIVE_DIR` (`已发布`) | `poetry-video-publishing/scripts/archive_episode.py` | Confirmed editions and the published-poem index | After publication is confirmed |
+| `POETRY_VIDEO_ANCHOR_DIR` (`_channel_anchors`) / `POETRY_VIDEO_EXPORT_DIR` (`exports`) | Creator-maintained shared assets (read-only during episode runs) | Channel visual anchors (`anchors.json`) and channel-level avatars/banners | Updated only on explicit channel-branding changes |
 
-All work happens in local workspaces outside these folders. Both skills read channel folders freely, for duplicate checks and imports, but never change them outside the owning command.
+All work happens in local workspaces outside these folders. Both skills read channel folders freely, for duplicate checks and imports, but never change them outside the owning command. **Never drag, rename, or delete episode folders manually across NAS/SMB shares** — manual moves skip SHA-256 verification, omit `archive_receipt.json`, leave `已发布诗词索引.md` out of sync, and can leave unreadable empty SMB ghost folders behind.
+
+### Post-production delivery & two-stage native Q&A protocol
+
+Whenever an episode finishes rendering and packaging, never push files into NAS queues or archive preprocessing packages silently. Drive every NAS transition through the owning CLI commands behind a **two-stage native interactive Q&A gate** (use the runtime's native multiple-choice Q&A tool — `ask_question` / `request_user_input` — and fall back to concise numbered options only when no native Q&A tool exists):
+
+1. **Stage 1 — Post-build completion (after Step 6 masters + Step 7 `publish_kit/` pass locally):**
+   - Present the local master paths, QA metrics (separating measured checks from watched/listened checks), and clickable preview links.
+   - Ask via native Q&A before writing to NAS:
+     - **Video destination:** `(Recommended)` Stage to `待评审/<slug>/` for review (`deliver_episode.py stage`), promote directly to `待发布/<slug>/` when the creator has already reviewed the local renders (verified `stage` → `approve`), or keep in the local workspace only.
+     - **Preprocessing package (only if `预处理/<slug>/` is still active):** Keep in `预处理/` until final sign-off `(Recommended when staging to 待评审)` or archive immediately to `预处理归档/<slug>/` (`deliver_episode.py archive-preprocess --yes`, recommended when promoting straight to `待发布`).
+2. **Stage 2 — Sign-off or confirmed publication (unified move + archive check-in):**
+   - When the creator signs off on a `待评审/<slug>/` episode, confirms platform publication of a `待发布/<slug>/` episode, or at a natural follow-up moment when pending queue items exist, ask via native Q&A to confirm the verified transfer and archival together:
+     - **Review sign-off:** `(Recommended)` Move `待评审/<slug>/` → `待发布/<slug>/` (`deliver_episode.py approve`) and archive `预处理/<slug>/` → `预处理归档/<slug>/` (`deliver_episode.py archive-preprocess --yes`), move to `待发布/` only, or keep in `待评审/`.
+     - **Confirmed publication:** `(Recommended)` Archive confirmed edition(s) `待发布/<slug>/` → `已发布/<slug>/` and update `已发布诗词索引.md` (`archive_episode.py archive`), plus archive any still-pending `预处理/<slug>/` package; or keep in `待发布/`.
+
+Run `python poetry-video-production/scripts/deliver_episode.py audit` (alongside `preprocess.py audit`) at any time (read-only) to verify NAS directory hygiene across all five queues (`预处理`, `预处理归档`, `待评审`, `待发布`, `已发布`) and `已发布诗词索引.md`.
 
 `预处理` is the strictest folder: before and after delivery it holds only standard packages. Duplicate-check receipts, reservations, locks, previews and working files never go there. The deliverer assembles the package in a short-lived `.preprocess-transfer-*` sibling, verifies the copy and exposes it with one rename. A failed transfer leaves the folder as it was. `preprocess.py audit` lists everything in `预处理` that is not a valid standard package.
 

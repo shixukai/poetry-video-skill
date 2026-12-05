@@ -213,7 +213,24 @@ def prepare_image_job(
                 first_path = (episode / "refs" / "plates" / shot_key / "first.png"
                               if is_finale else episode / "frames" / shot_key / "first.png")
                 require(first_path.is_file(), f"Generate and inspect {first_path} before preparing the last frame")
-                refs.append((first_path.resolve(), "the approved opening frame of this exact shot - keep the same set, lighting, characters, costumes and props while advancing only the described motion"))
+                delta_type = str(shot.get("endpoint_delta_type") or "").strip().lower()
+                cam_move = str(shot.get("camera_move") or "").strip().lower()
+                is_cam_prog = (
+                    delta_type == "camera_progression"
+                    or (bool(cam_move) and cam_move != "locked_still" and delta_type not in ("same_frame_acting", "deliberate_hold"))
+                )
+                if is_cam_prog:
+                    first_role = (
+                        "the approved opening frame of this exact shot - preserve the exact same world, architecture, "
+                        "lighting, characters, costumes and props while smoothly advancing BOTH the described physical "
+                        f"action AND the planned framing/camera progression ({cam_move or 'camera_progression'}) to this ending composition"
+                    )
+                else:
+                    first_role = (
+                        "the approved opening frame of this exact shot - keep the same set, lighting, characters, "
+                        "costumes and props while advancing clearly to the described ending pose, gaze and expression"
+                    )
+                refs.append((first_path.resolve(), first_role))
             if prev_token:
                 prev_path = _resolve_prev_frame(episode, prev_token)
                 refs.append((prev_path.resolve(), f"the preceding approved frame ({prev_token}) - continue pose, props and screen direction"))
@@ -381,12 +398,18 @@ def prepare_image_job(
                 for cid, st in cast_states
             )
             lead = (
-                "Keep large open clearly rounded expressive animated eyes with centered irises and a frank gaze, "
-                "and preserve full theatrical period costume richness (layered collars and cuffs, luminous silk/damask "
-                "weave, embroidered or brocade borders, waist sash/pendants and coordinated headwear/ornaments) "
-                "wherever visible in the requested framing. "
+                "Keep large open clearly rounded expressive animated eyes (preserving rounded eye anatomy, never narrow "
+                "or shifty) while letting gaze direction, brow inclination and subtle facial expression faithfully "
+                "enact this shot's emotion and action, and preserve full theatrical period costume richness (layered "
+                "collars and cuffs, luminous silk/damask weave, embroidered or brocade borders, waist sash/pendants "
+                "and coordinated headwear/ornaments) wherever visible in the requested framing. "
                 if has_theatrical_cast
-                else "Keep large open clearly rounded expressive animated eyes with centered irises and follow these wardrobe details wherever visible in the requested framing. "
+                else (
+                    "Keep large open clearly rounded expressive animated eyes (preserving rounded eye anatomy, never "
+                    "narrow or shifty) while letting gaze direction, brow inclination and subtle facial expression "
+                    "faithfully enact this shot's emotion and action, and follow these wardrobe details wherever "
+                    "visible in the requested framing. "
+                )
             )
         body = body.rstrip(". ") + ". " + lead + " ".join(wardrobe)
     paper_context_parts = [body]

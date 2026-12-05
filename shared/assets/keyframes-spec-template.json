@@ -9,7 +9,8 @@
     "Continuity shots: scene (bible scene id), use_char, optional characters/char_state/scene_state, items (bible item ids visible in frame), framing, action (what happens - never re-describe locked objects), seed. The script composes the prompt and attaches style anchor + character sheet + approved scene master + object sheet.",
     "derive=true (coverage of the same set): the approved scene master becomes image_1 and is re-framed - strongest background/set lock. ref_shots: extra approved keyframes to match (e.g. reverse angle).",
     "Use a reference_only wide master to lock the geography for recurring empty inserts. Begin each edit with a separate played shot showing a figure in the setting. Adapt the example figure, landscape and motion to the opening verse. Use empty views as extra references on landscape inserts.",
-    "Optional entry_state and exit_state map stable fact keys to short visible English phrases. Track only the hand, object position, gaze or pose that matters across a cut. Copy the same phrase while a fact holds. entry_state supplies the keyframe's opening pose, and I2V also receives exit_state. An omitted fact stays on the scene ledger across inserts. Use a separate scene for a memory.",
+    "Optional entry_state and exit_state map stable fact keys to short visible English phrases. Track only the hand, object position, gaze or pose that matters across a cut, and give each shot a clear observable physical/emotional delta between entry and exit so I2V does not collapse into a breathing still. Copy the same phrase while a fact holds. entry_state supplies the keyframe's opening pose, and I2V also receives exit_state. An omitted fact stays on the scene ledger across inserts. Use a separate scene for a memory.",
+    "Camera choreography & performance fields per playable shot: camera_move (slow_dolly_in | pull_back_reveal | lateral_track | crane_rise | crane_descend | tilt_follow | rack_focus | locked_still; keep locked_still <= 50% of playable non-finale shots), endpoint_delta_type (same_frame_acting | camera_progression | deliberate_hold), and Chinese creator notes storyboard.camera (运镜方式与情绪动机) and storyboard.acting_arc (起势 -> 顿挫/转折 -> 落态的可见身体微动作，勿写抽象情绪词).",
     "continuity_break: give the reason for a change of char_state or scene_state. For a deliberate ellipsis in an action, also list the affected fact keys in reset_facts, e.g. [\"cup_pose\"]. A change of weather alone preserves the last known pose.",
     "continuity=false + prompt: bootstrap shots (character sheet, object sheet) that ignore the bible. Order: style anchor -> approved character and object sheets -> --masters-only (approve) -> --coverage-only.",
     "use_char=true shots also attach the character sheet; scenic shots must set use_char=false.",
@@ -47,13 +48,17 @@
       "characters": ["poet"],
       "derive": false,
       "framing": "three-quarter view of the poet on the near stone path, a pale ridge rising through layers of mist behind him",
+      "camera_move": "slow_dolly_in",
+      "endpoint_delta_type": "camera_progression",
       "entry_state": {"poet_gaze": "the poet looks toward the mist on the ridge"},
       "exit_state": {"poet_gaze": "the poet looks down at the path"},
       "action": "rain dimples a puddle at his feet and he glances down to choose his next step",
       "storyboard": {
+        "camera": "缓推近：从中景平稳推向旅人侧脸与脚边积水，把远山收作虚景，收紧独行微顿的心绪。",
+        "acting_arc": "起势：停步抬眼望雾脊 → 顿挫：雨点破水，握伞指节轻收、肩线微沉 → 落态：垂眸落向脚边湿滑石阶。",
         "first": "近处石径上，旅人侧身望向雾中露出的山脊，脚边一小汪水映着天光。",
         "action": "雨点在水面打出一圈纹，他垂眼，看向下一块可落脚的石头。",
-        "last": "他的目光停在水边的石径上。"
+        "last": "镜头推至中近景，他垂眸停在脚边湿石上，微沉的肩线与伞沿滴水清晰可辨。"
       },
       "seed": 108201
     },
@@ -99,6 +104,8 @@
       "scene_state": "<state_id e.g. clearing>",
       "use_char": false,
       "framing": "serene wide horizon, calm open sky, steady composition",
+      "camera_move": "crane_rise",
+      "endpoint_delta_type": "deliberate_hold",
       "action": "<the closing image of the poem inside the same set>",
       "seed": 108299
     }

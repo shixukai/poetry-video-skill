@@ -1260,7 +1260,9 @@ def main() -> int:
         # Pre-animation sizing: every clip is generated natively at master_fps (30 or 24) and long enough to play once.
         targets = shot_target_durs(manifest, shot_spans)
         tokens = json.loads((SKILL_ROOT.parent / "shared" / "config" / "brand-tokens.json").read_text(encoding="utf-8"))
-        max_frames = int((tokens.get("video") or {}).get("ltx2_max_frames", 321))
+        video_tok = tokens.get("video") or {}
+        max_frames = int(video_tok.get("ltx2_max_frames", 321))
+        acting_warn_s = float((video_tok.get("camera_and_acting") or {}).get("character_acting_warn_s", 8.5))
         plan = []
         for idx, (sh, (st_t, en_t), need) in enumerate(zip(shots, shot_spans, targets), 1):
             frames = ltx_frames_for(need, master_fps)
@@ -1272,6 +1274,7 @@ def main() -> int:
                 "ltx_length": frames,
                 "ltx_seconds": round(frames / float(master_fps), 3),
                 "too_long": frames > max_frames,
+                "acting_beat_long": (sh.get("span") != "finale") and (need > acting_warn_s),
             }
             if master_fps == 24:
                 entry["gflow_duration_s"] = max(3, int(-(-need // 1)))
@@ -1289,9 +1292,9 @@ def main() -> int:
             "max_frames": max_frames,
             "total_dur_s": total_dur,
             "note": (
-                "gflow video i2v --model omni-1.2 --aspect 16:9 --duration <gflow_duration_s> (<=10s with --end-frame, <=15s without; >15s use video extend)"
+                "gflow video i2v --model omni-1.2 --aspect 16:9 --duration <gflow_duration_s> (<=10s with --end-frame; prefer 4-7s character acting / 6-10s camera glide; split acting_beat_long/too_long beats into complementary coverage cuts instead of 15-25s stretches)"
                 if master_fps == 24
-                else f"gen_ltx2_i2v.py --fps {master_fps} --length <ltx_length>; too_long=true -> split the beat (camera-scale cut or last-frame continuation)"
+                else f"gen_ltx2_i2v.py --fps {master_fps} --length <ltx_length> [--end-image last.png] [--camera-move]; prefer 4-7s character acting / 6-10s scenic glides; acting_beat_long/too_long -> split beat into complementary camera-scale/reaction cuts (attach --end-image ONLY on the final part if continuing)"
             ),
             "shots": plan,
         }, ensure_ascii=False, indent=2))
