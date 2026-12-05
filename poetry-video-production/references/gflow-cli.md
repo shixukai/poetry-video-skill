@@ -1,8 +1,10 @@
 # Google Flow CLI (`gflow-cli`) Operations & Error-Prevention Guide
 
-Verified against `gflow-cli v0.109.0` (`gflow` on `PATH`, Playwright `1.65.2`) as an **optional cloud alternative** to the primary Colab Pro+ GPU pipeline (`colab-cli.md`).
+Contents: [1. Install & Config](#1-install-config-location--environment-variables) · [2. Network & Proxy](#2-network--proxy-setup-mandatory-labsgoogle-rule) · [3. Auth](#3-authentication--interactive-sign-in-rules) · [4. Preflight](#4-read-only-preflight-checks-zero-credits) · [5. 16:9 CLI Flags & Preprocessing Import](#5-exact-cli-flags-for-169-poetry-episodes) · [6. Browser Visibility & WAF Discipline](#6-browser-visibility-waf-discipline--credit-safety)
 
-`gflow-cli` automates [Google Flow](https://flow.google.com) directly through the creator's own signed-in Google account session (Google AI Pro / Ultra Flow credits and daily image quotas) — **no Gemini or Vertex AI API key is required**. It is an unofficial browser-session tool subject to Google's Terms of Service and anti-automation WAF checks; treat Colab Pro+ full-precision (`LTX-2.3 22B BF16` / `Qwen-Image-2.1 BF16`) as primary and use `gflow-cli` only when explicitly chosen for Nano Banana keyframes or Veo/Omni clips.
+Verified against `gflow-cli v0.109.0` (`gflow` on `PATH`, Playwright `1.65.2`) as an **optional cloud alternative** to the primary Colab Pro+ GPU pipeline ([colab-cli.md](colab-cli.md)).
+
+`gflow-cli` automates [Google Flow](https://flow.google.com) directly through the creator's own signed-in Google account session (Google AI Pro / Ultra Flow credits and daily image quotas) — no Gemini or Vertex AI API key is required. It is an unofficial browser-session tool subject to Google's Terms of Service and anti-automation WAF checks; treat Colab Pro+ full-precision (`LTX-2.3 22B BF16` / `Qwen-Image-2.1 BF16`) as primary and use `gflow-cli` only when explicitly chosen (Nano Banana stills, `omni-1.2` native `24 fps` clips; Veo models are not a supported production route).
 
 ---
 
@@ -61,13 +63,13 @@ Run these before submitting any paid video generation:
 ```bash
 gflow auth                  # list saved profiles and default marker
 gflow auth status           # verify active Flow session against Google
-gflow credits user          # read Veo video credit balance (0 credits spent)
+gflow credits user          # read Flow video credit balance (0 credits spent)
 gflow doctor                # full health check (exit 0 = Overall: ok; exit 33 = issues found)
 gflow models list           # print exact aliases, ref caps, durations, and retirement dates
 gflow capabilities          # print what this installed build can drive on flow.google.com
 ```
 
-- **Model retirement check:** Check the `retires on` column in `gflow models list` before pinning models (`omni-flash`, `veo-fast`, and `veo-quality` retire `2026-12-05`; prefer `omni-1.2` / `veo-lite` for video and `nano2` / `nano-pro` for images).
+- **Model retirement check:** Check the `retires on` column in `gflow models list` before pinning models; prefer `omni-1.2` for video and `nano2` / `nano-pro` for images.
 
 ---
 
@@ -83,9 +85,9 @@ gflow capabilities          # print what this installed build can drive on flow.
 ### Importing Confirmed Preprocessing Packages (Skip Keyframe Regeneration)
 
 When a confirmed preprocessing package exists at `$POETRY_VIDEO_PREPROCESS_DIR/<author>_<poem_title>/`:
-- **Do NOT regenerate keyframes in production** for shots already supplied by `frames/<key>/first.png` and `last.png` (nor for the finale plate `refs/plates/<finale>/`).
-- **IRON LAW — NEVER upload preprocessing thumbnails (`严禁使用预处理产物的缩略图去生产视频`):** Copy `frames/<key>/{first,last}.png` and `<package>/refs/plates/<finale>/{first,last}.png` **byte-identically (`1:1`, e.g. `shutil.copy2` — zero resizing, zero JPEG re-encoding, zero cropping from `分镜总览.jpg` / `qa/preprocess/*.jpg`, zero NAS `@eaDir/.../SYNOPHOTO_THUMB_*.jpg`, zero `covers/*.jpg`, and zero lettered `frames/<finale>/*.png`)** into a local subfolder inside the production episode workspace (e.g. `<episode_dir>/preprocess_frames/`) rather than passing NAS UNC paths (`\\server\...`) or mapped network drives (`Z:\...`) directly to Chromium file upload inputs; never write back into `$POETRY_VIDEO_PREPROCESS_DIR`.
-- **Mandatory pre-upload verification gate:** Before calling `gflow video i2v`, verify that every staged local file is a byte-identical native `1920×1080` PNG matching `handoff.json`:
+- Do not regenerate keyframes in production for shots already supplied by `frames/<key>/first.png` and `last.png` (nor for the finale plate `refs/plates/<finale>/`).
+- Follow the [zero-thumbnail invariant](../SKILL.md#invariants): copy the verified `1920×1080` PNGs (`frames/<key>/{first,last}.png` and clean `<package>/refs/plates/<finale>/{first,last}.png`) **byte-identically (`1:1`, e.g. `shutil.copy2`)** into a local subfolder inside the production workspace (e.g. `<episode_dir>/preprocess_frames/`) rather than passing NAS UNC paths (`\\server\...`) or mapped drives (`Z:\...`) directly to Chromium file upload inputs; never write back into `$POETRY_VIDEO_PREPROCESS_DIR`. Set `preprocess_frames_dir` in both manifests to that local folder.
+- **Pre-upload verification gate:** Before calling `gflow video i2v`, verify that every staged local file matches `handoff.json`:
   ```bash
   python scripts/check_consistency.py preprocess-frames <episode_dir>/preprocess_frames \
     --preprocess-handoff <package>/qa/preprocess/handoff.json --manifest <manifest.json>
@@ -124,7 +126,7 @@ gflow video i2v --initial-frame first.png "<positive physical motion>" \
   --aspect 16:9 --model omni-1.2 --duration 8 --resolution 720p --browser-visibility headed \
   --project <project_id> --max-credits 50 --out-file raw_shot02.mp4 --json
 
-# Reference-to-video (up to 7 refs on omni-1.2, up to 3 on veo-lite)
+# Reference-to-video (up to 7 refs on omni-1.2)
 gflow video r2v "<positive physical motion>" --ref ref1.png --ref ref2.png \
   --aspect 16:9 --model omni-1.2 --duration 8 --resolution 720p --browser-visibility headed \
   --project <project_id> --max-credits 50 --out-file raw_shot03.mp4 --json
@@ -143,7 +145,7 @@ gflow video upscale <media_id> --scale 1080p --browser-visibility headed --proje
 ### Mandatory `poetry-video-production` Compatibility Check (Native `"fps": 24` End-to-End)
 
 - Always inspect every downloaded Flow MP4 with `ffprobe` for exact `width × height`, `r_frame_rate` / `avg_frame_rate`, and duration before passing it into `build_episode_master.py`.
-- `omni-1.2` and Veo models output **`24.0 fps`** and `1280×720` (`upscale --scale 1080p` resolves resolution, not frame rate). Because `poetry-video-production`'s `build_episode_master.py` and `check_consistency.py motion` enforce a **native-fps zero-judder master** and reject `24 -> 30 fps` frame-blended conversions by default (`framerate` / `minterpolate` introduce `6 Hz` periodic judder):
+- `omni-1.2` outputs **`24.0 fps`** and `1280×720` (`upscale --scale 1080p` resolves resolution, not frame rate). Because `poetry-video-production`'s `build_episode_master.py` and `check_consistency.py motion` enforce a **native-fps zero-judder master** and reject `24 -> 30 fps` frame-blended conversions by default (`framerate` / `minterpolate` introduce `6 Hz` periodic judder):
   1. **Recommended (supported natively by `build_episode_master.py`):** Set **`"fps": 24`** in BOTH `recitation_manifest.json` and `appreciation_manifest.json` and produce the entire episode clip pool at native `24 fps` via Google Flow. Run `build_episode_master.py --manifest <m> --plan-clips` on both manifests and take `max(recitation, appreciation)` `gflow_duration_s` for every shared shot. `build_episode_master.py` natively conforms at `24 fps`, runs `check_consistency.py motion --fps 24`, renders HyperFrames at `--fps 24`, and checks the master with `check_consistency.py video --fps 24` (zero fps conversion, zero judder).
   2. Never mix `24 fps` Flow clips into a `30 fps` Colab clip pool unless the creator explicitly authorizes a `24 -> 30 fps` policy (`allow_fps_conversion: true`, accepting judder).
 
@@ -157,6 +159,6 @@ gflow video upscale <media_id> --scale 1080p --browser-visibility headed --proje
   - **Empirical burst limit even in `--browser-visibility headed` UI mode:** Verified on `gflow-cli v0.109.0` that firing **5–6 consecutive `video i2v --end-frame` submits** (8 total Flow sessions inside ~25 min with `25 s` spacing and zero `video upscale` calls) still trips `PUBLIC_ERROR_UNUSUAL_ACTIVITY (gRPC 7)` on `batchexecute:nprQif`.
   - **Mandatory wave pacing for multi-shot episodes:** Do NOT fire 15–19 sequential Flow video submits back-to-back with `25 s` gaps. Batch in calm waves of **at most 3–4 clips per wave**, with **`45–60 s`** spacing between clips and a **`10–15 min`** breather between waves.
   - **STOP immediately on `WafRejectionError` — NEVER loop or auto-retry.** Repeated rejected submits raise per-profile WAF heat; once `batchexecute:p0UkFb` or `batchexecute:nprQif` trips HTTP 403, subsequent submits keep failing until cooldown clears — and on shared/commercial proxy exit IPs, even a `60+` minute wait may not clear the flag until the creator interactively uses `https://flow.google.com` or switches to a cleaner exit IP.
-  - Sanctioned recovery & prevention steps: cool down **`30–60+` minutes** after a WAF hit, browse `https://flow.google.com` normally in desktop Chrome, always pass **`--browser-visibility headed`** (or `GFLOW_CLI_BROWSER_VISIBILITY=headed` in `.env`), skip `gflow video upscale` (`direct_http`) and perform `720p -> 1080p` upscaling locally during conform, or switch to a cleaner proxy exit IP (keeping login and generation on the same exit). If WAF persists mid-episode after several `24 fps` Flow shots have already passed QA, keep those approved `24 fps` Flow clips and fall back cleanly to Colab Pro+ `LTX-2.3` with **`--fps 24`** for the remaining shots so the entire episode stays native `24 fps` end-to-end with zero frame-rate conversion (`colab-cli.md`).
+  - Sanctioned recovery & prevention steps: cool down **`30–60+` minutes** after a WAF hit, browse `https://flow.google.com` normally in desktop Chrome, always pass **`--browser-visibility headed`** (or `GFLOW_CLI_BROWSER_VISIBILITY=headed` in `.env`), skip `gflow video upscale` (`direct_http`) and perform `720p -> 1080p` upscaling locally during conform, or switch to a cleaner proxy exit IP (keeping login and generation on the same exit). If WAF persists mid-episode after several `24 fps` Flow shots have already passed QA, keep those approved `24 fps` Flow clips and fall back cleanly to Colab Pro+ `LTX-2.3` with **`--model ltx2.3 --fps 24 --cond-fps 25 --sampler euler`** for the remaining shots so the entire episode stays native `24 fps` end-to-end with zero frame-rate conversion ([colab-cli.md](colab-cli.md)).
 - **Never double-charge credits:** Always inspect the `--json` error payload's `charged` (`yes` | `no` | `maybe`) and `next_action` (`retry` | `reauth` | `reconcile`) fields. Never blindly re-submit a video command when `charged` is `yes` or `maybe`; run `gflow data sync` / check the Flow project first.
 - **MCP spend lockout:** When exposing `gflow-cli` to an AI agent over MCP (`gflow mcp run` or `gflow serve`), default to `gflow mcp run --no-spend` (or `GFLOW_MCP_NO_SPEND=1`) unless explicit video-credit spending is approved.

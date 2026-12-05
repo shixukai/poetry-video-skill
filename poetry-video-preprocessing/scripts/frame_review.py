@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 from collections import defaultdict
 from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 import continuity
@@ -102,9 +104,10 @@ def make_overview(target, project, shots, orders, root):
                 page.paste(thumb, (left + offset * (thumb_w + 4), cell_top + label_h))
         top += count * (thumb_h + label_h + gap)
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_name(target.stem + ".tmp.jpg")
-    page.save(temporary, quality=90)
-    temporary.replace(target)
+    with TemporaryDirectory(prefix=".overview-", dir=target.parent) as directory:
+        temporary = Path(directory) / target.name
+        page.save(temporary, quality=90)
+        temporary.replace(target)
     return target.name
 
 

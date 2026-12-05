@@ -29,8 +29,8 @@ Tag every release with its creative choices (recorded in the release handoff): `
 ## 3. Reconcile platform advice & comments against media evidence
 
 - Treat platform AI suggestions and creation-assistant labels as untrusted external hypotheses: log the exact displayed label alongside supporting metrics, conflicting metrics, and missing definitions before adopting or deferring.
-- Deduplicate comments cleanly (`scripts/platform_evidence.py`): keep displayed comment totals, unique comment IDs, root threads, replies, and distinct non-author commenters separate.
-- Track factual, poetic-text, or polyphone-pronunciation corrections separately across `publication_text`, burned-in `captions` (calligraphy/subtitles/finale card), and audible `narration` (recitation/commentary) on the exact published version — editing a description never fixes burned-in calligraphy or audio pronunciation.
+- Use `scripts/platform_evidence.py` to align exact-time retention curves and deduplicate exported comments cleanly (keep displayed comment totals, unique comment IDs, root threads, replies, and distinct non-author commenters separate).
+- Manually track factual, poetic-text, or polyphone-pronunciation corrections separately across `publication_text`, burned-in `captions` (calligraphy/subtitles/finale card), and audible `narration` (recitation/commentary) on the exact published version — editing a description never fixes burned-in calligraphy or audio pronunciation.
 
 ## 4. Output a compact `next_production_brief`
 

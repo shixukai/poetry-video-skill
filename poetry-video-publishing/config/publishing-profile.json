@@ -3,7 +3,8 @@
   "timezone": "Asia/Shanghai",
   "no_schedule_change_from_adoption": true,
   "excluded_platforms": [
-    "youtube"
+    "youtube",
+    "xigua"
   ],
   "video_delivery": {
     "aspect_ratio": "16:9",
@@ -12,6 +13,10 @@
       1080
     ],
     "fps": 30,
+    "supported_fps": [
+      30,
+      24
+    ],
     "repackage_vertical_9_16": false,
     "default_edition": "appreciation",
     "publish_recitation_only_when_requested": true,
@@ -86,6 +91,30 @@
     "国风动画"
   ],
   "douyin_join_eligible_activities": null,
+  "topics_and_activities": {
+    "prefer_high_heat_relevant": true,
+    "relevance_over_heat": true,
+    "reject_separate_agreements_or_paid_promos": true,
+    "verify_eligibility_and_tag_limits": true,
+    "platforms": {
+      "douyin": {
+        "select_trending_relevant_topics": true,
+        "join_eligible_activities": null
+      },
+      "toutiao": {
+        "select_trending_relevant_topics": true,
+        "join_eligible_activities": null
+      },
+      "bilibili": {
+        "select_trending_relevant_topics": true,
+        "join_eligible_activities": null
+      },
+      "xiaohongshu": {
+        "suggest_trending_relevant_topics": true,
+        "suggest_eligible_activities": true
+      }
+    }
+  },
   "douyin_collections": {
     "enabled": false,
     "require_collection_at_publication": false,
@@ -101,7 +130,6 @@
     "enabled": false,
     "targets": [],
     "association_labels": {
-      "xigua": "西瓜视频",
       "toutiao": "今日头条",
       "fanqie_novel": "番茄小说"
     }
@@ -131,8 +159,7 @@
       "douyin",
       "toutiao",
       "fanqie_novel",
-      "xiaohongshu",
-      "xigua"
+      "xiaohongshu"
     ],
     "verify_before_submission": true
   },

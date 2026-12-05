@@ -23,7 +23,7 @@ Every episode MUST synthesize **two distinct voice tracks** using the latest `sc
     - **Standard appreciation (`< 260` narration Hanzi):** aim for **`3.30 Hanzi/s`** within **`3.15–3.50 Hanzi/s`**.
     - **Medium-long appreciation (`260–419` narration Hanzi):** automatically steps up to **`3.55 Hanzi/s`** within **`3.35–3.75 Hanzi/s`**.
     - **Long in-depth appreciation (`>= 420` narration Hanzi):** automatically steps up to **`3.75 Hanzi/s`** within **`3.50–3.95 Hanzi/s`** (formant-preserved `rubberband` keeps vocal timbre natural; never push past the `4.00 Hanzi/s` clarity ceiling).
-    - **Poem recitation (`role: poem`) NEVER speeds up** (`1.45–1.95 Hanzi/s` always). Optional job-level `narration_pace` (`auto` | `standard` | `medium_long` | `long` | `brisk`) or `narration_target_cps` (`<= 4.00`) in the voice plan can override the automatic tier when needed.
+    - **Poem recitation (`role: poem`) never speeds up** (`1.45–1.95 Hanzi/s` always). Optional job-level `narration_pace` (`auto` | `standard` [alias `default`] | `medium_long` [alias `moderate`] | `long` [alias `brisk`]), job-level `narration_target_cps` / `narration_ideal_cps`, or segment-level `target_cps` / `ideal_cps` (ceiling `<= 4.00`) in the voice plan can override the automatic tier when needed.
     - Keep connected phrases moving, give the word under discussion a little emphasis, and breathe at changes of thought. Measure Hanzi over each spoken segment, including its internal pauses. The planned gap between segments is timed separately. Use the rendered durations for subtitles, cuts and chapters.
   - **Broadcast Soundstage:** Intimate close-mic clarity EQ (`highpass=85 Hz`, `+1.5 dB @ 3.2 kHz`) + ultra-subtle `6%` warm studio room air (`rt60=0.42 s`, `0%` concert hall echo) so she sits naturally in front of the listener while remaining distinctly separated from the vast poetic hall.
 
@@ -31,7 +31,7 @@ Every episode MUST synthesize **two distinct voice tracks** using the latest `sc
 - Use a commercial-safe `ACE-Step 1.5` instrumental with guqin, xiao or pipa to suit the poem. Both masters and optional voice-plan mixes follow the actual recitation or commentary waveform at its playback offset.
 - `bgm_volume` sets the music gain under speech (default `0.17`). The opening, long pauses and closing card can rise by `6 dB` (gain about `0.34` at the default). Music holds its level for `0.22 s` after speech, rises over `0.65 s`, and dips over the last `0.12 s` before the next spoken phrase. The [audio settings](../../shared/config/brand-tokens.json) govern both editions. Short music sources repeat with crossfaded seams through the end of the cut.
 - **Ambience:** Manifest `ambience` = `rain` | `midnight_river` | `frontier_wind` (synthesized, commercial-safe) or `null`. Set `ambience_fade_out_beat` when the soundscape should resolve at a story beat (e.g. rain stopping as the mood clears).
-- **Master targets:** `-15.5 ± 1.5 LUFS`, true peak `<= -1.5 dBTP`, `48 kHz` stereo (verified by `scripts/check_consistency.py video`).
+- **Master targets:** Mastered to `-15.5 LUFS` / `-1.8 dBTP`; gate `-15.5 ± 1.5 LUFS`, true peak `<= -1.5 dBTP`, `48 kHz` stereo (verified by `scripts/check_consistency.py video <master.mp4> --fps <manifest fps>`).
 
 ## 4. Polyphone & Clean Caption Hygiene
 - Always run `scripts/check_consistency.py polyphone <script.txt>` against `config/polyphone-glossary.json` before TTS. The annotated `<字|PINYIN>` output is for IndexTTS only; Qwen3-TTS receives clean text (use a segment's `tts_text` for homophone workarounds).

@@ -328,12 +328,26 @@ def delivery_hashes(ep_dir: Path) -> dict[str, str]:
     return {name: sha for name, sha in hashes.items() if name and sha}
 
 
-def check_receipt_hashes(ep_dir: Path, masters_with_sha: dict[str, str]) -> list[str]:
+def check_receipt_hashes(ep_dir: Path, masters_with_sha: dict[str, str], covers_with_sha: dict[str, str] | None = None) -> list[str]:
+    rec = load_json_if_exists(ep_dir / "delivery_receipt.json") or {}
     issues = [
         f"delivery_receipt.json sha256 mismatch for {name}"
         for name, sha in delivery_hashes(ep_dir).items()
         if name in masters_with_sha and masters_with_sha[name] != sha
     ]
+    cover_hashes = rec.get("cover_sha256")
+    pk_dir = ep_dir / "publish_kit"
+    if isinstance(cover_hashes, dict) and pk_dir.is_dir():
+        for name, sha in cover_hashes.items():
+            if not name or not sha:
+                continue
+            fp = pk_dir / name
+            if not fp.is_file():
+                issues.append(f"delivery_receipt.json missing cover {name} in publish_kit")
+                continue
+            actual = (covers_with_sha or {}).get(name) or sha256_file(fp)
+            if actual != sha:
+                issues.append(f"delivery_receipt.json sha256 mismatch for cover {name}")
     arc = load_json_if_exists(ep_dir / "archive_receipt.json")
     if arc:
         for item in (arc.get("archived_masters") or []):
@@ -578,7 +592,8 @@ def cmd_inspect(args: argparse.Namespace) -> int:
                     "sha256": sha256_file(p),
                 })
 
-    issues = check_receipt_hashes(ep_dir, masters_sha)
+    covers_sha = {c["file"]: c["sha256"] for c in covers}
+    issues = check_receipt_hashes(ep_dir, masters_sha, covers_sha)
     parsed_author, parsed_title = parse_slug_author_title(args.slug)
     out = {
         "status": "ok" if not issues else "warning",
@@ -893,7 +908,7 @@ def main() -> int:
     p_arc.add_argument("--file", default=None, help="Exact master MP4 filename when multiple versions exist")
     p_arc.add_argument("--author", default=None, help="Override author for 已发布诗词索引.md (default: parsed from slug)")
     p_arc.add_argument("--poem-title", default=None, help="Override poem title for 已发布诗词索引.md (default: parsed from slug)")
-    p_arc.add_argument("--platforms", nargs="*", default=[], help="Authorized destinations confirmed published (e.g. douyin xigua toutiao xiaohongshu)")
+    p_arc.add_argument("--platforms", nargs="*", default=[], help="Authorized destinations confirmed published (e.g. douyin xigua toutiao fanqie_novel bilibili xiaohongshu)")
     p_arc.add_argument("--work-id", default=None, help="User-supplied published work ID (only when user supplies evidence)")
     p_arc.add_argument("--work-url", default=None, help="User-supplied published URL (only when user supplies evidence)")
     p_arc.add_argument("--published-at", default=None, help="User-confirmed local publication date/timestamp")

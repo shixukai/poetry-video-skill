@@ -1,5 +1,7 @@
 # Art Bible — Light Chaser Theatrical 3D Guofeng Animation
 
+Contents: [Core Visual Signature](#core-visual-signature) · [No eerie or horror imagery](#no-eerie-or-horror-imagery) · [Diegetic paper, letters and ink writing](#diegetic-paper-letters-and-ink-writing) · [Natural graying](#natural-graying) · [Opening shot](#opening-shot) · [Compute profile](#high-spec-cloud-compute-profile-colab-pro-96gb-g4--80gb-h100--a100--primary-engine) · [Compositional frame types](#two-mandatory-compositional-frame-types) · [Mood palettes](#mood-adaptive-poetic-palettes-same-theatrical-3d-guofeng-craft-distinct-poetic-atmosphere) · [Face-lock workflow](#mandatory-cross-shot-face-lock--style-uniformity-workflow)
+
 Command examples use the repository root as their working directory.
 
 ## Core Visual Signature
@@ -66,20 +68,10 @@ Count the first two seconds from frame 0 of the finished master. The voice enter
 Hide the text and inspect the first frame at phone-feed width. If the gesture is hard to read in a wide shot, bring the figure closer or separate the silhouette from the background with light. In a close-up, retain a detail that locates the figure in the setting of the verse.
 
 ## High-Spec Cloud Compute Profile (`Colab Pro+ 96GB G4 / 80GB H100 / A100` — Primary Engine)
-When running on **Google Colab Pro+ high-VRAM GPUs (`G4 96GB` preferred, fallback `H100 80GB` / `A100 80GB`)**, ALWAYS exploit the full 80–96 GB VRAM headroom with **uncompressed full-precision models and studio sampling parameters** — NEVER use low-bit quantized local presets on cloud GPUs:
-- **Primary Dual-Reference Keyframe Model (`Comfy-Org/Qwen-Image-2.1` Full `BF16`):**
-  - UNet / Diffusion: **`qwen_image_2.1_bf16.safetensors`** (`~14.2 GB`, full `BF16` — zero GGUF/INT8 quantization loss)
-  - Vision-Language Encoder: **`qwen3vl_8b_bf16.safetensors`** (full `BF16` Qwen3-VL 8B)
-  - VAE: **`qwen_image_2.1_vae_bf16.safetensors`**
-  - **Locked Colab High-Spec Sampling Parameters:**
-    - `resolution = 1536` (for `16:9` `image_1`, outputs native **`2048 × 1152` 2K** directly)
-    - `steps = 36` (high convergence micro-texture & facial fidelity vs local 24 steps)
-    - `QwenImage21Cache`: `device = "gpu"`, `dtype = "default"` (lossless full-precision GPU KV cache — zero int8/int4 degradation)
-    - Optional polish: `SeedVR2 7B Full FP16` (`seedvr2_7b_sharp_fp16.safetensors`) when extra crispness is desired on wide landscapes.
-  - **Local 16 GB VRAM Offline Fallback Only (`:8190`):** `qwen-image-2.1-UC-Q6_K.gguf` + `qwen3vl_8b_int8_convrot.safetensors`, `resolution = 1024`, `steps = 24`, `--disable-dynamic-vram --reserve-vram 1.5`.
-    - **Worker split & crash guards on Windows 16 GB:** NEVER run Qwen-Image-2.1 Q6_K on a dynamic-VRAM / `--fast-disk` heavy worker (`:8191`) — it fails with `RuntimeError: aimdo memory compile error`. Because Windows `ComfyUI-GGUF` can hit an `unpatch_model` C++ access violation when unloading UNet for the next shot, recycle the `:8190` process cleanly between shots (spawned with `stdin=DEVNULL`, file-redirected logs, and `DETACHED_PROCESS`, never `cmd /c ...cmd` piped into PowerShell). Pass `--max-refs 4` on local 16 GB so 5+ reference slots are auto-tiled into one board (~4–5 s/it instead of ~15 s/it exceeding the 420 s timeout).
-    - **Bootstrap identity-cloning & proportion guards (`cfg = 1.0`):** When bootstrapping a new cast sheet at `cfg = 1.0`, inspect the first sheet immediately for face or dynasty-headwear leakage from `char_style_anchor` (e.g., copying another poet's hat onto a different dynasty character or soldier helmet). Never use bare `"Pixar-grade"` without Oriental `5.8–6.3`-head theatrical sculpting qualifiers, or proportions drift toward 5-head chibi toys.
-  - **Optional Cloud Alternatives:** Subscription-backed `gflow-cli` (`gflow image`, Nano Banana 2.1, no API key — see `poetry-video-production/references/gflow-cli.md`), official `gemini-api` CLI (`GEMINI_API_KEY`: `Nano Banana 2`), or manual desktop Chrome Google Flow (`Nano Banana 2.1`).
+
+Production compute settings (Colab full-precision `Qwen-Image-2.1 BF16`, local 16 GB `:8190` fallback and Windows crash guards, port legend, and optional cloud image routes) live in [colab-cli.md#keyframe-compute-profiles](../../poetry-video-production/references/colab-cli.md#keyframe-compute-profiles).
+
+- **Bootstrap proportion & identity-cloning guard (`cfg = 1.0`):** When bootstrapping a new cast sheet at `cfg = 1.0`, inspect the first sheet immediately for face or dynasty-headwear leakage from `char_style_anchor`. Never use bare `"Pixar-grade"` without Oriental `5.5–6.4`-head theatrical sculpting qualifiers, or proportions drift toward 5-head chibi toys.
 
 ## Two Mandatory Compositional Frame Types
 1. **Type A — Narrative / Action Shots (NO vertical calligraphy):**
@@ -96,10 +88,7 @@ Every episode shares the exact same Light Chaser 3D Guofeng shader, surface mate
 
 ## Mandatory Cross-Shot Face-Lock & Style-Uniformity Workflow
 
-- **Footwear (Gender- & Role-Differentiated, Continuous Sole Only).** Lock the upper, color, trim/embroidery, sole material, and side silhouette on every character sheet — **always differentiate men's and women's period footwear** rather than putting every character in generic plain black cloth shoes (see [Dress for the passage](continuity-bible.md#dress-for-the-passage)):
-  - **Men:** stitched dark/indigo scholar cloth *lü* or upturned-toe cloth shoes with white or dark binding, black leather/satin soft-shaft court boots (*wupíxué* / *liuhéxué*) for officials, or stitched leather riding boots for warriors/noble youth.
-  - **Women:** slender dyed-silk or brocade **embroidered shoes (*xiuhuaxie*)**, upturned **cloud-toe / ruyi-toe silk slippers (*qiaotoulü* / *yuntoulü*)**, or fine piped silk flat shoes harmonized with the skirt/sash (keep healthy natural foot proportions — never bound feet / lotus shoes; use trim riding boots only for martial/riding women).
-  - Across **both** genders, describe a thin, continuous stitched textile or low leather sole from heel to toe. Reject wooden clogs, geta, and any raised wooden blocks or teeth on the outsole, including in reference images. A crop of an otherwise suitable reference can supply the face alone. For a verse about footprints, the compressed moss or a passing robe hem can carry the image.
+- **Footwear:** Lock gender- and role-differentiated continuous-sole period footwear on every cast sheet per the [footwear table](continuity-bible.md#differentiate-mens-and-womens-period-footwear) (wooden clogs, geta and raised wooden teeth are prohibited even in references; crop a reference to the face alone when needed, and show compressed moss or a passing hem for footprint verses).
 - **Step 1 — Authoritative Channel Anchor Pack (`_channel_anchors/`) + 3-View Master Character Sheet (`char_sheet_<poet>.jpg`):**
   - Load official anchors from `POETRY_VIDEO_ANCHOR_DIR` (defaults to `<POETRY_VIDEO_DELIVERY_ROOT>/_channel_anchors/`, never bundled inside the Skill and never grabbed from random older episodes):
     - `char_style_anchor.jpg` (**EP04 Xin Qiji three-view master, `2048×1152`**) locks male/general 3D animated character sculpting, `5.8–6.3`-head proportions, enlarged animated eyes, solid grouped hair/beard locks, and matte porcelain-clay skin.

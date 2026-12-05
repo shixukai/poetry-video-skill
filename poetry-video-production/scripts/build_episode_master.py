@@ -53,8 +53,12 @@ from screen_typography import (  # noqa: E402
     check_type_overrides,
     column_title_px,
     font_css,
+    normalize_translation_clauses,
     seal_layout,
     title_parts,
+    translation_spec,
+    translation_style_css,
+    translation_type_css,
     type_css,
 )
 sys.path.insert(0, str(SKILL_ROOT / "scripts"))
@@ -391,6 +395,47 @@ def write_cut_review(master: Path, qa_dir: Path, shots: list[dict], centers: lis
     return reel if windows else None
 
 
+def _plan_translation_clauses(
+    raw_clauses: list[dict],
+    p_segs: list[dict],
+    voice_offset: float,
+    v_st: float,
+    v_en: float,
+    p_out: float,
+) -> list[dict]:
+    """Anchor each side-translation clause to its recited poem segment (or proportional char timing)."""
+    if not raw_clauses:
+        return []
+    m = len(raw_clauses)
+    k = len(p_segs)
+    base_start = v_st + 0.18
+    max_start = max(base_start, p_out - 0.55)
+    total_chars = sum(max(1, len(c["text"])) for c in raw_clauses)
+    span = max(0.8, v_en - base_start)
+
+    timed: list[dict] = []
+    cum_chars = 0
+    for idx, cl in enumerate(raw_clauses):
+        seg_idx = cl.get("seg_index")
+        if seg_idx is not None:
+            if not p_segs or seg_idx >= k:
+                raise ValueError(
+                    f"verse_overlays translation[{idx}].seg_index={seg_idx} out of range for {k} poem segments."
+                )
+            t = voice_offset + float(p_segs[seg_idx]["start"]) + 0.18
+        elif k >= m:
+            seg = p_segs[(idx * k) // m]
+            t = voice_offset + float(seg["start"]) + 0.18
+        else:
+            t = base_start + span * (cum_chars / total_chars)
+        t = min(max_start, max(base_start, t))
+        if timed:
+            t = min(max_start, max(t, timed[-1]["start"] + 0.45))
+        timed.append({"text": cl["text"], "start": round(t, 3)})
+        cum_chars += max(1, len(cl["text"]))
+    return timed
+
+
 def write_hyperframes_project(
     manifest: dict,
     voice_segs: list[dict],
@@ -557,6 +602,7 @@ def write_hyperframes_project(
 
     # --- 3. compositions/poetry-overlays.html (Per-beat Calligraphy + Pinned Verse Anchor During Appreciation + MANDATORY Full-Poem Finale!) ---
     overlays_cfg = []
+    t_spec = translation_spec()
     full_poem = manifest["full_poem_finale"]
     if any(seg.get("role") == "poem" for seg in voice_segs):
         full_poem = plan_card(voice_segs, full_poem, manifest)
@@ -598,6 +644,26 @@ def write_hyperframes_project(
             else:
                 pin_end = round(max(pin_start + 0.80, finale_start - 0.45), 3)
 
+        trans_raw = [] if pin_only else normalize_translation_clauses(ov.get("translation"))
+        trans_timed = _plan_translation_clauses(trans_raw, p_segs, voice_offset, v_st, v_en, p_out) if trans_raw else []
+        trans_layout = ov.get("translation_layout") or t_spec["default_layout"]
+        total_trans_chars = sum(len(c["text"]) for c in trans_timed)
+        max_vis = max(1, int(t_spec["max_visible_clauses"]))
+        rolling_window = bool(
+            trans_timed
+            and trans_layout == "side_horizontal"
+            and len(trans_timed) > max_vis
+            and total_trans_chars > int(t_spec["rolling_window_char_threshold"])
+        )
+        max_orig_chars = max((len(col) for col in (ov.get("columns") or [])), default=7)
+        orig_col_h = max_orig_chars * 46 + max(0, max_orig_chars - 1) * 10
+        trans_v_max_h = min(540, max(320, orig_col_h + 6))
+        trans_rule_h = (
+            min(410, max(220, orig_col_h - 40))
+            if trans_layout == "side_horizontal"
+            else trans_v_max_h
+        )
+
         seal, seal_style = seal_layout(ov.get("author") or full_poem["author"], ov.get("seal") or full_poem.get("seal"), opening=True)
         parts = title_parts(ov.get("title", ""))
         overlays_cfg.append({
@@ -610,7 +676,24 @@ def write_hyperframes_project(
             "pin_start": pin_start,
             "pin_end": pin_end,
             "pin_side": ov.get("pin_side", "right"),
+            "translation_clauses": trans_timed,
+            "translation_layout": trans_layout,
+            "translation_rolling_window": rolling_window,
+            "translation_max_visible": max_vis,
+            "translation_rule_h": trans_rule_h,
+            "translation_v_max_h": trans_v_max_h,
+            "translation_active_opacity": t_spec["active_opacity"],
+            "translation_spoken_opacity": t_spec["spoken_opacity"],
+            "translation_label_h": t_spec["label_horizontal"],
+            "translation_label_v": t_spec["label_vertical"],
         })
+
+    has_any_translation = any(ov["translation_clauses"] for ov in overlays_cfg)
+    trans_css_block = (
+        f"\n    {translation_type_css()}\n{translation_style_css()}\n"
+        if has_any_translation
+        else ""
+    )
 
     overlays_html = f"""<template>
   <style>
@@ -618,13 +701,22 @@ def write_hyperframes_project(
     #root {{ position: absolute; inset: 0; pointer-events: none; overflow: hidden; }}
 
     .callig-panel {{
-      position: absolute; display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 22px;
-      padding: 20px 28px; opacity: 0;
-      background: radial-gradient(ellipse at 50% 48%, rgba(252, 246, 230, 0.56) 0%, rgba(252, 246, 230, 0.24) 55%, rgba(252, 246, 230, 0) 84%);
+      position: absolute; display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 24px;
+      padding: 12px 16px; opacity: 0;
     }}
-    .callig-panel.dark-theme {{
-      background: radial-gradient(ellipse at 50% 48%, rgba(12, 10, 9, 0.44) 0%, rgba(12, 10, 9, 0.18) 58%, rgba(12, 10, 9, 0) 85%);
+    .callig-panel.side-left {{ flex-direction: row; }}
+    .callig-panel::before {{
+      content: ""; position: absolute; inset: -60px -68px -60px -68px; pointer-events: none; z-index: 0;
+      background: radial-gradient(ellipse at 50% 48%, rgba(252, 246, 230, 0.64) 0%, rgba(252, 246, 230, 0.34) 44%, rgba(252, 246, 230, 0) 74%);
     }}
+    .callig-panel.dark-theme::before {{
+      background: radial-gradient(ellipse at 50% 48%, rgba(10, 13, 18, 0.56) 0%, rgba(10, 13, 18, 0.28) 46%, rgba(10, 13, 18, 0) 74%);
+    }}
+    .callig-panel > * {{ position: relative; z-index: 1; }}
+    .orig-group {{
+      display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 22px;
+    }}
+    .callig-panel.side-left .orig-group {{ flex-direction: row; }}
     .callig-panel.dark-theme .brush-title {{
       color: #f4eee1;
       text-shadow: 0 2px 18px rgba(6, 5, 4, 0.90), 0 0 6px rgba(244, 238, 225, 0.16);
@@ -687,7 +779,7 @@ def write_hyperframes_project(
       color: #f4efe2; text-shadow: 0 1px 6px rgba(6, 10, 14, 0.85);
     }}
     .pinned-accent {{ color: #f2b578; }}
-
+{trans_css_block}
     {finale_css(full_poem)}
   </style>
 
@@ -706,12 +798,16 @@ def write_hyperframes_project(
       overlays.forEach(function (ov, idx) {{
         const accentWords = ov.accents || [];
         if (!ov.pin_only) {{
+        const hasTrans = Array.isArray(ov.translation_clauses) && ov.translation_clauses.length > 0;
         const p = document.createElement("div");
         p.id = "ov-" + idx;
-        p.className = ov.dark_theme ? "callig-panel dark-theme" : "callig-panel";
+        p.className = "callig-panel" + (ov.dark_theme ? " dark-theme" : "") + (ov.side === "left" ? " side-left" : "");
         if (ov.side === "left") {{ p.style.left = (ov.offset_x || 76) + "px"; }}
         else {{ p.style.right = (ov.offset_x || 68) + "px"; }}
-        p.style.top = (ov.offset_y || 82) + "px";
+        p.style.top = (ov.offset_y || (hasTrans ? 76 : 82)) + "px";
+
+        const origGroup = document.createElement("div");
+        origGroup.className = "orig-group";
 
         const titleChs = [];
         if (ov.title) {{
@@ -745,13 +841,16 @@ def write_hyperframes_project(
           }}
           arow.appendChild(au); arow.appendChild(se);
           tcol.appendChild(arow);
-          p.appendChild(tcol);
+          origGroup.appendChild(tcol);
           p._authorEl = au; p._sealEl = se;
         }}
 
-        const rule = document.createElement("div");
-        rule.className = "v-rule"; rule.setAttribute("data-layout-ignore", "");
-        p.appendChild(rule);
+        let rule = null;
+        if (ov.title || !hasTrans) {{
+          rule = document.createElement("div");
+          rule.className = "v-rule"; rule.setAttribute("data-layout-ignore", "");
+          origGroup.appendChild(rule);
+        }}
 
         const vwrap = document.createElement("div");
         vwrap.className = "verse-wrap";
@@ -771,8 +870,8 @@ def write_hyperframes_project(
           }}
           vwrap.appendChild(cEl);
         }});
-        p.appendChild(vwrap);
-        host.appendChild(p);
+        origGroup.appendChild(vwrap);
+        p.appendChild(origGroup);
 
         // Animate panel in right as text/rule begins revealing (never flash an empty backdrop on frame 0 or pre-voice)
         const isHeroOpen = (ov.panel_in <= 0.05 && titleChs.length > 0 && ov.voice_start >= 2.2);
@@ -780,8 +879,131 @@ def write_hyperframes_project(
         const tStep = isHeroOpen ? 0.24 : 0.16;
         const firstTextT = titleChs.length > 0 ? tBase : ov.voice_start;
         const panelInT = isHeroOpen ? 0.70 : Math.max(ov.panel_in, firstTextT - 0.18);
+
+        if (hasTrans) {{
+          const tClauses = ov.translation_clauses;
+          const activeOp = ov.translation_active_opacity;
+          const spokenOp = ov.translation_spoken_opacity;
+          const tFirst = tClauses[0].start;
+
+          const tRule = document.createElement("div");
+          tRule.className = "trans-rule";
+          tRule.setAttribute("data-layout-ignore", "");
+          tRule.style.height = ov.translation_rule_h + "px";
+          p.appendChild(tRule);
+          tl.fromTo(tRule, {{ scaleY: 0, opacity: 0 }}, {{ scaleY: 1, opacity: 1, duration: 0.42, ease: "power3.out" }}, Math.max(panelInT, tFirst - 0.10));
+
+          if (ov.translation_layout === "side_vertical") {{
+            const vWrap = document.createElement("div");
+            vWrap.className = "trans-v-wrap";
+            const vTag = document.createElement("div");
+            vTag.className = "trans-v-tag";
+            vTag.textContent = ov.translation_label_v;
+            const vBody = document.createElement("div");
+            vBody.className = "trans-v-body";
+            vBody.style.maxHeight = ov.translation_v_max_h + "px";
+            const vEls = [];
+            tClauses.forEach(function (cl) {{
+              const sp = document.createElement("span");
+              sp.className = "trans-v-clause";
+              sp.textContent = cl.text;
+              vBody.appendChild(sp);
+              vEls.push({{ el: sp, start: cl.start }});
+            }});
+            vWrap.appendChild(vTag);
+            vWrap.appendChild(vBody);
+            p.appendChild(vWrap);
+
+            tl.fromTo(vTag, {{ opacity: 0 }}, {{ opacity: 1, duration: 0.36, ease: "power2.out" }}, Math.max(panelInT, tFirst - 0.06));
+            vEls.forEach(function (item, cIdx) {{
+              tl.fromTo(item.el, {{ opacity: 0 }}, {{ opacity: activeOp, duration: 0.40, ease: "power2.out" }}, item.start);
+              if (cIdx > 0) {{
+                tl.to(vEls[cIdx - 1].el, {{ opacity: spokenOp, duration: 0.35, ease: "sine.inOut" }}, item.start);
+              }}
+            }});
+          }} else {{
+            const hBlock = document.createElement("div");
+            hBlock.className = "trans-h-block";
+            const tagRow = document.createElement("div");
+            tagRow.className = "trans-tag-row";
+            const tagSpan = document.createElement("span");
+            tagSpan.className = "trans-tag";
+            tagSpan.textContent = ov.translation_label_h;
+            const tagLine = document.createElement("span");
+            tagLine.className = "trans-tag-line";
+            tagLine.setAttribute("data-layout-ignore", "");
+            tagRow.appendChild(tagSpan);
+            tagRow.appendChild(tagLine);
+            hBlock.appendChild(tagRow);
+
+            const clausesHost = document.createElement("div");
+            clausesHost.className = "trans-clauses";
+            hBlock.appendChild(clausesHost);
+            p.appendChild(hBlock);
+
+            tl.fromTo(
+              tagRow,
+              {{ opacity: 0, x: ov.side === "left" ? -6 : 6 }},
+              {{ opacity: 1, x: 0, duration: 0.38, ease: "power2.out" }},
+              Math.max(panelInT, tFirst - 0.06)
+            );
+
+            if (ov.translation_rolling_window) {{
+              const pageSize = Math.max(1, ov.translation_max_visible || 2);
+              const pages = [];
+              for (let sIdx = 0; sIdx < tClauses.length; sIdx += pageSize) {{
+                pages.push(tClauses.slice(sIdx, sIdx + pageSize));
+              }}
+              let prevPageEl = null;
+              pages.forEach(function (pageClauses, pIdx) {{
+                const pageEl = document.createElement("div");
+                pageEl.className = pIdx === 0 ? "trans-page" : "trans-page trans-page-overlay";
+                if (pIdx > 0) pageEl.setAttribute("data-layout-ignore", "");
+                const pEls = [];
+                pageClauses.forEach(function (cl) {{
+                  const pEl = document.createElement("p");
+                  pEl.className = "trans-p";
+                  pEl.textContent = cl.text;
+                  pageEl.appendChild(pEl);
+                  pEls.push({{ el: pEl, start: cl.start }});
+                }});
+                clausesHost.appendChild(pageEl);
+                if (prevPageEl) {{
+                  tl.to(prevPageEl, {{ opacity: 0, y: -4, duration: 0.30, ease: "sine.inOut" }}, Math.max(panelInT, pageClauses[0].start - 0.32));
+                }}
+                pEls.forEach(function (item, j) {{
+                  tl.fromTo(item.el, {{ opacity: 0, y: 6 }}, {{ opacity: activeOp, y: 0, duration: 0.40, ease: "power2.out" }}, item.start);
+                  if (j > 0) {{
+                    tl.to(pEls[j - 1].el, {{ opacity: spokenOp, duration: 0.35, ease: "sine.inOut" }}, item.start);
+                  }}
+                }});
+                prevPageEl = pageEl;
+              }});
+            }} else {{
+              const pEls = [];
+              tClauses.forEach(function (cl) {{
+                const pEl = document.createElement("p");
+                pEl.className = "trans-p";
+                pEl.textContent = cl.text;
+                clausesHost.appendChild(pEl);
+                pEls.push({{ el: pEl, start: cl.start }});
+              }});
+              pEls.forEach(function (item, cIdx) {{
+                tl.fromTo(item.el, {{ opacity: 0, y: 6 }}, {{ opacity: activeOp, y: 0, duration: 0.40, ease: "power2.out" }}, item.start);
+                if (cIdx > 0) {{
+                  tl.to(pEls[cIdx - 1].el, {{ opacity: spokenOp, duration: 0.35, ease: "sine.inOut" }}, item.start);
+                }}
+              }});
+            }}
+          }}
+        }}
+
+        host.appendChild(p);
+
         tl.fromTo(p, {{ opacity: 0 }}, {{ opacity: 1, duration: 0.45, ease: "power2.out" }}, panelInT);
-        tl.fromTo(rule, {{ scaleY: 0, opacity: 0 }}, {{ scaleY: 1, opacity: 1, duration: isHeroOpen ? 0.70 : 0.50, ease: "power3.out" }}, isHeroOpen ? 0.80 : Math.max(panelInT, firstTextT - 0.12));
+        if (rule) {{
+          tl.fromTo(rule, {{ scaleY: 0, opacity: 0 }}, {{ scaleY: 1, opacity: 1, duration: isHeroOpen ? 0.70 : 0.50, ease: "power3.out" }}, isHeroOpen ? 0.80 : Math.max(panelInT, firstTextT - 0.12));
+        }}
 
         titleChs.forEach(function (el, k) {{
           tl.fromTo(el, {{ opacity: 0, filter: "blur(8px)", y: -10 }}, {{ opacity: 1, filter: "blur(0px)", y: 0, duration: isHeroOpen ? 0.50 : 0.36, ease: "power3.out" }}, tBase + k * tStep);

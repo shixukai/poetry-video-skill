@@ -204,6 +204,53 @@ class StoryboardTests(unittest.TestCase):
         self.cli("plan")
         self.assertIn("按现有分镜记录的动作", path.read_text(encoding="utf-8"))
 
+    def test_html_preview_preserves_handwritten_pages_and_refreshes_partial_shots(self):
+        from html.parser import HTMLParser
+        from urllib.parse import unquote, urlsplit
+
+        class PreviewLinks(HTMLParser):
+            def __init__(self, page):
+                super().__init__()
+                self.images, self.links = [], []
+                self.feed(page.read_text(encoding="utf-8"))
+
+            def handle_starttag(self, tag, attrs):
+                attributes = dict(attrs)
+                if tag == "img":
+                    self.images.append(attributes["src"])
+                elif tag == "a":
+                    self.links.append(attributes["href"])
+
+        handwritten = self.episode / "人物与分镜预览.html"
+        handwritten.write_text("我的分镜批注", encoding="utf-8")
+        plan = self.cli("plan")
+        page = self.episode / plan["preview_html"]
+        self.assertNotEqual(page, handwritten)
+        self.assertEqual(PreviewLinks(page).images, [])
+
+        key = "look up"
+        first = self.episode / "frames" / key / "first.png"
+        first.parent.mkdir(parents=True)
+        Image.new("RGB", (1600, 900), "green").save(first)
+        self.assertEqual(self.cli("preview")["preview_html"], page.name)
+        first_pass = PreviewLinks(page)
+        self.assertIn("frames/look%20up/first.png", first_pass.links)
+        self.assertNotIn("frames/look%20up/last.png", first_pass.links)
+        self.assertEqual(len(set(first_pass.images)), 1)
+        thumb = self.episode / unquote(urlsplit(first_pass.images[0]).path)
+        with Image.open(thumb) as image:
+            self.assertLess(image.width, 1600)
+
+        Image.new("RGB", (1600, 900), "blue").save(first)
+        self.cli("preview")
+        refreshed = PreviewLinks(page)
+        self.assertNotEqual(refreshed.images, first_pass.images)
+        for ref in refreshed.links + refreshed.images:
+            if not ref.startswith("#"):
+                self.assertTrue((self.episode / unquote(urlsplit(ref).path)).is_file(), ref)
+        self.assertEqual(handwritten.read_text(encoding="utf-8"), "我的分镜批注")
+        self.assertFalse((self.qa / "handoff.json").exists())
+
     def review_fixture(self, *, master=False, complete_storyboard=True):
         if master:
             self.project["size"] = [1920, 1080]
@@ -1163,6 +1210,7 @@ class StoryboardTests(unittest.TestCase):
         self.assertEqual((local["status"], local["delivery_status"]), ("verified_local", "pending"))
         self.assertEqual(local["standard_name"], self.SLUG)
         self.assertTrue((self.episode / "分镜总览.jpg").is_file())
+        self.assertTrue((self.episode / local["preview_html"]).is_file())
         self.assertEqual(self.shared_entries(), [])
         result = self.cli("deliver", extra=("--approved-preview", local["preview_id"]))
         target = self.delivery / self.SLUG
@@ -1560,6 +1608,18 @@ class StoryboardTests(unittest.TestCase):
         shutil.copyfile(submitted / b.name, submitted / a.name)
         self.assertIn("reviewed JPEG", self.production_cli([stage[0], "approve", "--slug", self.SLUG], 2)["message"])
 
+    def test_cover_only_html_works_without_edit_lists(self):
+        project = {"author": self.project["author"], "title": self.project["title"]}
+        put(self.episode / "preprocess.json", project)
+        put(self.qa / "dedup.json", {**project, "status": "cover_revision", "revision_of": self.SLUG})
+        covers = self.render_fixture_covers()
+        result = self.cli("preview")
+        self.assertEqual(result["status"], "preview_ready")
+        page = (self.episode / result["preview_html"]).read_text(encoding="utf-8")
+        for file in covers.values():
+            self.assertIn(f'href="{file}"', page)
+        self.assertFalse((self.qa / "cover_handoff.json").exists())
+
     def test_cover_only_confirmation_and_renamed_revision_reach_production(self):
         self.channel()
         current = self.render_fixture_covers()
@@ -1598,6 +1658,9 @@ class StoryboardTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in review["rows"] if r["result"] == "pending"], ["cover/cover_a"])
         self.approve(review)
         second = self.cli("covers", extra=("--check",))
+        cover_page = (self.episode / second["preview_html"]).read_text(encoding="utf-8")
+        self.assertIn(revised["cover_a"], cover_page)
+        self.assertNotIn(current["cover_a"], cover_page)
         self.assertNotEqual(preview["preview_id"], second["preview_id"])
         self.cli("covers", extra=("--approved-preview", preview["preview_id"]), expected=2)
         self.cli("covers", extra=("--approved-preview", second["preview_id"]))
@@ -1703,7 +1766,7 @@ class StoryboardTests(unittest.TestCase):
         self.assertEqual((init["status"], init["nonstandard_inputs"]), ("initialized", []))
         self.assertEqual(config["editions"]["recitation"], {"manifest": "cuts/recitation.json",
                                                             "voice_plan": "script/recitation.json"})
-        for name in ("dedup", "init", "plan", "compose-finale", "covers", "review", "deliver"):
+        for name in ("dedup", "init", "plan", "preview", "compose-finale", "covers", "review", "deliver"):
             extra = args if name == "dedup" else ("--approved-preview", "x") if name == "deliver" else ()
             self.cli(name, episode=self.delivery / "new-episode", extra=extra, expected=2)
         self.assertEqual(self.shared_entries(), [])
@@ -2078,6 +2141,144 @@ class ScreenTypeTests(unittest.TestCase):
             for wrong in ('font-size: 35px', 'font-family: "SongBrushTitle"'):
                 path.write_text(original.replace('font-size: 38px', wrong), encoding="utf-8")
                 self.assertIn("channel_type_role", [issue["type"] for issue in exported_type_issues(project)])
+
+    def test_long_text_recitation_side_translation_roles_sync_and_guards(self):
+        import re
+
+        repo = CLI.parents[2]
+        sys.path.insert(0, str(repo / "poetry-video-production/scripts"))
+        sys.path.insert(0, str(CLI.parent))
+        from build_episode_master import write_hyperframes_project
+        from finale_template import check_handoff_finale, template_digest
+        from screen_typography import (
+            check_type_overrides,
+            exported_caption_issues,
+            exported_type_issues,
+            translation_type_css,
+        )
+
+        card = {
+            "title": "归去来兮辞",
+            "author": "东晋·陶渊明",
+            "seal": "渊明",
+            "columns": [
+                "归去来兮", "田园将芜胡不归", "既自以心为形役", "奚惆怅而独悲",
+                "悟已往之不谏", "知来者之可追", "实迷途其未远", "觉今是而昨非",
+                "舟遥遥以轻飏", "风飘飘而吹衣", "问征夫以前路", "恨晨光之熹微",
+            ],
+        }
+        voice_segs = [
+            {"beat": 1, "role": "poem", "text": "归去来兮，田园将芜胡不归？", "start": 0.0, "end": 4.5},
+            {"beat": 1, "role": "poem", "text": "既自以心为形役，奚惆怅而独悲？", "start": 5.2, "end": 10.0},
+            {"beat": 2, "role": "poem", "text": "悟已往之不谏，知来者之可追。", "start": 11.4, "end": 16.0},
+            {"beat": 2, "role": "poem", "text": "实迷途其未远，觉今是而昨非。", "start": 16.6, "end": 21.2},
+            {"beat": 3, "role": "poem", "text": "舟遥遥以轻飏，风飘飘而吹衣。", "start": 22.6, "end": 27.0},
+            {"beat": 3, "role": "poem", "text": "问征夫以前路，恨晨光之熹微。", "start": 27.6, "end": 32.0},
+        ]
+        manifest = {
+            "title": "东晋·陶渊明《归去来兮辞》",
+            "voice_dur_s": 32.0,
+            "voice_offset_s": 3.5,
+            "full_poem_finale": card,
+            "shots": [{"seam_rgb": [224, 228, 224]} for _ in range(4)],
+            "verse_overlays": [
+                {
+                    "beat": 1,
+                    "side": "right",
+                    "title": "归去来兮辞",
+                    "author": "东晋·陶渊明",
+                    "seal": "渊明",
+                    "columns": ["归去来兮", "田园将芜胡不归", "既自以心为形役", "奚惆怅而独悲"],
+                    "accents": ["心为形役"],
+                    "translation": [
+                        "回去吧！田园快荒芜了，为什么还不归去？",
+                        "既然让心志被形体役使，何必独自惆怅悲伤？",
+                    ],
+                },
+                {
+                    "beat": 2,
+                    "side": "left",
+                    "dark_theme": True,
+                    "translation_layout": "side_vertical",
+                    "columns": ["悟已往之不谏", "知来者之可追", "实迷途其未远", "觉今是而昨非"],
+                    "translation": [
+                        {"text": "明白过去的事已无法挽回，未来尚且来得及追赶。", "seg_index": 0},
+                        {"text": "误入歧途其实还不算太远，如今才觉悟过去错了。", "seg_index": 1},
+                    ],
+                },
+                {
+                    "beat": 3,
+                    "side": "right",
+                    "columns": ["舟遥遥以轻飏", "风飘飘而吹衣", "问征夫以前路", "恨晨光之熹微"],
+                    "translation": [
+                        "小船轻轻摇荡在水面上，微风拂动着身上衣襟。",
+                        "趁着晨色还没大亮，先向过路的行人打听前路。",
+                        "心里盼着早点回到家门，只嫌黎明前的光还太暗。",
+                        "归意越急脚步越轻，远远已经望见屋檐和树影。",
+                    ],
+                },
+            ],
+        }
+        beat_ranges = [(0.0, 14.2), (14.2, 25.4), (25.4, 36.05)]
+        shot_cuts = [14.2, 25.4, 36.05, 42.85]
+        fonts = repo / "shared/assets/fonts"
+
+        with TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            write_hyperframes_project(manifest, voice_segs, beat_ranges, shot_cuts, 42.85, 36.05, project)
+            overlay_path = project / "compositions/poetry-overlays.html"
+            overlay_html = overlay_path.read_text(encoding="utf-8")
+
+            # Locked translation CSS roles are emitted without mutating finale template digest.
+            self.assertIn(translation_type_css(), overlay_html)
+            self.assertEqual(exported_type_issues(project), [])
+            self.assertEqual(exported_caption_issues(project), [])
+
+            receipt = {
+                "status": "verified",
+                "technical": {"size": [1920, 1080]},
+                "orders": {"recitation": ["end"]},
+                "visual": {"finale_template_sha256": {"end": template_digest(card, (1920, 1080), fonts)}},
+            }
+            put(project / "qa/preprocess/handoff.json", receipt)
+            check_handoff_finale({"shots": [{"keyframe": "end"}]}, project, card, fonts)
+
+            # Verify payload fields: exact couplet sync, vertical layout, and >65 char rolling window.
+            m = re.search(r"const overlays = (\[.*?\]);", overlay_html)
+            self.assertIsNotNone(m)
+            emitted = json.loads(m.group(1))
+            self.assertEqual(emitted[0]["translation_layout"], "side_horizontal")
+            self.assertFalse(emitted[0]["translation_rolling_window"])
+            self.assertEqual([c["start"] for c in emitted[0]["translation_clauses"]], [3.68, 8.88])
+            self.assertEqual(emitted[1]["translation_layout"], "side_vertical")
+            self.assertEqual([c["start"] for c in emitted[1]["translation_clauses"]], [15.08, 20.28])
+            self.assertTrue(emitted[2]["translation_rolling_window"])
+            self.assertEqual(len(emitted[2]["translation_clauses"]), 4)
+
+            # CLI font and caption gates both pass cleanly.
+            check_cli = repo / "poetry-video-production/scripts/check_consistency.py"
+            for sub in ("fonts", "captions"):
+                res = subprocess.run(
+                    [sys.executable, "-B", "-X", "utf8", str(check_cli), sub, str(project)],
+                    capture_output=True, text=True, encoding="utf-8",
+                )
+                self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+
+            # Tampering with .trans-p size must be caught by exported_type_issues.
+            overlay_path.write_text(overlay_html.replace("font-size: 32px;", "font-size: 20px;", 1), encoding="utf-8")
+            self.assertIn("channel_type_role", [issue["type"] for issue in exported_type_issues(project)])
+
+        # Guardrails on invalid translation manifest inputs.
+        for bad_overlay in (
+            {"beat": 1, "translation_layout": "below_original", "translation": ["测试"]},
+            {"beat": 1, "translation_font_size": 22, "translation": ["测试"]},
+            {"beat": 1, "pin_only": True, "translation": ["赏析固定句不带译文"]},
+            {"beat": 1, "translation": ["混入<长|ZHANG3>多音字标签"]},
+            {"beat": 1, "translation": [{"text": "有效文本", "seg_index": -1}]},
+        ):
+            with self.subTest(bad_overlay=bad_overlay):
+                with self.assertRaises(ValueError):
+                    check_type_overrides(card, [bad_overlay])
 
 
 class SharedStandardsTests(unittest.TestCase):

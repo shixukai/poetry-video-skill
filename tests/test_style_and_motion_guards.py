@@ -776,6 +776,69 @@ class StyleAndMotionGuardTests(unittest.TestCase):
             self.assertEqual(bad_rep["status"], "failed")
             self.assertTrue(any("缩略图" in x for x in bad_rep["issues"]), bad_rep["issues"])
 
+    def test_publish_kit_warns_when_bilibili_copy_missing(self):
+        import argparse
+        import contextlib
+        import hashlib
+        import io
+        from PIL import Image
+        import check_consistency as cc
+
+        sys.path.insert(0, str(REPO / "shared/scripts"))
+        import episode_standards as es  # noqa: E402
+
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            pk = root / "publish_kit"
+            pk.mkdir()
+            covers = {
+                "cover_a": ("cover_16x9_A_poetic.jpg", (1920, 1080)),
+                "cover_b": ("cover_16x9_B_emotional.jpg", (1920, 1080)),
+                "cover_4x3": ("cover_4x3_xiaohongshu.jpg", (1440, 1080)),
+                "cover_vertical": ("cover_3x4_vertical.jpg", (1080, 1440)),
+            }
+            handoff_covers = {}
+            for idx, (variant, (fname, size)) in enumerate(covers.items()):
+                p = pk / fname
+                Image.new("RGB", size, (30 + idx * 10, 50, 70)).save(p, format="JPEG")
+                handoff_covers[variant] = {
+                    "file": fname,
+                    "character": "poet",
+                    "person_visible": True,
+                    "observation": "Poet visible right of center",
+                    "sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
+                }
+            record = {
+                "format": es.COVER_HANDOFF_FORMAT,
+                "status": "confirmed",
+                "author": "叶绍翁",
+                "title": "游园不值",
+                "standard_name": "叶绍翁_游园不值",
+                "visual": {"covers": handoff_covers},
+            }
+            record["preview_id"] = es.cover_preview_id(record)
+            handoff = root / "cover_handoff.json"
+            handoff.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+            copy_md = pk / "publish_copy.md"
+            base_copy = "## 抖音 / 西瓜视频 / 今日头条\n00:00 开场\n置顶评论：欢迎留言\n\n## 小红书\n简短文案\n"
+            copy_md.write_text(base_copy, encoding="utf-8")
+
+            args = argparse.Namespace(publish_kit_dir=str(pk), preprocess_handoff=handoff, master_height=1080)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cc.cmd_publish_kit(args)
+            rep = json.loads(buf.getvalue())
+            self.assertEqual(rc, 0, rep)
+            self.assertTrue(any("Bilibili" in w for w in rep["warnings"]), rep["warnings"])
+
+            copy_md.write_text(base_copy + "\n## Bilibili\n赏析版与朗诵版\n", encoding="utf-8")
+            buf2 = io.StringIO()
+            with contextlib.redirect_stdout(buf2):
+                rc2 = cc.cmd_publish_kit(args)
+            rep2 = json.loads(buf2.getvalue())
+            self.assertEqual(rc2, 0, rep2)
+            self.assertFalse(any("Bilibili" in w for w in rep2["warnings"]), rep2["warnings"])
+
 
 if __name__ == "__main__":
     unittest.main()

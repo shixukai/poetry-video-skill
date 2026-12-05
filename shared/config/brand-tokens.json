@@ -265,7 +265,7 @@
     "ink_secondary": "#2B3538",
     "seal_cinnabar": "#9E2A2B",
     "caption_ivory": "#F6F1E6",
-    "calligraphy_halo": "rgba(252, 244, 220, 0.85)"
+    "calligraphy_halo": "rgba(252, 246, 230, 0.56)"
   },
   "mood_palette_presets": {
     "rainy_emerald_clearing": "Translucent misty emerald foliage & overcast silver-jade rain -> warm amber-gold clearing sunbeams",
@@ -293,6 +293,42 @@
     "attribution": {"face": "annotation_regular", "weight": 400, "px": 26},
     "seal": {"face": "brush_title", "weight": 400, "px": 18},
     "pinned_verse": {"face": "verse_serif", "weight": 600, "px": 27},
+    "verse_translation": {
+      "face": "caption_medium",
+      "weight": 500,
+      "px": 32,
+      "vertical_px": 28,
+      "default_layout": "side_horizontal",
+      "supported_layouts": ["side_horizontal", "side_vertical"],
+      "horizontal_width_px": 408,
+      "line_height": 1.48,
+      "letter_spacing_px": 0.8,
+      "vertical_line_height": 1.56,
+      "vertical_letter_spacing_px": 1.2,
+      "clause_gap_px": 16,
+      "max_visible_clauses": 2,
+      "target_chars_per_clause": [18, 26],
+      "rolling_window_char_threshold": 60,
+      "bottom_safe_y_px": 820,
+      "active_opacity": 0.98,
+      "spoken_opacity": 0.78,
+      "color_light": "#1E282B",
+      "color_dark": "#ECE4D2",
+      "text_shadow_light": "0 0 16px rgba(252, 246, 230, 0.98), 0 1px 4px rgba(255, 250, 238, 0.92)",
+      "text_shadow_dark": "0 2px 16px rgba(6, 5, 4, 0.98), 0 0 10px rgba(6, 5, 4, 0.84)",
+      "long_text_min_hanzi": 80,
+      "long_text_min_poem_beats": 4
+    },
+    "verse_translation_tag": {
+      "face": "caption_medium",
+      "weight": 500,
+      "px": 22,
+      "vertical_px": 20,
+      "label_horizontal": "译文",
+      "label_vertical": "〔译〕",
+      "color_light": "#9E2A2B",
+      "color_dark": "#E2B378"
+    },
     "caption": {
       "face": "caption_medium",
       "weight": 500,
@@ -371,7 +407,7 @@
     "visual_inspection_required": true,
     "banned_public_studio_names": ["追光", "Light Chaser", "LightChaser", "皮克斯", "Pixar", "吉卜力", "Ghibli", "迪士尼", "Disney"],
     "copy_file": "publish_copy.md",
-    "mandatory_platforms": ["抖音/西瓜/头条/番茄小说", "小红书"],
-    "optional_platforms": ["Bilibili", "微信视频号"]
+    "mandatory_platforms": ["抖音/西瓜/头条/番茄小说", "Bilibili", "小红书"],
+    "optional_platforms": ["微信视频号"]
   }
 }

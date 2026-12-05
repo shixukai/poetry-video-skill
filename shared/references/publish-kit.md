@@ -6,11 +6,11 @@ Every episode MUST produce a complete, visually inspected `publish_kit/` directo
 
 ## Required Deliverables (`<episode_dir>/publish_kit/`)
 
-1. **Cover A (`cover_16x9_A_<variant_or_slug>.jpg`, default `cover_16x9_A_poetic.jpg`, `1920×1080`)** — Poetic vertical calligraphy + cinnabar seal edition for `16:9` horizontal cover slots (Douyin / Xigua / Toutiao / Bilibili).
+1. **Cover A (`cover_16x9_A_<variant_or_slug>.jpg`, default `cover_16x9_A_poetic.jpg`, `1920×1080`)** — Poetic vertical calligraphy + cinnabar seal edition for `16:9` horizontal cover slots (Douyin / Toutiao / Bilibili).
 2. **Cover B (`cover_16x9_B_<variant_or_slug>.jpg`, default `cover_16x9_B_emotional.jpg`, `1920×1080`)** — High-CTR emotional portrait + bold two-line hook edition for `16:9` horizontal A/B testing.
 3. **Xiaohongshu `4:3` Cover (`cover_4x3_xiaohongshu.jpg`, `1440×1080`)** — Independently composed `4:3` landscape cover for Xiaohongshu (paired with the `1920×1080` 16:9 landscape master; supports `"emotional"` and `"poetic"` layouts).
 4. **Vertical `3:4` Cover (`cover_3x4_vertical.jpg`, `1080×1440`)** — `3:4` vertical movie-poster composition for Douyin / Toutiao / WeChat Channels mobile feed slots (do NOT use `3:4` for Xiaohongshu).
-5. **Multi-platform copy (`publish_copy.md`).** Prepare paste-ready Chinese titles, descriptions, verified chapters, tags and a pinned comment for both the appreciation and recitation editions. Cover Douyin Creator Center and its Xigua Video, Toutiao and Fanqie Novel destinations, plus Xiaohongshu. Include Bilibili and WeChat Channels when requested. YouTube is outside the release scope.
+5. **Multi-platform copy (`publish_copy.md`).** Prepare paste-ready Chinese titles, descriptions, verified chapters, tags and a pinned comment for both the appreciation and recitation editions. Cover Douyin Creator Center and its Toutiao and Fanqie Novel destinations, plus Bilibili and Xiaohongshu. Include WeChat Channels when requested. YouTube is outside the release scope.
 
 ## Cover Design & Typography Invariants
 
@@ -23,17 +23,25 @@ Every episode MUST produce a complete, visually inspected `publish_kit/` directo
 
 ## Multi-Platform Copy Invariants (`publish_copy.md`)
 
-- **Douyin Creator Center** (primary route for Douyin, Xigua Video, Toutiao and Fanqie Novel)
-  - Write separate, searchable titles for the appreciation and recitation editions, each at most 30 code points. Use the poem or poet’s name and keep the wording warm and restrained.
-  - Concise literary description (`<= 1000` codepoints including tags, zero `@` mentions) with vivid, non-spoiling opening lines 1–2, full original poem/ci, core tags (`#古诗词` etc.), and one copy-ready interactive **pinned comment (`置顶评论`)** inviting personal resonance or next-poem requests.
-  - **Resolution honesty:** never claim `4K` in titles or descriptions when the rendered master is `1080p`.
+- **Shared hygiene & tone (all destinations):**
+  - Keep titles, descriptions, tags and pinned comments audience-focused and restrained in literary tone — strip third-party animation studio or benchmark names (`追光`, `Light Chaser`, `Pixar`, `Ghibli`, `Disney`, etc.), software/model/render credits, and exam-style jargon (`诗眼`, `颈联`, `以动衬静`, `表现了作者`); use platform AI disclosure controls instead.
+  - **Opening lines (lines 1–2):** Mobile players overlay the first two lines over the playing video. Open with vivid poetic atmosphere or the poet's real human moment rather than textbook summaries or spoiling the closing emotional turn.
+  - **Search findability:** Place searchable anchor words (poem title, poet name, famous verse line, dynasty/form such as `唐诗` / `宋词`) early in the title and naturally in description/tags — never stuff unrelated trending words. `publish_copy.md` supplies stable core search anchors and poem/poet/dynasty tags, while live high-heat platform topics (`#话题` / `参与话题`) and eligible activities (`活动` / `参与活动`) are inspected and associated per platform at publishing time via `poetry-video-publishing` without displacing core anchors.
+  - **Off-video pinned comment (`置顶评论`, required):** Because the film ends cleanly on the full-poem calligraphy closing card with zero verbal subscribe-begging or tail questions, every public release packages one copy-ready pinned comment (and optional closing line below line 2 of the description) using one natural move:
+    1. **Personal resonance prompt:** invite viewers to recall a lived moment tied to a key verse (`你是在哪一个瞬间，突然读懂了这句「……」？评论区聊聊`),
+    2. **Next-poem request:** invite viewers to nominate the next poet or poem (`下一期想听哪一首古诗词，欢迎在评论区点题`), or
+    3. **Full-poem closing card tip:** gently note that the full vertical poem card sits at the end for saving/screenshots (in copy/pinned comment only, never spoken over the ending).
+  - **Resolution & script parity:** Never claim `4K` when the rendered master is `1080p`. Historical dates, place names, and poet age in `publish_copy.md` must match the narrated episode script verbatim. YouTube copy is not required.
+- **Douyin Creator Center** (primary route for Douyin, Toutiao and Fanqie Novel)
+  - Write separate, searchable titles for the appreciation and recitation editions, each `<= 30` codepoints. Use the poem or poet’s name and keep the wording warm and restrained.
+  - Concise literary description (`<= 1000` codepoints including tags, zero `@` mentions) with vivid non-spoiling lines 1–2, full original poem/ci, core tags (`#古诗词` etc.), and one copy-ready `置顶评论`.
 - **Xiaohongshu** (mandatory)
-  - 3 short hook titles (clearly distinguishing `赏析` vs `纯享朗诵` when needed), restrained literary body copy (matching the episode's emotional arc without exam jargon), clean hashtags (`#古诗词`, poet/poem/dynasty), and a resonance question or next-poem prompt.
-- **Bilibili and WeChat Channels** (optional — include when requested)
-  - Bilibili: 3–5 candidate titles covering narrative storytelling, emotional resonance, and classic collection angles; recommended category (e.g. `人文历史 → 文学 / 古诗词`), concise description, full original poem/ci, 8–10 tags, interactive pinned comment, and exact chapter table (`00:00`, opening recitation start, each story/appreciation beat, closing full-poem showcase card) computed from the episode's actual `voice_summary.json` + `voice_offset_s` (and `finale_start`) — never guessed.
-  - WeChat Channels: short literary hook titles, concise body copy, and clean hashtags.
+  - 3 short hook titles (keep concise for Xiaohongshu's note title field, clearly distinguishing `赏析` vs `纯享朗诵` when needed), restrained literary body copy (matching the episode's emotional arc without exam jargon), clean hashtags (`#古诗词`, poet/poem/dynasty), and a resonance question or next-poem prompt.
+- **Bilibili**
+  - Prepare copy for two independent works. Provide 3–5 title candidates across the pair. Each chosen public title must include its edition label (`赏析版` or `朗诵版`). The appreciation title can introduce a reading of the poem, and the recitation title can use a recognizable line.
+  - Give each edition a concise description, the full original poem, 8–10 relevant tags, a pinned-comment draft and a suitable available category such as `知识`. Verify its chapter times against its own master and timing records (`voice_summary.json`, `voice_offset_s`, `finale_start`). Include the opening, recitation, any commentary present in that cut, and the closing poem card.
+- **WeChat Channels** (when requested). Prepare short literary hook titles, concise body copy, and clean hashtags.
 - **Read the copy aloud.** What could a viewer tell a friend in one sentence about this particular poem? For 《游园不值》, “他没能进园，却从墙头那一枝红杏，看见了满园春色。” The poem can supply wonder, surprise, solitude or quiet grief. Choose the feeling the words and finished film actually convey.
-- **Script parity:** historical dates, place names, and poet age in `publish_copy.md` MUST match the narrated episode script verbatim. YouTube copy is not required.
 
 ## Gate & Staging
 

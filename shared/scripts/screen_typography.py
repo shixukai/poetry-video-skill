@@ -19,6 +19,14 @@ SELECTORS = {"title": ".fp-title", "secondary_title": ".fp-title-sub", "verse": 
              "opening_title": ".brush-title", "opening_secondary": ".brush-title-sub", "opening_verse": ".verse-col",
              "opening_seal": ".seal", "attribution": ".author-txt, .fp-meta",
              "pinned_verse": ".pinned-col", "caption": ".cap-cue"}
+TRANSLATION_SELECTORS = {
+    "verse_translation": ".trans-p",
+    "verse_translation_vertical": ".trans-v-body",
+    "verse_translation_tag": ".trans-tag",
+    "verse_translation_tag_vertical": ".trans-v-tag",
+}
+TRANSLATION_LAYOUTS = ("side_horizontal", "side_vertical")
+POLYPHONE_TAG_RE = re.compile(r"<[^|<>]+\|[A-Za-z0-9]+>")
 WRAPPER_QUOTE_PAIRS = (("「", "」"), ("『", "』"), ("“", "”"), ('"', '"'), ("‘", "’"))
 
 
@@ -52,6 +60,155 @@ def caption_style_css():
         f"      text-shadow: {c['text_shadow']}; opacity: 0;\n"
         f"    }}"
     )
+
+
+def translation_spec():
+    t = ROLES.get("verse_translation", {})
+    tag = ROLES.get("verse_translation_tag", {})
+    return {
+        "face": str(t.get("face", "caption_medium")),
+        "weight": int(t.get("weight", 500)),
+        "px": int(t.get("px", 32)),
+        "vertical_px": int(t.get("vertical_px", 28)),
+        "default_layout": str(t.get("default_layout", "side_horizontal")),
+        "supported_layouts": tuple(t.get("supported_layouts", TRANSLATION_LAYOUTS)),
+        "horizontal_width_px": int(t.get("horizontal_width_px", 408)),
+        "line_height": str(t.get("line_height", 1.48)),
+        "letter_spacing_px": str(t.get("letter_spacing_px", 0.8)),
+        "vertical_line_height": str(t.get("vertical_line_height", 1.56)),
+        "vertical_letter_spacing_px": str(t.get("vertical_letter_spacing_px", 1.2)),
+        "clause_gap_px": int(t.get("clause_gap_px", 16)),
+        "max_visible_clauses": int(t.get("max_visible_clauses", 2)),
+        "rolling_window_char_threshold": int(t.get("rolling_window_char_threshold", 60)),
+        "bottom_safe_y_px": int(t.get("bottom_safe_y_px", 820)),
+        "active_opacity": float(t.get("active_opacity", 0.98)),
+        "spoken_opacity": float(t.get("spoken_opacity", 0.78)),
+        "color_light": str(t.get("color_light", "#1E282B")),
+        "color_dark": str(t.get("color_dark", "#ECE4D2")),
+        "text_shadow_light": str(t.get("text_shadow_light", "0 0 16px rgba(252, 246, 230, 0.98), 0 1px 4px rgba(255, 250, 238, 0.92)")),
+        "text_shadow_dark": str(t.get("text_shadow_dark", "0 2px 16px rgba(6, 5, 4, 0.98), 0 0 10px rgba(6, 5, 4, 0.84)")),
+        "tag_face": str(tag.get("face", "caption_medium")),
+        "tag_weight": int(tag.get("weight", 500)),
+        "tag_px": int(tag.get("px", 22)),
+        "tag_vertical_px": int(tag.get("vertical_px", 20)),
+        "label_horizontal": str(tag.get("label_horizontal", "译文")),
+        "label_vertical": str(tag.get("label_vertical", "〔译〕")),
+        "tag_color_light": str(tag.get("color_light", "#9E2A2B")),
+        "tag_color_dark": str(tag.get("color_dark", "#E2B378")),
+    }
+
+
+def translation_type_css():
+    """Emit locked channel font-family/weight/size rules for long-text recitation translation."""
+    s = translation_spec()
+    body_family = FACES[s["face"]][0]
+    tag_family = FACES[s["tag_face"]][0]
+    return "\n".join([
+        f'.trans-p {{ font-family: "{body_family}", serif; font-weight: {s["weight"]}; font-size: {s["px"]:g}px; }}',
+        f'.trans-v-body {{ font-family: "{body_family}", serif; font-weight: {s["weight"]}; font-size: {s["vertical_px"]:g}px; }}',
+        f'.trans-tag {{ font-family: "{tag_family}", serif; font-weight: {s["tag_weight"]}; font-size: {s["tag_px"]:g}px; }}',
+        f'.trans-v-tag {{ font-family: "{tag_family}", serif; font-weight: {s["tag_weight"]}; font-size: {s["tag_vertical_px"]:g}px; }}',
+    ])
+
+
+def translation_style_css():
+    """Emit layout, color, shadow and hairline styles for recitation side-translation."""
+    s = translation_spec()
+    return f"""    .trans-rule {{
+      width: 1.5px; height: 280px; margin-top: 16px; opacity: 0;
+      background: linear-gradient(to bottom, rgba(158, 42, 43, 0.06), rgba(158, 42, 43, 0.48) 20%, rgba(74, 107, 98, 0.34) 80%, rgba(74, 107, 98, 0.04));
+      transform-origin: top center;
+    }}
+    .callig-panel.dark-theme .trans-rule {{
+      background: linear-gradient(to bottom, rgba(226, 179, 120, 0.06), rgba(226, 179, 120, 0.54) 20%, rgba(226, 179, 120, 0.24) 80%, rgba(226, 179, 120, 0.04));
+    }}
+    .trans-h-block {{
+      width: {s['horizontal_width_px']}px; margin-top: 12px;
+      display: flex; flex-direction: column; gap: 12px;
+    }}
+    .trans-tag-row {{ display: flex; align-items: center; gap: 10px; opacity: 0; }}
+    .trans-tag {{
+      letter-spacing: 3px; color: {s['tag_color_light']};
+      text-shadow: 0 0 12px rgba(252, 246, 230, 0.96);
+    }}
+    .callig-panel.dark-theme .trans-tag {{
+      color: {s['tag_color_dark']};
+      text-shadow: 0 2px 10px rgba(6, 5, 4, 0.92);
+    }}
+    .trans-tag-line {{
+      flex: 1; height: 1px;
+      background: linear-gradient(to right, rgba(158, 42, 43, 0.38), rgba(158, 42, 43, 0));
+    }}
+    .callig-panel.dark-theme .trans-tag-line {{
+      background: linear-gradient(to right, rgba(226, 179, 120, 0.46), rgba(226, 179, 120, 0));
+    }}
+    .trans-clauses {{ position: relative; display: flex; flex-direction: column; gap: {s['clause_gap_px']}px; }}
+    .trans-page {{ display: flex; flex-direction: column; gap: {s['clause_gap_px']}px; }}
+    .trans-page.trans-page-overlay {{ position: absolute; top: 0; left: 0; right: 0; }}
+    .trans-p {{
+      line-height: {s['line_height']}; letter-spacing: {s['letter_spacing_px']}px; text-align: left;
+      color: {s['color_light']}; text-shadow: {s['text_shadow_light']}; opacity: 0;
+    }}
+    .callig-panel.dark-theme .trans-p {{
+      color: {s['color_dark']}; text-shadow: {s['text_shadow_dark']};
+    }}
+    .trans-v-wrap {{
+      display: flex; flex-direction: row-reverse; align-items: flex-start; gap: 10px; margin-top: 14px;
+    }}
+    .trans-v-tag {{
+      writing-mode: vertical-rl; letter-spacing: 3px; color: {s['tag_color_light']};
+      margin-top: 2px; opacity: 0;
+      text-shadow: 0 0 12px rgba(252, 246, 230, 0.96);
+    }}
+    .callig-panel.dark-theme .trans-v-tag {{
+      color: {s['tag_color_dark']};
+      text-shadow: 0 2px 10px rgba(6, 5, 4, 0.92);
+    }}
+    .trans-v-body {{
+      writing-mode: vertical-rl; text-orientation: mixed;
+      line-height: {s['vertical_line_height']}; letter-spacing: {s['vertical_letter_spacing_px']}px;
+      color: {s['color_light']}; text-shadow: {s['text_shadow_light']};
+    }}
+    .callig-panel.dark-theme .trans-v-body {{
+      color: {s['color_dark']}; text-shadow: {s['text_shadow_dark']};
+    }}
+    .trans-v-clause {{ opacity: 0; }}"""
+
+
+def normalize_translation_clauses(raw):
+    """Normalize manifest overlay `translation` field into a list of {'text', 'seg_index'} clauses."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        items = [part.strip() for part in raw.splitlines() if part.strip()]
+        if not items:
+            return []
+        clauses = [{"text": item, "seg_index": None} for item in items]
+    elif isinstance(raw, list):
+        clauses = []
+        for idx, entry in enumerate(raw):
+            if isinstance(entry, str):
+                text = entry.strip()
+                seg_index = None
+            elif isinstance(entry, dict):
+                raw_text = entry.get("text")
+                if not isinstance(raw_text, str) or not raw_text.strip():
+                    raise ValueError(f"verse_overlays translation[{idx}] requires a non-empty text string.")
+                text = raw_text.strip()
+                seg_index = entry.get("seg_index")
+                if seg_index is not None:
+                    if isinstance(seg_index, bool) or not isinstance(seg_index, int) or seg_index < 0:
+                        raise ValueError(f"verse_overlays translation[{idx}].seg_index must be a non-negative integer.")
+            else:
+                raise ValueError(f"verse_overlays translation[{idx}] must be a string or {{text, seg_index}} object.")
+            if text:
+                clauses.append({"text": text, "seg_index": seg_index})
+    else:
+        raise ValueError("verse_overlays translation must be a string or a list of clauses.")
+    for idx, cl in enumerate(clauses):
+        if POLYPHONE_TAG_RE.search(cl["text"]):
+            raise ValueError(f"verse_overlays translation[{idx}] contains a leaked polyphone tag: {cl['text']!r}")
+    return clauses
 
 
 def font_css(base):
@@ -119,14 +276,29 @@ def seal_layout(author, inscription, *, opening=False):
 def check_type_overrides(card, overlays=()):
     """Allow legacy values when identical to the channel role and identify conflicting inputs."""
     px = sizes(card["title"], len(card["columns"]), card.get("title_size"))
+    supported_layouts = translation_spec()["supported_layouts"]
     for i, row in enumerate((card, *overlays)):
         role_pair = (("font_size", "opening_verse"), ("title_size", "opening_title")) if i else (("font_size", "verse"), ("title_size", "title"))
         for key, role in role_pair:
             if row.get(key) is not None and row[key] != px[role]:
                 raise ValueError(f"Channel typography requires {role} at {px[role]} px. Remove the {key} override.")
-        for key in ("font", "font_family", "font_weight", "fontFamily", "fontSize", "css"):
+        for key in ("font", "font_family", "font_weight", "fontFamily", "fontSize", "css",
+                    "translation_font", "translation_font_family", "translation_font_size",
+                    "translation_font_weight", "translation_color"):
             if key in row:
                 raise ValueError(f"Channel typography is set by text role. Remove the {key} override.")
+        if i:
+            layout = row.get("translation_layout")
+            if layout is not None and layout not in supported_layouts:
+                raise ValueError(
+                    f"Unsupported translation_layout {layout!r}; expected one of {supported_layouts}."
+                )
+            clauses = normalize_translation_clauses(row.get("translation"))
+            if clauses and row.get("pin_only"):
+                raise ValueError(
+                    "Recitation side-translation belongs to non-pin_only recitation overlays; "
+                    "remove translation on pin_only appreciation overlays."
+                )
 
 
 def glyph(ch):
@@ -158,6 +330,14 @@ def exported_type_issues(project):
                 issues.append({"type": "channel_type_role", "path": str(path), "role": line.split(" {")[0]})
             style = style.replace(line, "")
         roles = {sel.strip() for group in SELECTORS.values() for sel in group.split(",")}
+        has_trans_css = any(sel in style for sel in TRANSLATION_SELECTORS.values())
+        has_trans_payload = bool(re.search(r'"translation_clauses"\s*:\s*\[\s*\{', source))
+        if path == panels and (has_trans_css or has_trans_payload):
+            for line in translation_type_css().splitlines():
+                if line not in style:
+                    issues.append({"type": "channel_type_role", "path": str(path), "role": line.split(" {")[0]})
+                style = style.replace(line, "")
+            roles |= set(TRANSLATION_SELECTORS.values())
         for selectors, body in re.findall(r'([^{}]+)\{([^{}]*)\}', style):
             found = set(re.findall(r'\.[\w-]+', selectors))
             if path == captions and ".cap-verse" in found:

@@ -119,6 +119,28 @@ class ArchiveStorageTests(unittest.TestCase):
         self.assertIn("overlap", self.cli("archive", "--slug", self.slug, code=2)["message"])
         self.assertEqual((self.pending / first).read_bytes(), b"changed")
 
+    def test_inspect_and_verify_check_cover_hashes_against_receipt(self):
+        cover_name = "cover_16x9_A_poetic.jpg"
+        cover_path = self.pending / "publish_kit" / cover_name
+        cover_path.write_bytes(b"cover-bytes")
+        rec_path = self.pending / "delivery_receipt.json"
+        rec = json.loads(rec_path.read_text(encoding="utf-8"))
+        rec["cover_sha256"] = {cover_name: hashlib.sha256(b"cover-bytes").hexdigest()}
+        rec_path.write_text(json.dumps(rec), encoding="utf-8")
+
+        ok = self.cli("inspect", "--slug", self.slug)
+        self.assertEqual(ok["status"], "ok")
+        self.assertEqual(ok["receipt_issues"], [])
+
+        cover_path.write_bytes(b"tampered-cover")
+        bad = self.cli("inspect", "--slug", self.slug, code=1)
+        self.assertEqual(bad["status"], "warning")
+        self.assertTrue(any(cover_name in item and "sha256 mismatch" in item for item in bad["receipt_issues"]), bad["receipt_issues"])
+
+        bad_ver = self.cli("verify", "--slug", self.slug, "--source", "publish", code=1)
+        self.assertEqual(bad_ver["status"], "failed")
+        self.assertTrue(any(cover_name in item and "sha256 mismatch" in item for item in bad_ver["issues"]), bad_ver["issues"])
+
 
 if __name__ == "__main__":
     unittest.main()

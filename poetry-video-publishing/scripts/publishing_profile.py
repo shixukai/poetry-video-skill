@@ -31,6 +31,28 @@ def merge_settings(defaults, preferences):
     return result
 
 
+def harmonize_topic_activity_settings(settings, preferences):
+    """Synchronize legacy douyin_join_eligible_activities with nested platform settings."""
+    explicit_legacy = "douyin_join_eligible_activities" in preferences
+    pref_topics = preferences.get("topics_and_activities")
+    pref_platforms = pref_topics.get("platforms") if isinstance(pref_topics, dict) else None
+    pref_douyin = pref_platforms.get("douyin") if isinstance(pref_platforms, dict) else None
+    explicit_nested = isinstance(pref_douyin, dict) and "join_eligible_activities" in pref_douyin
+
+    topics = dict(settings.get("topics_and_activities") or {})
+    platforms = dict(topics.get("platforms") or {})
+    douyin = dict(platforms.get("douyin") or {})
+    platforms["douyin"] = douyin
+    topics["platforms"] = platforms
+    settings["topics_and_activities"] = topics
+
+    if explicit_legacy and not explicit_nested:
+        douyin["join_eligible_activities"] = settings.get("douyin_join_eligible_activities")
+    elif explicit_nested and not explicit_legacy:
+        settings["douyin_join_eligible_activities"] = douyin.get("join_eligible_activities")
+    return settings
+
+
 def resolve_profile(override=None):
     settings = read_object(DEFAULTS)
     if override is None:
@@ -43,7 +65,13 @@ def resolve_profile(override=None):
     path = Path(override).resolve(strict=True)
     if path.is_relative_to(SKILL.parent):
         raise ValueError("Keep the private publishing profile outside the installed skill tree")
-    settings = merge_settings(settings, read_object(path))
+    preferences = read_object(path)
+    settings = harmonize_topic_activity_settings(merge_settings(settings, preferences), preferences)
+    excluded = settings.get("excluded_platforms") or ()
+    for section_name, field in (("platform_sync", "targets"), ("video_download", "platforms")):
+        section = settings.get(section_name)
+        if isinstance(section, dict) and isinstance(section.get(field), list):
+            section[field] = [platform for platform in section[field] if platform not in excluded]
     notes = path.with_name("publishing-notes.local.md")
     return settings, path, notes if notes.is_file() else None
 

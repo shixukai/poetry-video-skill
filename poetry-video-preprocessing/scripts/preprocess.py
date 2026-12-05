@@ -36,7 +36,7 @@ STANDARD_INPUTS = {
                  for edition in EDITIONS},
 }
 STANDARD_DIRS = ("script", "cuts", "refs/plates", "prompts", "originals", "frames", "covers", "qa/preprocess")
-OK_STATUSES = ("clear", "cover_revision", "initialized", "planned", "ready", "not_required", "passed", "composed", "confirmed",
+OK_STATUSES = ("clear", "cover_revision", "initialized", "planned", "preview_ready", "ready", "not_required", "passed", "composed", "confirmed",
                "awaiting_visual_review", "verified", "verified_local", "delivered", "already_delivered", "clean")
 
 
@@ -315,6 +315,23 @@ def nonstandard_inputs(config):
 
 # --- Plan -------------------------------------------------------------------------------------
 
+def scene_master_file(episode, spec_path, spec, bible, bible_path, scene_id):
+    """Resolve the same scene artwork for image jobs and the creator's preview."""
+    import continuity
+
+    scene = (bible.get("scenes") or {}).get(scene_id) or {}
+    if scene.get("master_image"):
+        path = continuity.bible_file(bible, bible_path, scene["master_image"])
+        return path if path and path.is_file() else None
+    key = scene.get("master")
+    if not key:
+        return None
+    originals = spec_path.parent / spec.get("out_dir", "keyframes")
+    candidates = [episode / "frames" / key / "first.png", episode / "refs" / f"{key}.png",
+                  episode / "refs" / f"{key}.jpg", originals / f"{key}.png", originals / f"{key}.jpg"]
+    return next((path for path in candidates if path.is_file()), None)
+
+
 def edition_plan(edition, config, episode, shots, project):
     manifest_path = episode / config["manifest"]
     manifest = read_json(manifest_path)
@@ -450,18 +467,21 @@ def load_plan(episode, check_files, *, config=None, legacy_clues=True):
 
 
 def process_project(command, episode, root, *, read_only=False, requested_master=None):
-    """plan, compose-finale, review and verify on a local workspace (verify may be read-only)."""
+    """Plan, preview, compose, review or verify a local workspace (verify may be read-only)."""
     from storyboard import missing_storyboard_fields, render_storyboard, storyboard_path
+    from storyboard_preview import write_cover_preview, write_storyboard_preview
     from finale_reference import assess_typography, inspect_candidate_frames, inspect_reference, require_master
 
     qa = episode / QA_DIR
     receipt = episode / LOCAL_RECEIPT
-    if not read_only and receipt.exists():
+    if not read_only and command != "preview" and receipt.exists():
         # Any later stage makes the earlier local preview stale until verify runs again.
         write_json(receipt, {"status": "requires_verification"})
     project = read_json(episode / "preprocess.json")
+    if command == "preview" and require_clear_dedup(episode, project, allow_cover_revision=True)["status"] == "cover_revision":
+        return {"status": "preview_ready", "preview_html": write_cover_preview(episode, project)}
     shots, orders, size, bible, refs, continuity_warnings = load_plan(
-        episode, command not in ("plan", "compose-finale"), config=project, legacy_clues=not read_only,
+        episode, command not in ("plan", "preview", "compose-finale"), config=project, legacy_clues=not read_only,
     )
     reference = project.get("finale_reference")
     card = next(iter(orders.values()))[-1]["finale_card"]
@@ -482,10 +502,19 @@ def process_project(command, episode, root, *, read_only=False, requested_master
     storyboard = storyboard_path(episode)
     rendered = render_storyboard(episode, project, shots, orders, bible=bible)
     missing_fields = missing_storyboard_fields(project, shots, orders)
-    if not read_only:
+    if not read_only and (command != "preview" or not storyboard.is_file() or storyboard.read_text(encoding="utf-8-sig") != rendered):
         write_text(storyboard, rendered)
-    if command == "plan":
-        return {"status": "planned", "unique_shots": len(shots), "required_images": 2 * len(shots),
+    if command in ("plan", "preview"):
+        overview = None
+        if command == "preview" and all((episode / "frames" / key / f"{side}.png").is_file()
+                                        for key in shots for side in ("first", "last")):
+            from frame_review import make_overview
+
+            overview = episode / OVERVIEW_NAME
+            make_overview(overview, project, shots, orders, root)
+        page = write_storyboard_preview(episode, project, shots, orders, bible, storyboard, overview=overview)
+        return {"status": "planned" if command == "plan" else "preview_ready", "preview_html": page,
+                "unique_shots": len(shots), "required_images": 2 * len(shots),
                 "orders": {e: [{"key": r["key"], "beat": r["beat"]} for r in rows] for e, rows in orders.items()},
                 "storyboard": storyboard.name, "nonstandard_inputs": nonstandard_inputs(project),
                 "finale_typography": assessment,
@@ -531,6 +560,10 @@ def process_project(command, episode, root, *, read_only=False, requested_master
         if not read_only:
             make_overview(episode / OVERVIEW_NAME, project, shots, orders, root)
             report["overview"] = OVERVIEW_NAME
+    if not read_only:
+        overview = episode / OVERVIEW_NAME if command == "verify" else None
+        report["preview_html"] = write_storyboard_preview(episode, project, shots, orders, bible, storyboard, overview=overview)
+        if command == "verify":
             write_json(receipt, report)
     return report
 
@@ -540,7 +573,7 @@ def process_project(command, episode, root, *, read_only=False, requested_master
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("dedup", "init", "plan", "image-job", "character-style", "compose-finale", "covers", "review", "verify", "deliver", "audit"):
+    for name in ("dedup", "init", "plan", "preview", "image-job", "character-style", "compose-finale", "covers", "review", "verify", "deliver", "audit"):
         p = sub.add_parser(name)
         if name != "audit":
             p.add_argument("episode", type=Path,
@@ -569,7 +602,7 @@ def main():
         if name == "character-style":
             mode = p.add_mutually_exclusive_group()
             mode.add_argument("--check", action="store_true",
-                              help="Require visual pass, head-to-body ratio <= 6.6 and creator pilot confirmation")
+                              help="Require visual pass, full-body height ratio within 4.8-6.6 heads and creator pilot confirmation")
             mode.add_argument("--confirm-pilot", action="store_true",
                               help="Record the creator's explicit confirmation of the current character sheets and scene-lit pilot")
             p.add_argument("--note", default="", help="Optional creator confirmation note for --confirm-pilot")
@@ -633,6 +666,10 @@ def main():
                     report = render_covers(episode)
                     if (episode / LOCAL_RECEIPT).is_file():
                         write_json(episode / LOCAL_RECEIPT, {"status": "requires_verification"})
+                if args.approved_preview is None:
+                    from storyboard_preview import write_cover_preview
+
+                    report["preview_html"] = write_cover_preview(episode, project)
         elif args.command == "image-job":
             from image_job import prepare_image_job
 

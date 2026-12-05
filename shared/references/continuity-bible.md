@@ -1,5 +1,7 @@
 # Continuity Bible — Props, Vehicles, Costume, Sets Across Cuts
 
+Contents: [Why things drift](#why-things-drift-and-what-fixes-each-cause) · [Files](#files-episode-workspace-never-the-skill) · [Dress for the passage](#dress-for-the-passage) ([Clothing in the verse](#clothing-in-the-verse), [Distinct facial identity](#distinct-facial-identity-and-cast-diversity-anti-clone), [Returning characters](#returning-characters), [Dynasty garments](#choose-dynasty-garments-textiles-and-status-from-the-passage), [Footwear](#differentiate-mens-and-womens-period-footwear), [Women's coiffure](#scene-rich-womens-coiffure-and-head-ornaments)) · [Writing locks](#writing-locks) · [Matching an action across a cut](#matching-an-action-across-a-cut) · [Workflow](#workflow-inside-skill-step-4--5) · [Rules of thumb](#rules-of-thumb)
+
 Command examples use the repository root as their working directory.
 
 A cut may change the **camera**, never the **world**. If the boat changes shape, the staff jumps hands, the cape disappears, the mountains behind the poet rearrange, or the afternoon turns into dusk between two shots of the same moment, the shot is a reject — same severity as face drift.
@@ -178,9 +180,11 @@ Use the shot's `entry_state` and `exit_state` when the audience should see an ac
 
 ## Workflow (inside SKILL step 4 → 5)
 
+Applies inside `poetry-video-production` Steps 4–5 (for scratch episodes or extra shots; preprocessing imports already carry verified endpoints and sheets).
+
 1. **Breakdown.** From the script and shot list, list every recurring person, costume piece, prop, vehicle, creature, and set. Group shots into scenes (one per physical set + continuous time). Decide legitimate state changes from the poem (rain stops, cape removed, lantern lit) and name them.
 2. **Bible.** Fill `continuity_bible.json`; mark worn/carried items `persistent` with an `owner`.
-3. **Sheets.** Character sheet as before. Object sheet: a `continuity: false`, `use_char: false` shot conditioned on the style anchor showing every recurring prop/vehicle front and side on a plain plate. Approve both, set `item_sheet`.
+3. **Sheets.** Character sheets follow the [art-bible face-lock workflow](art-bible.md#mandatory-cross-shot-face-lock--style-uniformity-workflow). Object sheet: a `continuity: false`, `use_char: false` shot conditioned on the style anchor showing every recurring prop/vehicle front and side on a plain plate. Approve both, set `item_sheet`.
 4. **Lint.** `python poetry-video-production/scripts/check_consistency.py continuity-lint <keyframes_spec.json> --check-files` → `status: passed`. (The keyframe generator also lints and aborts on issues.)
 5. **Masters first.** `python poetry-video-production/scripts/gen_qwen21_keyframes.py ... --spec <spec> --masters-only`. Approve a wide with the set's landmarks and physical light source readable. For recurring landscape inserts, choose an unoccupied wide as the scene's `master` and mark it `use_char: false`. Derive the occupied views with their character sheets. Keep the shared set and direction text about geography, water or wind. Put actor positions and gaze in actor shots. A populated wide can remain a `ref_shots` reference for matching those positions. Landscape inserts should reference views free of figures.
 6. **Coverage.** After approving the wides, rerun the generator with `--coverage-only` to use those exact images and sheets. Prefer `derive: true` for another scale on the same set. Use `ref_shots` to match a specific reverse angle or blocking. Preview the planned references with `--coverage-only --dry-run` and repair individual shots with `--coverage-only --only <shot_key>`. Generated prompts are logged to `<keyframes>/keyframe_prompts.json`.

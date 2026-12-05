@@ -18,7 +18,7 @@ from character_reference import read_identity_reference
 from character_style import character_anchor_for, check_anchor_hygiene, character_style, is_female_character, resolve_reject_board
 from episode_standards import hash_file
 from frame_review import board_font
-from preprocess import now, read_json, require, write_json, write_text
+from preprocess import now, read_json, require, scene_master_file, write_json, write_text
 from wardrobe import shot_readings, validate_wardrobe, worn_readings
 
 
@@ -44,27 +44,6 @@ def _labeled_cast_board(entries: list[tuple[Path, str]], out: Path, root: Path) 
     out.parent.mkdir(parents=True, exist_ok=True)
     board.save(out, format="PNG", compress_level=6)
     return out
-
-
-def _scene_master_file(episode: Path, spec_path: Path, spec: dict, bible: dict, bible_path: Path, scene_id: str) -> Path | None:
-    scene = (bible.get("scenes") or {}).get(scene_id) or {}
-    if scene.get("master_image"):
-        p = continuity.bible_file(bible, bible_path, scene["master_image"])
-        return p if p and p.is_file() else None
-    master_key = scene.get("master")
-    if not master_key:
-        return None
-    candidates = [
-        episode / "frames" / master_key / "first.png",
-        episode / "refs" / f"{master_key}.png",
-        episode / "refs" / f"{master_key}.jpg",
-        spec_path.parent / spec.get("out_dir", "keyframes") / f"{master_key}.png",
-        spec_path.parent / spec.get("out_dir", "keyframes") / f"{master_key}.jpg",
-    ]
-    for path in candidates:
-        if path.is_file():
-            return path
-    return None
 
 
 def _resolve_prev_frame(episode: Path, prev_token: str) -> Path:
@@ -239,7 +218,7 @@ def prepare_image_job(
                 prev_path = _resolve_prev_frame(episode, prev_token)
                 refs.append((prev_path.resolve(), f"the preceding approved frame ({prev_token}) - continue pose, props and screen direction"))
 
-            master_file = _scene_master_file(episode, spec_path, spec, bible, bible_path, shot["scene"])
+            master_file = scene_master_file(episode, spec_path, spec, bible, bible_path, shot["scene"])
             if master_file and all(master_file.resolve() != p for p, _ in refs):
                 refs.append((master_file.resolve(), "the approved scene master - preserve set geography, architecture, landmarks and light direction"))
 

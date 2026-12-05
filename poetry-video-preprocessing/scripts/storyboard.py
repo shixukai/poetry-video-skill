@@ -13,16 +13,21 @@ ROLE_NAMES = {"poem": "朗诵", "narration": "赏析旁白"}
 
 def storyboard_path(episode):
     """Leave any existing handwritten storyboard in place."""
-    path = episode / STORYBOARD_NAME
+    return generated_path(episode / STORYBOARD_NAME, GENERATED_MARK)
+
+
+def generated_path(preferred, header):
+    """Reuse this generator's file and preserve independently authored versions."""
+    path = preferred
     version = 0
     while path.exists():
         if path.is_file():
             with path.open(encoding="utf-8-sig", errors="replace") as stream:
-                if stream.readline().strip() == GENERATED_MARK:
+                if stream.readline().strip() == header:
                     break
         version += 1
         suffix = "生成版" if version == 1 else f"生成版{version}"
-        path = episode / f"分镜说明_{suffix}.md"
+        path = preferred.with_name(f"{preferred.stem}_{suffix}{preferred.suffix}")
     return path
 
 
@@ -73,6 +78,22 @@ def frame_line(episode, key, side, label, description):
         link = quote(image.relative_to(episode).as_posix(), safe="/")
         line += f"　[查看{label}]({link})"
     return line
+
+
+def shot_directions(shot, row, position, *, legacy_opening=False):
+    """Resolve the same framing, endpoints, action and transition for Markdown and HTML."""
+    from continuity import state_description
+
+    notes = shot_notes(shot)
+    framing = notes.get("framing") or shot.get("framing")
+    first = notes.get("first") or state_description(shot, "entry_state") or "待补首帧画面。"
+    last = notes.get("last") or state_description(shot, "exit_state") or shot.get("hold_reason") or "待补尾帧画面。"
+    if position == 1 and not legacy_opening:
+        action = opening_action(notes, shot)
+    else:
+        action = notes.get("action") or shot.get("action")
+    cut = (row.get("cut_reason") or shot.get("continuity_break") or "待补切入理由。") if position > 1 else None
+    return framing, first, action or shot.get("hold_reason"), last, cut
 
 
 def _render_cast_section(bible):
@@ -133,8 +154,6 @@ def _render_cast_section(bible):
 
 
 def render_storyboard(episode, project, shots, orders, bible=None, *, legacy_opening=False):
-    from continuity import state_description
-
     arc = project.get("recitation_arc")
     lines = [GENERATED_MARK, "", f"# 《{project['title']}》分镜说明", "", project["author"], "", "## 朗诵主线", ""]
     if arc:
@@ -180,18 +199,11 @@ def render_storyboard(episode, project, shots, orders, bible=None, *, legacy_ope
                     lines.append("")
                 if notes.get("text_cue"):
                     lines.extend([f"- **词句与画面**　“{notes['text_cue']}”　{notes['visual_evidence']}", ""])
-                framing = notes.get("framing") or shot.get("framing")
+                framing, first, action, last, reason = shot_directions(shot, row, position, legacy_opening=legacy_opening)
                 if framing:
                     lines.append(f"- **景别与机位**　{framing}")
-                if position > 1:
-                    reason = row.get("cut_reason") or shot.get("continuity_break") or "待补切入理由。"
+                if reason:
                     lines.append(f"- **切入理由**　{reason}")
-                first = notes.get("first") or state_description(shot, "entry_state") or "待补首帧画面。"
-                last = notes.get("last") or state_description(shot, "exit_state") or shot.get("hold_reason") or "待补尾帧画面。"
-                if position == 1 and not legacy_opening:
-                    action = opening_action(notes, shot) or shot.get("hold_reason")
-                else:
-                    action = notes.get("action") or shot.get("action") or shot.get("hold_reason")
                 lines.append(frame_line(episode, key, "first", "首帧", first))
                 if action:
                     lines.append(f"- **镜内动作**　{action}")

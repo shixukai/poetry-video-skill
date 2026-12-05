@@ -12,30 +12,31 @@
 
 ## 2. Destination Controls Checked Pre-Submit (YouTube Excluded)
 - **Douyin Creator Center**:
-  - Cross-posts selected: `抖音` / `西瓜视频` / `今日头条` / `番茄小说`
+  - Cross-posts selected: `今日头条` / `番茄小说` (record unavailable controls)
   - Collection selected (`添加到合集`): `none (not configured)` | `<authorized existing collection>`
-  - Core & poem tags verified (`古诗词` etc.): `yes / unavailable`
+  - Core & selected high-heat relevant `#话题` verified (`古诗词` etc., within `1000` codepoints): `yes / unavailable`
   - Horizontal (`16:9`) & vertical (`3:4`) cover crop previews checked: `yes`
-  - Eligible activities joined:
-  - Monetization (`广告分成` / Xigua) & `原创`:
+  - High-heat eligible activities joined (terms & auto-tags verified):
+  - Monetization (`广告分成` where exposed) & `原创`:
   - Authorized save and download setting and verification status:
-  - AI disclosure (`内容由 AI 生成`, optional category OFF): `verified`
-  - Scheduled local time (`Asia/Shanghai`, respecting `>= 6 h` spacing incl. dual editions):
+  - AI disclosure (`内容由 AI 生成`, optional category per `optional_ai_creation`): `verified`
+  - Scheduled local time (`Asia/Shanghai`; recommended `6 h` between editions unless the creator set closer timing):
   - Action taken: `submitted, creator review pending` | `ready for user submission`
 - **Standalone Toutiao Backfill** *(when applicable)*:
   - Exact-edition SHA-256 matched & duplicate Works/drafts checked: `yes / n/a`
   - Destination restricted to `今日头条` only, `AI生成` on, `生成图文` off: `yes / n/a`
+  - High-heat relevant `#话题` and eligible activities attached (or `unavailable` / `n/a`):
   - Authorized download and monetization settings and verification status:
   - Action taken: `submitted, creator review pending` | `ready for user submission` | `n/a`
 - **Xiaohongshu** (`16:9` landscape video + `4:3` cover `1440×1080`):
-  - Combined handoff given (title + literary `#古诗词` body + paste-ready `16:9` master & `cover_4x3_xiaohongshu.jpg` directory/file paths): `yes / n/a`
+  - Combined handoff given (title + literary `#古诗词` body + candidate trending relevant `#话题` / activity guidance + paste-ready `16:9` master & `cover_4x3_xiaohongshu.jpg` directory/file paths): `yes / n/a`
   - Action taken: `ready for user submission` | `n/a`
 - **Bilibili (哔哩哔哩 / B站)** (standalone `视频投稿`)
   - Record the following fields separately for each edition submitted in this release.
   - Public title and matching master — `<title containing 赏析版 or 朗诵版>`, `<filename and SHA-256>`
   - Duplicate check in submissions and drafts — `<result>`
-  - Landscape cover and crop preview — `<A or B, preview result>`
-  - Category, tags and chapter times used — `<values for this edition>`
+  - Landscape cover — `<A or B>`, `<首页推荐 4:3 crop>`, `<个人空间 16:9 crop>`
+  - Final category, selected `参与话题`, joined `参与活动` (edition rules verified), final tag chips (`<= 10` tags), and verified chapter times — `<values for this edition>`
   - Rights and AI declaration — `<自制 or 转载>`, `<declaration selected>`
   - Release timing — `immediate` | `<authorized date and time in Asia/Shanghai>`
   - Action taken — `submitted, creator review pending` | `ready for user submission` | `uncertain` | `n/a`

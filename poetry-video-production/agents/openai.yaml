@@ -1,6 +1,6 @@
 interface:
   display_name: "Poetry Video Production"
-  short_description: "Exquisite 16:9 Light Chaser 3D Guofeng classical Chinese poetry appreciation videos with strict cross-episode consistency"
-  default_prompt: "Use $poetry-video-production to plan, produce, or review a consistent 16:9 Light Chaser 3D Guofeng classical Chinese poetry appreciation video."
+  short_description: "16:9 poetry videos (赏析版 + 朗诵版) in locked 3D Guofeng style"
+  default_prompt: "Use $poetry-video-production to produce, review, or deliver both editions of a 16:9 classical Chinese poetry episode."
 policy:
   allow_implicit_invocation: true

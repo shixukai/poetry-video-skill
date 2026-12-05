@@ -4,8 +4,8 @@
     "Replace the angle-bracketed text fields with finished Chinese cover copy before rendering.",
     "Each keyframe must depict a person. Set character to their cast ID for a storyboard frame, or their name or role for separate approved cover artwork. Check the person remains recognizable in each final crop.",
     "Paths resolve from the local episode workspace. Dedicated cover artwork can live under refs/.",
-    "SourceHanSerifSC-Heavy.ttf lines (verse_col_1/2, hook_line_1/2, bottom_line_1/2) MUST be pure Hanzi (no spaces, middots, digits, or Latin) to prevent subset tofu boxes.",
-    "NEVER put third-party studio or benchmark names in public cover text or badges.",
+    "SourceHanSerifSC-Heavy.ttf lines (verse_col_1/2, hook_line_1/2, bottom_line_1/2) must be pure Hanzi (no spaces, middots, digits, or Latin) to prevent subset tofu boxes.",
+    "Never put third-party studio or benchmark names in public cover text or badges.",
     "For cover_vertical, choose a keyframe with open sky/mist headroom across the top 35% so top typography never touches the poet's face or headwear."
   ],
   "schema_version": "3.0.0",

@@ -2,16 +2,19 @@
 """Consistency validator for poetry-video-production.
 
 Subcommands:
-  script         Screen narration text for textbook clichés, exam-style jargon, AI tone, and banned phrases.
-  appreciation   Check the finished voice plan against its close-reading notes and any approved storyboard.
-  polyphone      Audit & apply IndexTTS-2.5 <字|PINYIN> polyphone annotations from config/polyphone-glossary.json.
-  fonts          Audit HyperFrames project for commercial-safe SIL OFL fonts only and verify local font files exist.
-  captions       Audit HyperFrames captions.html for one unified subtitle style, zero .cap-verse fork, clean punctuation, and single-line cap.
-  video          Verify resolution, fps, codec, pix_fmt, sample rate, channels, LUFS and true peak against brand tokens.
-  motion         Per-shot temporal QA: periodic judder (fps conversion/blending), duplicate frames, shake, wobble.
-  contact-sheet  Build a multi-episode visual consistency comparison grid from rendered videos.
-  keyframe-sheet Build character_face_qa.png / all_keyframes_qa.png grids from keyframe images.
-  publish-kit    Audit the four preprocessing covers and multi-platform publish_copy.md before delivery.
+  script            Screen narration text for textbook clichés, exam-style jargon, AI tone, and banned phrases.
+  appreciation      Check the finished voice plan against its close-reading notes and any approved storyboard.
+  polyphone         Audit & apply IndexTTS-2.5 <字|PINYIN> polyphone annotations from config/polyphone-glossary.json.
+  style-prompt      Screen positive visual prompts for banned CG/2D/eerie/shifty-eye/blank-paper triggers.
+  footwear          Screen positive visual prompts for prohibited wooden clogs/geta/teeth soles.
+  preprocess-frames Verify staged production frames against qa/preprocess/handoff.json and reject thumbnails.
+  fonts             Audit HyperFrames project for commercial-safe SIL OFL fonts only and verify local font files exist.
+  captions          Audit HyperFrames captions.html for one unified subtitle style, zero .cap-verse fork, clean punctuation, and single-line cap.
+  video             Verify resolution, fps, codec, pix_fmt, sample rate, channels, LUFS and true peak against brand tokens.
+  motion            Per-shot temporal QA: periodic judder (fps conversion/blending), duplicate frames, shake, wobble.
+  contact-sheet     Build a multi-episode visual consistency comparison grid from rendered videos.
+  keyframe-sheet    Build character_face_qa.png / all_keyframes_qa.png grids from keyframe images.
+  publish-kit       Audit the four preprocessing covers and multi-platform publish_copy.md before delivery.
   continuity-lint   Lint the keyframe spec + continuity bible (scenes, costume states, props, vehicles, masters).
   continuity-sheet  Build continuity_qa.png: keyframes grouped per scene / recurring object / character.
   continuity-clips  Cut-continuity QA on clips: same-scene cut pairs + in-clip first/last drift sheet.
@@ -847,6 +850,8 @@ def cmd_publish_kit(args: argparse.Namespace) -> int:
         low = copy_text.lower()
         if not ("抖音" in copy_text or "头条" in copy_text or "西瓜" in copy_text):
             issues.append("publish_copy.md missing Douyin / Xigua / Toutiao section")
+        if not ("b站" in low or "bilibili" in low or "哔哩哔哩" in copy_text):
+            warnings.append("publish_copy.md missing Bilibili (B站) section (standard multi-platform copy; include both editions)")
         if "小红书" not in copy_text:
             warnings.append("publish_copy.md missing Xiaohongshu (小红书) section (required for standard multi-platform copy)")
         if "置顶评论" not in copy_text:
