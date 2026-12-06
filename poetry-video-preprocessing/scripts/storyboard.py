@@ -84,6 +84,9 @@ ALLOWED_CAMERA_MOVES = (
     "slow_dolly_in",
     "pull_back_reveal",
     "lateral_track",
+    "pan_sweep",
+    "arc_orbit",
+    "follow_track",
     "crane_rise",
     "crane_descend",
     "tilt_follow",
@@ -94,6 +97,9 @@ CAMERA_MOVE_LABELS = {
     "slow_dolly_in": "缓推近",
     "pull_back_reveal": "缓拉远",
     "lateral_track": "平移跟拍",
+    "pan_sweep": "水平缓摇",
+    "arc_orbit": "小弧环绕",
+    "follow_track": "前后跟拍",
     "crane_rise": "缓升俯览",
     "crane_descend": "缓降落幅",
     "tilt_follow": "仰俯摇镜",
@@ -131,7 +137,7 @@ def camera_diversity_warnings(shots, orders):
             warnings.append(
                 f"camera_diversity: {locked}/{len(declared)} ({ratio:.0%}) playable non-finale shots are locked_still "
                 f"(> 50% ceiling); add motivated camera_move choices (slow_dolly_in, pull_back_reveal, lateral_track, "
-                f"crane_rise, tilt_follow, rack_focus) so the film does not read as a static slideshow"
+                f"pan_sweep, arc_orbit, follow_track, crane_rise, tilt_follow, rack_focus) so the film does not read as a static slideshow"
             )
     return warnings
 

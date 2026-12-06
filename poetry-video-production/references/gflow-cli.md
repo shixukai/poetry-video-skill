@@ -92,7 +92,7 @@ When a confirmed preprocessing package exists at `$POETRY_VIDEO_PREPROCESS_DIR/<
   python scripts/check_consistency.py preprocess-frames <episode_dir>/preprocess_frames \
     --preprocess-handoff <package>/qa/preprocess/handoff.json --manifest <manifest.json>
   ```
-- Feed **both** `--initial-frame preprocess_frames/<key>_first.png --end-frame preprocess_frames/<key>_last.png` on BOTH locked-camera acting shots AND smooth camera-progression pairs (`slow_dolly_in`, `pull_back_reveal`, `lateral_track`, `crane_rise`, `crane_descend`, `tilt_follow`, `rack_focus`) whenever both endpoints share the same continuous scene geography and lighting (keeping `--duration <= 10`). For identical-still ambient shots (`first.png == last.png`), clean finale plates, or steep perspective/angle jumps that cause a mid-clip reframe hitch, pass `--initial-frame` only so `omni-1.2` maintains organic living motion.
+- Feed **both** `--initial-frame preprocess_frames/<key>_first.png --end-frame preprocess_frames/<key>_last.png` on BOTH locked-camera acting shots AND smooth camera-progression pairs (`slow_dolly_in`, `pull_back_reveal`, `lateral_track`, `pan_sweep`, `arc_orbit`, `follow_track`, `crane_rise`, `crane_descend`, `tilt_follow`, `rack_focus`) whenever both endpoints share the same continuous scene geography and lighting (keeping `--duration <= 10` and `<= 60°–90°` sweep/arc). For identical-still ambient shots (`first.png == last.png`), clean finale plates, or steep perspective/angle jumps that cause a mid-clip reframe hitch, pass `--initial-frame` only so `omni-1.2` maintains organic living motion.
 
 ### Keyframes / Stills (0 Video Credits — Daily Image Quota Only, Scratch / Extra Shots Only)
 

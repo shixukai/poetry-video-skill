@@ -46,10 +46,55 @@ DEFAULT_NEGATIVE = (
 # while still suppressing handheld jitter, sudden jump cuts, boiling, and low-framerate stutter.
 CAMERA_MOVE_NEGATIVE = DEFAULT_NEGATIVE.replace("camera drift, ", "")
 
+CAMERA_MOVE_FAMILY_PATTERNS: dict[str, re.Pattern[str]] = {
+    "push_in": re.compile(
+        r"\b(?:dolly[- ]?in|push[- ]?in|pushing\s+in|glid(?:e|es|ing)\s+forward)\b",
+        re.IGNORECASE,
+    ),
+    "pull_back": re.compile(
+        r"\b(?:dolly[- ]?(?:out|back)|pull[- ]?back|pulling\s+back|glid(?:e|es|ing)\s+backward)\b",
+        re.IGNORECASE,
+    ),
+    "lateral_or_follow": re.compile(
+        r"\b(?:lateral[- ]?(?:glide|track(?:ing)?)|tracking[- ]?(?:glide|shot|move)|"
+        r"(?:front|rear|side)[- ]?follow(?:ing)?[- ]?(?:glide|track(?:ing)?|shot|move)|"
+        r"glid(?:e|es|ing)\s+(?:leftward|rightward))\b",
+        re.IGNORECASE,
+    ),
+    "pan_sweep": re.compile(
+        r"\b(?:panning|pans?\s+(?:left|right|across|sweep)|(?:leftward|rightward|horizontal)\s+(?:pan|sweep))\b",
+        re.IGNORECASE,
+    ),
+    "arc_orbit": re.compile(
+        r"\b(?:arc(?:ing)?[- ]?(?:orbit|around|glide|move)|orbit(?:s|ing)?(?:\s+(?:around|smoothly|slowly))?|"
+        r"(?:curved|semi[- ]?circular)\s+arc(?:\s+(?:glide|move|around))?)\b",
+        re.IGNORECASE,
+    ),
+    "crane_vertical": re.compile(
+        r"\b(?:crane[- ]?(?:rise|up|down|descend)|(?:rising|descending)\s+(?:crane\s+)?glide|"
+        r"glid(?:e|es|ing)\s+(?:upward|downward))\b",
+        re.IGNORECASE,
+    ),
+    "tilt": re.compile(
+        r"\b(?:tilt(?:s|ing)?[- ]?(?:up|down|upward|downward)|(?:upward|downward)\s+tilt)\b",
+        re.IGNORECASE,
+    ),
+    "rack_focus": re.compile(r"\brack[- ]?focus\b", re.IGNORECASE),
+}
+# Natural compound phrasing pairs that stay physically coherent inside one continuous shot.
+ALLOWED_COMPOUND_CAMERA_PAIRS = {
+    frozenset(("pull_back", "crane_vertical")),
+    frozenset(("push_in", "tilt")),
+    frozenset(("pull_back", "tilt")),
+}
 CAMERA_MOVE_PROMPT_RE = re.compile(
-    r"\b(?:dolly[- ]?(?:in|out|back)?|push[- ]?in|pull[- ]?back|crane[- ]?(?:rise|up|down|descend)?|"
-    r"lateral[- ]?(?:glide|track(?:ing)?)|tracking[- ]?(?:glide|shot|move)|tilt(?:s|ing)?[- ]?(?:up|down|upward|downward)?|"
-    r"rack[- ]?focus|panning|pans?\s+(?:left|right|across)|rising\s+glide|glid(?:e|es|ing)\s+(?:forward|backward|leftward|rightward|upward|downward))\b",
+    r"\b(?:dolly[- ]?(?:in|out|back)?|push[- ]?in|pushing\s+in|pull[- ]?back|pulling\s+back|"
+    r"crane[- ]?(?:rise|up|down|descend)?|lateral[- ]?(?:glide|track(?:ing)?)|tracking[- ]?(?:glide|shot|move)|"
+    r"(?:front|rear|side)[- ]?follow(?:ing)?[- ]?(?:glide|track(?:ing)?|shot|move)|"
+    r"tilt(?:s|ing)?[- ]?(?:up|down|upward|downward)?|(?:upward|downward)\s+tilt|"
+    r"rack[- ]?focus|panning|pans?\s+(?:left|right|across|sweep)|(?:leftward|rightward|horizontal)\s+(?:pan|sweep)|"
+    r"arc(?:ing)?[- ]?(?:orbit|around|glide|move)|orbit(?:s|ing)?|(?:curved|semi[- ]?circular)\s+arc|"
+    r"(?:rising|descending)\s+(?:crane\s+)?glide|glid(?:e|es|ing)\s+(?:forward|backward|leftward|rightward|upward|downward))\b",
     re.IGNORECASE,
 )
 DAMPENING_ADVERB_RE = re.compile(
@@ -59,12 +104,17 @@ DAMPENING_ADVERB_RE = re.compile(
 LOCKED_FRAME_RE = re.compile(r"\b(?:static\s+locked\s+frame|locked\s+steady)\b", re.IGNORECASE)
 
 
+def detect_camera_move_families(prompt: str) -> list[str]:
+    text = prompt or ""
+    return [name for name, pat in CAMERA_MOVE_FAMILY_PATTERNS.items() if pat.search(text)]
+
+
 def has_camera_move_intent(prompt: str) -> bool:
     return bool(CAMERA_MOVE_PROMPT_RE.search(prompt or ""))
 
 
 def analyze_motion_prompt(prompt: str, *, camera_move: bool = False) -> list[str]:
-    """Return non-blocking coaching warnings when a motion prompt over-dampens acting or contradicts camera_move."""
+    """Return non-blocking coaching warnings when a motion prompt over-dampens acting or stacks conflicting camera moves."""
     warnings: list[str] = []
     text = prompt or ""
     damp = DAMPENING_ADVERB_RE.findall(text)
@@ -77,6 +127,12 @@ def analyze_motion_prompt(prompt: str, *, camera_move: bool = False) -> list[str
         warnings.append(
             "conflicting_camera_prompt: prompt combines 'Static locked frame'/'Locked steady' with camera movement; "
             "remove the locked prefix so the planned camera move can execute"
+        )
+    families = detect_camera_move_families(text)
+    if len(families) >= 2 and not (len(families) == 2 and frozenset(families) in ALLOWED_COMPOUND_CAMERA_PAIRS):
+        warnings.append(
+            f"multi_camera_move_conflict: prompt stacks multiple primary camera moves ({', '.join(families)}) in one clip; "
+            "keep at most one dominant camera move per 4-10 s clip to avoid trajectory fighting, drift, or warping"
         )
     return warnings
 

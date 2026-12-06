@@ -879,7 +879,7 @@ class StyleAndMotionGuardTests(unittest.TestCase):
         # Auto-detected camera move intent from "crane glide" drops "camera drift"
         self.assertNotIn("camera drift", g_no_up["4"]["inputs"]["text"].lower())
 
-        # 3. Prompt lint catches over-dampening & locked-vs-camera-move conflict
+        # 3. Prompt lint catches over-dampening, locked-vs-camera-move conflict & multi-camera-move stacking
         over_damp = (
             "Locked steady calm framing. He slowly, gently, softly lifts the cup steadily "
             "while serene quiet mist drifts lazily and faintly."
@@ -888,6 +888,33 @@ class StyleAndMotionGuardTests(unittest.TestCase):
         self.assertTrue(any("over_dampened_prompt" in w for w in warns_d), warns_d)
         warns_c = ltx.analyze_motion_prompt("Static locked frame: smooth dolly-in toward his face.", camera_move=True)
         self.assertTrue(any("conflicting_camera_prompt" in w for w in warns_c), warns_c)
+        warns_stack = ltx.analyze_motion_prompt(
+            "Smooth dolly-in while orbiting around the scholar and pulling back to reveal the valley.",
+            camera_move=True,
+        )
+        self.assertTrue(any("multi_camera_move_conflict" in w for w in warns_stack), warns_stack)
+        warns_lat_pan = ltx.analyze_motion_prompt(
+            "Smooth lateral tracking glide while panning across the courtyard.",
+            camera_move=True,
+        )
+        self.assertTrue(any("multi_camera_move_conflict" in w for w in warns_lat_pan), warns_lat_pan)
+        # Coupled natural compound ("pull-back and rising crane glide") and new pan/arc/follow moves stay clean
+        self.assertEqual(
+            ltx.analyze_motion_prompt(
+                "Smooth pull-back and rising crane glide widening over the lone traveler on the ridge.",
+                camera_move=True,
+            ),
+            [],
+        )
+        for move_prompt in (
+            "Smooth leftward horizontal sweep gliding from the moored wooden boat toward the misty stone arch bridge.",
+            "Smooth curved arc gliding forty-five degrees around the lone backlit scholar amid autumn reeds.",
+            "Smooth rear-following glide advancing behind the umbrella-bearing traveler along the wet stone lane.",
+        ):
+            self.assertTrue(ltx.has_camera_move_intent(move_prompt), move_prompt)
+            self.assertEqual(ltx.analyze_motion_prompt(move_prompt, camera_move=True), [], move_prompt)
+            g_mv = ltx.build_ltx2_i2v_graph(models, "first.png", move_prompt, length=185, fps=30.0, upscale=False)
+            self.assertNotIn("camera drift", g_mv["4"]["inputs"]["text"].lower())
         warns_ok = ltx.analyze_motion_prompt(
             "Smooth dolly-in toward his eyes. He lifts the lacquer cup toward his lips, hesitates as his "
             "fingers tighten on the rim, then drops his gaze to the quivering wine reflection.",
@@ -1006,11 +1033,17 @@ class StyleAndMotionGuardTests(unittest.TestCase):
 
         varied = {
             "s1": {"key": "s1", "camera_move": "slow_dolly_in", "endpoint_delta_type": "camera_progression"},
-            "s2": {"key": "s2", "camera_move": "lateral_track", "endpoint_delta_type": "camera_progression"},
-            "s3": {"key": "s3", "camera_move": "locked_still", "endpoint_delta_type": "same_frame_acting"},
+            "s2": {"key": "s2", "camera_move": "pan_sweep", "endpoint_delta_type": "camera_progression"},
+            "s3": {"key": "s3", "camera_move": "arc_orbit", "endpoint_delta_type": "camera_progression"},
+            "s4": {"key": "s4", "camera_move": "follow_track", "endpoint_delta_type": "camera_progression"},
+            "s5": {"key": "s5", "camera_move": "locked_still", "endpoint_delta_type": "same_frame_acting"},
             "fin": {"key": "fin", "camera_move": "locked_still", "endpoint_delta_type": "deliberate_hold"},
         }
-        self.assertEqual(sb.camera_diversity_warnings(varied, orders), [])
+        orders_ext = {"recitation": [{"key": k} for k in ("s1", "s2", "s3", "s4", "s5", "fin")]}
+        self.assertEqual(sb.camera_diversity_warnings(varied, orders_ext), [])
+        self.assertEqual(sb.CAMERA_MOVE_LABELS["pan_sweep"], "水平缓摇")
+        self.assertEqual(sb.CAMERA_MOVE_LABELS["arc_orbit"], "小弧环绕")
+        self.assertEqual(sb.CAMERA_MOVE_LABELS["follow_track"], "前后跟拍")
 
         bad_val = {"s1": {"key": "s1", "camera_move": "whip_spin", "endpoint_delta_type": "magic"}}
         bw = sb.camera_diversity_warnings(bad_val, {"recitation": [{"key": "s1"}, {"key": "fin"}]})
