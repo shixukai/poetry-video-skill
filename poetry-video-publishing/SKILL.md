@@ -1,6 +1,6 @@
 ---
 name: poetry-video-publishing
-description: Prepare and submit authorized releases of finished classical Chinese poetry videos (赏析版 and 朗诵版 native 16:9 masters) to Douyin Creator Center (with native cross-posts to Toutiao and Fanqie Novel), standalone Toutiao backfills, Bilibili (哔哩哔哩 / B站) video submissions, and Xiaohongshu (16:9 video + 4:3 cover handoff), manage verified archival from 待发布 to 已发布, and review post-publication performance. Excludes Xigua Video and YouTube; not for storyboarding, scripting, voice, I2V, or video rendering.
+description: Prepare and submit authorized releases of finished classical Chinese poetry videos (赏析版 and 朗诵版 native 16:9 masters) to Douyin Creator Center (with native cross-posts to Toutiao and Fanqie Novel), standalone Toutiao backfills, Bilibili (哔哩哔哩 / B站) video submissions, and Xiaohongshu (16:9 video + 4:3 cover handoff), manage verified archival from 待发布 to 已发布, and review post-publication performance. Excludes Xigua Video and YouTube; not for storyboarding, scripting, voice, I2V, video rendering, or replying to viewer comments (poetry-video-comments).
 ---
 
 # Classical Chinese Poetry Video Publishing

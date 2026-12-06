@@ -1,0 +1,342 @@
+{
+  "schema_version": 1,
+  "default_posting_mode": "draft_and_confirm",
+  "unfriendly_always_confirm": true,
+  "moderation_always_confirm": true,
+  "voice_persona": {
+    "tone": "lighthearted_humorous_witty_approachable",
+    "self_reference_default": "我",
+    "drop_podium_in_comments": true,
+    "switch_off_humor_for_solemn_comments": true
+  },
+  "excluded_platforms": [
+    "youtube"
+  ],
+  "platforms": {
+    "douyin": {
+      "label_zh": "抖音",
+      "creator_center_section": "互动管理 / 评论管理",
+      "max_reply_codepoints": 100,
+      "preferred_reply_codepoints": [4, 48],
+      "live_post_default": "confirm_batch",
+      "native_bracket_emojis": [
+        "[捂脸]",
+        "[狗头]",
+        "[笑哭]",
+        "[机智]",
+        "[偷笑]",
+        "[抱拳]",
+        "[赞]",
+        "[害羞]",
+        "[思考]",
+        "[灵光一闪]",
+        "[看]",
+        "[玫瑰]",
+        "[比心]",
+        "[泣不成声]",
+        "[流泪]",
+        "[破涕为笑]"
+      ]
+    },
+    "toutiao": {
+      "label_zh": "今日头条",
+      "creator_center_section": "互动管理 / 评论管理",
+      "max_reply_codepoints": 120,
+      "preferred_reply_codepoints": [6, 55],
+      "live_post_default": "confirm_batch",
+      "native_bracket_emojis": [
+        "[捂脸]",
+        "[狗头]",
+        "[笑哭]",
+        "[机智]",
+        "[偷笑]",
+        "[抱拳]",
+        "[赞]",
+        "[灵光一闪]",
+        "[思考]",
+        "[玫瑰]",
+        "[流泪]"
+      ]
+    },
+    "fanqie_novel": {
+      "label_zh": "番茄小说",
+      "creator_center_section": "评论管理",
+      "max_reply_codepoints": 100,
+      "preferred_reply_codepoints": [6, 48],
+      "live_post_default": "confirm_batch",
+      "native_bracket_emojis": [
+        "[捂脸]",
+        "[狗头]",
+        "[笑哭]",
+        "[偷笑]",
+        "[抱拳]",
+        "[赞]"
+      ]
+    },
+    "bilibili": {
+      "label_zh": "哔哩哔哩",
+      "creator_center_section": "互动管理 / 评论管理",
+      "max_reply_codepoints": 150,
+      "preferred_reply_codepoints": [4, 58],
+      "live_post_default": "confirm_batch",
+      "native_bracket_emojis": [
+        "[doge]",
+        "[妙啊]",
+        "[笑哭]",
+        "[脱单doge]",
+        "[偷笑]",
+        "[滑稽]",
+        "[捂眼]",
+        "[支持]",
+        "[打call]",
+        "[歪嘴]",
+        "[吃瓜]",
+        "[思考]",
+        "[大哭]",
+        "[抱拳]"
+      ]
+    },
+    "xiaohongshu": {
+      "label_zh": "小红书",
+      "creator_center_section": "评论管理",
+      "max_reply_codepoints": 120,
+      "preferred_reply_codepoints": [5, 50],
+      "live_post_default": "user_operated_handoff",
+      "native_bracket_emojis": [
+        "[笑哭R]",
+        "[偷笑R]",
+        "[捂脸R]",
+        "[抱拳R]",
+        "[赞R]",
+        "[派对R]",
+        "[害羞R]",
+        "[暗中观察R]",
+        "[吃瓜R]",
+        "[喝奶茶R]",
+        "[叹气R]",
+        "[哇R]"
+      ]
+    },
+    "wechat_channels": {
+      "label_zh": "微信视频号",
+      "creator_center_section": "互动管理 / 评论管理",
+      "max_reply_codepoints": 120,
+      "preferred_reply_codepoints": [5, 50],
+      "live_post_default": "confirm_batch",
+      "native_bracket_emojis": [
+        "[捂脸]",
+        "[破涕为笑]",
+        "[偷笑]",
+        "[机智]",
+        "[抱拳]",
+        "[旺柴]",
+        "[呲牙]",
+        "[愉快]",
+        "[玫瑰]",
+        "[加油]"
+      ]
+    }
+  },
+  "platform_exclusive_emoji_owners": {
+    "[笑哭R]": "xiaohongshu",
+    "[偷笑R]": "xiaohongshu",
+    "[捂脸R]": "xiaohongshu",
+    "[抱拳R]": "xiaohongshu",
+    "[赞R]": "xiaohongshu",
+    "[派对R]": "xiaohongshu",
+    "[害羞R]": "xiaohongshu",
+    "[暗中观察R]": "xiaohongshu",
+    "[吃瓜R]": "xiaohongshu",
+    "[喝奶茶R]": "xiaohongshu",
+    "[叹气R]": "xiaohongshu",
+    "[哇R]": "xiaohongshu",
+    "[doge]": "bilibili",
+    "[脱单doge]": "bilibili",
+    "[妙啊]": "bilibili",
+    "[打call]": "bilibili",
+    "[滑稽]": "bilibili",
+    "[捂眼]": "bilibili",
+    "[旺柴]": "wechat_channels"
+  },
+  "sentence_shapes": [
+    "ultra_short_zinger",
+    "self_deprecation",
+    "rhetorical_tease",
+    "poet_persona_riff",
+    "direct_detail_catch",
+    "agreement_with_twist",
+    "conspiracy_whisper",
+    "colloquial_fragment",
+    "playful_challenge_or_io",
+    "hand_over_mic",
+    "deadpan_literal",
+    "understated_warmth",
+    "colloquial_aside",
+    "light_verse_riff",
+    "crisp_honest_ack",
+    "minimal_emoji_reaction"
+  ],
+  "diversity_targets": {
+    "min_batch_for_diversity_audit": 3,
+    "min_batch_for_distribution_audit": 4,
+    "max_consecutive_same_shape": 1,
+    "max_consecutive_same_opening": 1,
+    "max_same_opening_ratio": 0.34,
+    "emoji_ratio_min": 0.25,
+    "emoji_ratio_max": 0.75,
+    "max_trailing_emoji_ratio": 0.75,
+    "max_single_ending_punct_ratio": 0.80,
+    "min_length_buckets_for_batch_5_plus": 2,
+    "max_pairwise_bigram_jaccard": 0.52,
+    "casual_reply_max_warn_chars": 85
+  },
+  "banned_ai_patterns": {
+    "customer_service_cliches": [
+      "感谢您的支持",
+      "感谢您的认可",
+      "感谢您的喜欢",
+      "谢谢您的支持",
+      "谢谢您的认可",
+      "感谢你的支持与喜爱",
+      "感谢宝子的支持",
+      "很高兴您能喜欢",
+      "很高兴你能喜欢",
+      "非常抱歉给您带来",
+      "给您带来不好的体验",
+      "给您带来了不便",
+      "深表歉意",
+      "感谢您的宝贵意见",
+      "感谢你的宝贵建议",
+      "我们会继续努力",
+      "我会继续努力的",
+      "敬请期待下一期",
+      "欢迎持续关注",
+      "祝您生活愉快",
+      "祝你生活愉快",
+      "祝您天天开心",
+      "一起感受古诗词的魅力",
+      "感受中华传统文化的魅力"
+    ],
+    "llm_structural_regexes": [
+      "不是[^。！？\\n]{1,18}而是",
+      "并非[^。！？\\n]{1,18}而是",
+      "与其说[^。！？\\n]{1,18}不如说",
+      "表面[^。！？\\n]{1,14}实则",
+      "看似[^。！？\\n]{1,14}实则",
+      "(?:^|[，。！？\\s])(?:说白了|说穿了|先说结论|核心在于|关键在于|一句话总结)[：:]",
+      "不仅[^。！？\\n]{1,18}而且",
+      "总而言之|综上所述|不难看出|由此可见"
+    ],
+    "textbook_and_sentiment_cliches": [
+      "诗眼在于",
+      "诗眼落在",
+      "表现了作者",
+      "抒发了诗人",
+      "以动衬静",
+      "以物自比",
+      "颈联",
+      "尾联",
+      "读懂了人生",
+      "生命的真谛",
+      "灵魂得到了升华",
+      "灵魂共鸣",
+      "穿越千年的时光",
+      "穿越千年的浪漫",
+      "岁月的长河",
+      "意境深远",
+      "治愈了无数人",
+      "不禁潸然泪下"
+    ],
+    "banned_public_studio_names": [
+      "追光",
+      "Light Chaser",
+      "LightChaser",
+      "皮克斯",
+      "Pixar",
+      "吉卜力",
+      "Ghibli",
+      "迪士尼",
+      "Disney"
+    ],
+    "banned_internal_tool_names": [
+      "LTX-2",
+      "LTX2",
+      "Qwen-Image",
+      "Qwen3-TTS",
+      "HyperFrames",
+      "ComfyUI",
+      "gflow-cli",
+      "IndexTTS"
+    ],
+    "defensive_escalation_phrases": [
+      "你行你上",
+      "有本事你来做",
+      "你有本事自己做",
+      "不爱看别看",
+      "爱看不看",
+      "没人逼你看",
+      "杠精",
+      "键盘侠",
+      "没文化",
+      "先看清楚再说",
+      "您说得都对",
+      "那你来做",
+      "闭嘴",
+      "滚"
+    ],
+    "solemn_banned_playful_tokens": [
+      "哈哈",
+      "hhh",
+      "笑死",
+      "笑哭",
+      "狗头",
+      "doge",
+      "滑稽",
+      "偷笑",
+      "吃瓜",
+      "😂",
+      "🤣",
+      "😆",
+      "😜",
+      "🐶"
+    ]
+  },
+  "unfriendly_triage_tiers": {
+    "U1": {
+      "label": "substantive_critique_or_factual_catch",
+      "allow_auto_post": false,
+      "requires_creator_confirmation": true,
+      "allowed_actions": ["reply", "skip"]
+    },
+    "U2": {
+      "label": "ai_skepticism_or_taste_criticism",
+      "allow_auto_post": false,
+      "requires_creator_confirmation": true,
+      "allowed_actions": ["reply", "skip"]
+    },
+    "U3": {
+      "label": "snark_nitpicking_or_mild_provocation",
+      "allow_auto_post": false,
+      "requires_creator_confirmation": true,
+      "allowed_actions": ["reply", "skip"]
+    },
+    "U4": {
+      "label": "pure_abuse_harassment_or_flame_bait",
+      "allow_auto_post": false,
+      "requires_creator_confirmation": true,
+      "allowed_actions": ["skip", "moderate_pending_approval"]
+    },
+    "U5": {
+      "label": "copyright_legal_or_sensitive_trap",
+      "allow_auto_post": false,
+      "requires_creator_confirmation": true,
+      "allowed_actions": ["skip", "moderate_pending_approval"]
+    }
+  },
+  "live_pacing": {
+    "recommended_delay_seconds_range": [8, 25],
+    "max_replies_per_burst_without_pause": 15,
+    "stop_on_uncertain_send": true,
+    "require_dedup_check_before_reply": true
+  }
+}

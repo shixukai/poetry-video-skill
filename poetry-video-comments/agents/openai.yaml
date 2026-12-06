@@ -1,0 +1,6 @@
+interface:
+  display_name: "Poetry Video Comments"
+  short_description: "Reply to poetry video comments with witty, zero-AI human tone"
+  default_prompt: "Use $poetry-video-comments to triage, draft, audit, or post authorized creator replies to viewer comments with varied human phrasing, fitting emojis, lighthearted wit, and careful handling of unfriendly comments."
+policy:
+  allow_implicit_invocation: true

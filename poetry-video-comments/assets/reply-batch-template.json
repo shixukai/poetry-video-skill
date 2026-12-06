@@ -1,0 +1,54 @@
+{
+  "work_title": "示例：《游园不值》赏析版",
+  "platform": "douyin",
+  "items": [
+    {
+      "comment_id": "c01",
+      "platform": "douyin",
+      "viewer_comment": "原来应怜屐齿印苍苔是替主人着想，小时候背完完全全没懂",
+      "risk_tier": "friendly",
+      "action": "reply",
+      "shape": "conspiracy_whisper",
+      "reply": "嘘，我小时候还以为是主人抠门舍不得开门呢[捂脸]"
+    },
+    {
+      "comment_id": "c02",
+      "platform": "douyin",
+      "viewer_comment": "那个红杏探出墙头的镜头好绝",
+      "risk_tier": "friendly",
+      "action": "reply",
+      "shape": "ultra_short_zinger",
+      "reply": "眼尖，那枝花折腾最久"
+    },
+    {
+      "comment_id": "c03",
+      "platform": "douyin",
+      "viewer_comment": "下一期能不能做苏轼的定风波",
+      "risk_tier": "friendly",
+      "action": "reply",
+      "shape": "poet_persona_riff",
+      "reply": "东坡先生已在排号，雨伞竹杖都备齐了，你最想听哪一句？"
+    },
+    {
+      "comment_id": "c04",
+      "platform": "douyin",
+      "viewer_comment": "又是AI画的，看着怪怪的",
+      "risk_tier": "U2",
+      "action": "reply",
+      "shape": "self_deprecation",
+      "reply": "手艺确实还在练级中，这回让你出戏了，下期继续打磨[抱拳]",
+      "creator_confirmed": false,
+      "review_note": "Mild AI visual critique — confirm whether to reply lightly or skip."
+    },
+    {
+      "comment_id": "c05",
+      "platform": "douyin",
+      "viewer_comment": "垃圾东西瞎发什么",
+      "risk_tier": "U4",
+      "action": "skip",
+      "reply": "",
+      "creator_confirmed": false,
+      "review_note": "Pure abuse (U4) — cold-shoulder recommended; ask creator if hide/block is desired."
+    }
+  ]
+}
