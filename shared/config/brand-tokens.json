@@ -156,7 +156,8 @@
     "shot_planning_mode": "content_driven_by_poem_length_and_detailed_appreciation",
     "long_beat_strategies": ["meaningful_camera_scale_cut", "same_scene_last_frame_continuation"],
     "max_single_pass_stretch": 1.0,
-    "recommended_shot_span_s": [6.5, 10.2],
+    "recommended_shot_span_s": [4.0, 7.0],
+    "scenic_shot_span_s": [6.0, 10.0],
     "dedicated_finale_shot_required": true
   },
   "delivery_env_vars": {
@@ -232,7 +233,7 @@
     },
     "motion_gate": {
       "command": "python poetry-video-production/scripts/check_consistency.py motion <clips>",
-      "camera_motion_model": "similarity_3x3",
+      "camera_motion_model": "perimeter_similarity_4x4",
       "limits": {
         "max_judder_prominence": 10.0,
         "min_judder_amp": 0.15,
@@ -245,7 +246,11 @@
         "warn_bg_wobble_rms_px": 0.7,
         "warn_wobble_rms_px": 1.2,
         "warn_min_motion_1s_mad": 3.5,
-        "warn_endpoint_reach_mad": 18.0
+        "warn_endpoint_reach_mad": 18.0,
+        "warn_dead_tail_mad": 1.8,
+        "warn_dead_tail_ratio": 0.25,
+        "dead_tail_min_body_mad": 4.0,
+        "dead_tail_min_duration_s": 4.5
       }
     },
     "camera_and_acting": {
@@ -253,20 +258,35 @@
         "slow_dolly_in",
         "pull_back_reveal",
         "lateral_track",
+        "pan_sweep",
+        "arc_orbit",
+        "follow_track",
         "crane_rise",
         "crane_descend",
         "tilt_follow",
         "rack_focus",
         "locked_still"
       ],
+      "allowed_acting_spans": [
+        "wide_pose",
+        "subtle_micro",
+        "locomotion",
+        "deliberate_hold"
+      ],
+      "acting_strength_presets": {
+        "wide_pose": {"strength": 0.82, "end_strength": 0.45},
+        "subtle_micro": {"strength": 0.85, "end_strength": 0.65},
+        "locomotion": {"strength": 0.82, "end_strength": 0.48},
+        "deliberate_hold": {"strength": 0.92, "end_strength": 0.72}
+      },
       "endpoint_delta_types": [
         "same_frame_acting",
         "camera_progression",
         "deliberate_hold"
       ],
       "max_locked_still_ratio": 0.5,
-      "character_acting_target_s": [4.0, 7.0],
-      "character_acting_warn_s": 8.5,
+      "character_acting_target_s": [4.0, 6.0],
+      "character_acting_warn_s": 7.5,
       "scenic_camera_move_target_s": [6.0, 10.0],
       "min_endpoint_mad_warn": 6.0,
       "max_dampening_adverbs_per_prompt": 2

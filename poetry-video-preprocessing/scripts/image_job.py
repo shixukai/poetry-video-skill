@@ -19,6 +19,7 @@ from character_style import character_anchor_for, check_anchor_hygiene, characte
 from episode_standards import hash_file
 from frame_review import board_font
 from preprocess import now, read_json, require, scene_master_file, write_json, write_text
+from storyboard import shot_acting_span
 from wardrobe import shot_readings, validate_wardrobe, worn_readings
 
 
@@ -215,11 +216,20 @@ def prepare_image_job(
                 require(first_path.is_file(), f"Generate and inspect {first_path} before preparing the last frame")
                 delta_type = str(shot.get("endpoint_delta_type") or "").strip().lower()
                 cam_move = str(shot.get("camera_move") or "").strip().lower()
+                acting_span = shot_acting_span(shot)
                 is_cam_prog = (
                     delta_type == "camera_progression"
                     or (bool(cam_move) and cam_move != "locked_still" and delta_type not in ("same_frame_acting", "deliberate_hold"))
                 )
-                if is_cam_prog:
+                if acting_span == "wide_pose":
+                    first_role = (
+                        "the approved opening frame of this exact shot - LOCK-THE-WORLD / FREE-THE-BODY (wide_pose): "
+                        "keep the exact same camera angle, framing scale, set/terrain perspective, lighting, grounded "
+                        "foot placement, characters, costumes and props while boldly advancing the character's torso "
+                        "line-of-action, spine elevation, weight transfer, arms, flowing sleeves, gaze and facial expression "
+                        "to the described ending pose"
+                    )
+                elif is_cam_prog:
                     first_role = (
                         "the approved opening frame of this exact shot - preserve the exact same world, architecture, "
                         "lighting, characters, costumes and props while smoothly advancing BOTH the described physical "
@@ -286,8 +296,11 @@ def prepare_image_job(
                     for sheet_path, title in sheet_entries:
                         refs.append((
                             sheet_path,
-                            f"{title} - PRIMARY IDENTITY REFERENCE: match 100% of this person's exact face, bone "
-                            "structure, eyes, brows, nose, jaw, age, hairstyle, headwear, footwear, costume cut and colors",
+                            f"{title} - PRIMARY IDENTITY & COSTUME REFERENCE ONLY (NEVER copy its neutral standing "
+                            "turnaround pose or symmetrical frontal stance): match 100% of this person's exact face, "
+                            "bone structure, eyes, brows, nose, jaw, age, hairstyle, headwear, footwear, costume cut "
+                            "and colors while posing them strictly in the dynamic oblique blocking, weight transfer, "
+                            "and line-of-action described for this shot",
                         ))
                     for bench_path, bench_title in style_benchmarks:
                         refs.append((
@@ -310,8 +323,10 @@ def prepare_image_job(
                     refs.append((
                         board_path.resolve(),
                         "a labeled character reference board combining left-to-right: "
-                        "FIRST on the left, each depicted character's EXACT identity and costume sheet (PRIMARY IDENTITY - "
-                        "match 100% of their unique face, bone structure, age, hairstyle, headwear and costume); "
+                        "FIRST on the left, each depicted character's EXACT identity and costume sheet (PRIMARY IDENTITY "
+                        "& COSTUME ONLY - NEVER copy its neutral standing turnaround pose or frontal symmetry; match 100% "
+                        "of their unique face, bone structure, age, hairstyle, headwear and costume while staging the "
+                        "dynamic oblique pose and line-of-action requested for this frame); "
                         "followed on the right by the channel's 3D shader-style benchmark (RENDERING SHADER ONLY - "
                         "UNRELATED PERSON, NEVER COPY THIS BENCHMARK'S FACE, JAW, EYES OR BEARD; match only its stylized "
                         "3D animation shading, grouped hair sculpting and matte porcelain-clay skin finish)",
@@ -397,17 +412,24 @@ def prepare_image_job(
                 not continuity.allows_plain_attire((bible.get("characters") or {}).get(cid), st, bible, cid=cid)
                 for cid, st in cast_states
             )
+            pose_cue = (
+                "Pose the character with natural asymmetric weight transfer, expressive spine line-of-action, and clean "
+                "arm/sleeve silhouette separation - never copy the cast sheet's neutral standing turnaround pose or "
+                "symmetrical frontal news-desk symmetry. "
+            )
             lead = (
                 "Keep large open clearly rounded expressive animated eyes (preserving rounded eye anatomy, never narrow "
                 "or shifty) while letting gaze direction, brow inclination and subtle facial expression faithfully "
-                "enact this shot's emotion and action, and preserve full theatrical period costume richness (layered "
+                "enact this shot's emotion and action, " + pose_cue +
+                "and preserve full theatrical period costume richness (layered "
                 "collars and cuffs, luminous silk/damask weave, embroidered or brocade borders, waist sash/pendants "
                 "and coordinated headwear/ornaments) wherever visible in the requested framing. "
                 if has_theatrical_cast
                 else (
                     "Keep large open clearly rounded expressive animated eyes (preserving rounded eye anatomy, never "
                     "narrow or shifty) while letting gaze direction, brow inclination and subtle facial expression "
-                    "faithfully enact this shot's emotion and action, and follow these wardrobe details wherever "
+                    "faithfully enact this shot's emotion and action, " + pose_cue +
+                    "and follow these wardrobe details wherever "
                     "visible in the requested framing. "
                 )
             )
@@ -418,7 +440,7 @@ def prepare_image_job(
         paper_context_parts.extend(str(cur_shot.get(f) or "") for f in ("prompt", "action", "framing"))
         cur_sb = cur_shot.get("storyboard")
         if isinstance(cur_sb, dict):
-            paper_context_parts.extend(str(cur_sb.get(f) or "") for f in ("framing", "first", "action", "last", "visual_evidence"))
+            paper_context_parts.extend(str(cur_sb.get(f) or "") for f in ("framing", "first", "action", "last", "visual_evidence", "opening_hook"))
         items_map = bible.get("items") or {}
         for iid in continuity.effective_items(cur_shot, bible):
             if iid in items_map:
@@ -430,6 +452,9 @@ def prepare_image_job(
     final_prompt = f"{body.rstrip('. ')}. {continuity.roles_sentence([role for _, role in refs])}"
     if is_character_job and kind in ("pilot", "frame"):
         shot = by_key[shot_key]
+        blocking = str((shot.get("storyboard") or {}).get("blocking") or "").strip()
+        if blocking and blocking not in final_prompt:
+            final_prompt += f" Staging and blocking geometry: {blocking}."
         if shot_readings(bible, shot_key):
             endpoint = shot.get("storyboard", {}).get(side)
             if endpoint:
@@ -457,6 +482,7 @@ def prepare_image_job(
         "kind": kind,
         "shot": shot_key,
         "side": side if kind in ("pilot", "frame") else None,
+        "acting_span": shot_acting_span(by_key[shot_key]) if (shot_key and shot_key in by_key and kind in ("pilot", "frame")) else None,
         "character": character if kind == "sheet" else None,
         "char_state": char_state if kind == "sheet" else None,
         "is_character_job": is_character_job,

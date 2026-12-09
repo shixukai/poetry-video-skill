@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from itertools import groupby
 from operator import itemgetter
+import re
 from urllib.parse import quote
 
 from episode_standards import EDITION_LABELS, STORYBOARD_EDITIONS, STORYBOARD_NAME
@@ -45,11 +46,56 @@ def opening_action(notes, shot):
     return None
 
 
+ALLOWED_OPENING_HOOK_TYPES = ("visual_awe", "suspense", "both")
+OPENING_HOOK_LABELS = {
+    "visual_awe": "视觉惊艳",
+    "suspense": "悬疑留白",
+    "both": "惊艳兼悬疑",
+}
+OPENING_HOOK_PLACEHOLDERS = {
+    "", "ok", "pass", "惊艳", "很惊艳", "足够惊艳", "视觉惊艳", "悬疑", "有悬疑", "悬疑留白", "悬疑钩子",
+    "惊艳兼悬疑", "留人", "吸引人", "通过", "符合", "符合要求", "同上", "待补", "待定",
+}
+
+
+def opening_hook_type(shot):
+    notes = shot_notes(shot)
+    for raw in (shot.get("opening_hook_type"), notes.get("opening_hook_type")):
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip().lower()
+    return None
+
+
+def opening_hook_text(notes, shot=None):
+    candidates = [notes.get("opening_hook")]
+    if shot is not None:
+        candidates.append(shot.get("opening_hook"))
+    for raw in candidates:
+        if isinstance(raw, str):
+            cleaned = raw.strip()
+            if cleaned and cleaned.casefold() not in OPENING_HOOK_PLACEHOLDERS:
+                return cleaned
+    return None
+
+
+def shot_opening_hook_note(shot):
+    notes = shot_notes(shot)
+    hook_type = opening_hook_type(shot)
+    text = str(notes.get("opening_hook") or shot.get("opening_hook") or "").strip()
+    label = OPENING_HOOK_LABELS.get(hook_type, hook_type) if hook_type else None
+    if label and text:
+        return f"{label}（{hook_type}）· {text}"
+    if label:
+        return f"{label}（{hook_type}）"
+    return text or None
+
+
 def missing_storyboard_fields(project, shots, orders):
     """Identify creator-facing storyboard fields that would otherwise render as placeholders."""
     from continuity import state_description
 
     missing = []
+    require_hook = project.get("opening_hook_required") is True
     if not isinstance(project.get("recitation_arc"), str) or not project["recitation_arc"].strip():
         missing.append("preprocess.json:recitation_arc")
     seen_shots = set()
@@ -64,8 +110,17 @@ def missing_storyboard_fields(project, shots, orders):
                     missing.append(f"shot/{key}:first")
                 if not (notes.get("last") or state_description(shot, "exit_state") or shot.get("hold_reason")):
                     missing.append(f"shot/{key}:last")
-            if index == 0 and not opening_action(notes, shot):
-                missing.append(f"{edition}/{key}:action")
+            if index == 0:
+                if not opening_action(notes, shot):
+                    missing.append(f"{edition}/{key}:action")
+                hook_type = opening_hook_type(shot)
+                raw_hook = notes.get("opening_hook") or shot.get("opening_hook")
+                has_hook_attempt = hook_type is not None or (isinstance(raw_hook, str) and bool(raw_hook.strip()))
+                if require_hook or has_hook_attempt:
+                    if hook_type not in ALLOWED_OPENING_HOOK_TYPES:
+                        missing.append(f"{edition}/{key}:opening_hook_type")
+                    if not opening_hook_text(notes, shot):
+                        missing.append(f"{edition}/{key}:opening_hook")
             if index > 0 and not (row.get("cut_reason") or shot.get("continuity_break")):
                 missing.append(f"{edition}/{key}:cut_reason")
     return missing
@@ -107,6 +162,158 @@ CAMERA_MOVE_LABELS = {
     "locked_still": "静置定镜",
 }
 ALLOWED_ENDPOINT_DELTA_TYPES = ("same_frame_acting", "camera_progression", "deliberate_hold")
+ALLOWED_ACTING_SPANS = ("wide_pose", "subtle_micro", "locomotion", "deliberate_hold")
+ACTING_SPAN_LABELS = {
+    "wide_pose": "大姿态转换",
+    "subtle_micro": "细腻微表演",
+    "locomotion": "行走位移",
+    "deliberate_hold": "蓄势定格",
+}
+_PHYSICAL_ACTING_VERB_RE = re.compile(
+    r"(?:手|臂|肩|脊|背|腰|头|颈|颔|颌|眸|眼|视|目|步|足|脚|膝|身|袖|袍|衣|襟|指|掌|杯|盏|纸|卷|书|杖|柱|栏|案|门|"
+    r"举|抬|俯|仰|转|侧|倾|撑|坐|起|立|按|放|垂|松|收|握|提|拂|迈|推|拉|靠|退|进|呼|吸|眨|皱|展|滑|落|沉|扬|抖|挥|停|顿|"
+    r"\b(?:hand|hands|arm|arms|shoulder|shoulders|spine|torso|back|waist|head|chin|neck|eye|eyes|gaze|brow|brows|blink|"
+    r"foot|feet|step|steps|stride|sleeve|sleeves|robe|cloak|finger|fingers|palm|cup|page|scroll|letter|staff|rail|table|"
+    r"lift|lifts|raise|raises|lean|leans|rise|rises|uncoil|uncoils|straighten|straightens|turn|turns|lower|lowers|drop|drops|"
+    r"shift|shifts|push|pushes|brace|braces|release|releases|sink|sinks|slump|slumps|sweep|sweeps|settle|settles|tighten|tightens|"
+    r"pause|pauses|hold|holds|reach|reaches|nod|nods|exhale|exhales|inhale|inhales|walk|walks)\b)",
+    re.IGNORECASE,
+)
+_FLAT_STAGING_CUE_RE = re.compile(
+    r"(?:正面平拍|正对镜头|居中正面|一字排开|平行长桌|主播台|定妆站桩|站桩式|"
+    r"\b(?:straight[- ]on\s+frontal|facing\s+straight\s+at\s+(?:the\s+)?camera|symmetrical\s+frontal|"
+    r"parallel\s+table\s+row|neutral\s+standing\s+turnaround|a[- ]pose)\b)",
+    re.IGNORECASE,
+)
+_SEATED_FRONTAL_TABLE_RE = re.compile(
+    r"(?:桌前正面|正坐案前|案前正坐|居中坐于桌前|长桌正中|frontal\s+seated\s+behind\s+(?:a\s+|the\s+)?(?:table|desk))",
+    re.IGNORECASE,
+)
+
+
+_FLAT_STAGING_NEGATION_RE = re.compile(
+    r"(?:避免|拒绝|摒弃|切忌|不要|不得|不可|勿用|勿|并非|非|\b(?:avoid|never|no|not|without)\b)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _has_flat_staging_cue(text: str) -> bool:
+    for m in _FLAT_STAGING_CUE_RE.finditer(text or ""):
+        prefix = (text or "")[max(0, m.start() - 12):m.start()]
+        if not _FLAT_STAGING_NEGATION_RE.search(prefix):
+            return True
+    return False
+
+
+def shot_acting_span(shot):
+    notes = shot_notes(shot)
+    for raw in (shot.get("acting_span"), notes.get("acting_span")):
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip().lower()
+    return None
+
+
+def shot_blocking_note(shot):
+    notes = shot_notes(shot)
+    text = str(notes.get("blocking") or "").strip()
+    span = shot_acting_span(shot)
+    label = ACTING_SPAN_LABELS.get(span, span) if span else None
+    if label and text:
+        return f"{label}（{span}）· {text}" if label not in text else text
+    return text or (f"{label}（{span}）" if span else None)
+
+
+def _shot_is_occupied(shot, bible=None):
+    if bible is not None:
+        import continuity
+        return bool(continuity.shot_characters(shot, bible))
+    return bool(shot.get("use_char") or shot.get("characters"))
+
+
+def acting_choreography_warnings(shots, orders, bible=None):
+    """Coach dynamic character blocking, concrete physical acting arcs, and Lock-the-World / Free-the-Body hygiene."""
+    warnings = []
+    finale_keys = {order[-1]["key"] for order in orders.values() if order}
+    non_finale = [shots[k] for k in shots if k not in finale_keys and not shots[k].get("reference_only")]
+    for shot in non_finale:
+        key = shot["key"]
+        notes = shot_notes(shot)
+        span = shot_acting_span(shot)
+        cam = str(shot.get("camera_move") or "").strip().lower()
+        delta_t = str(shot.get("endpoint_delta_type") or "").strip().lower()
+        hold_reason = str(shot.get("hold_reason") or "").strip()
+        if span is not None and span not in ALLOWED_ACTING_SPANS:
+            warnings.append(
+                f"shot/{key}: unknown acting_span {span!r} "
+                f"(expected one of {', '.join(ALLOWED_ACTING_SPANS)})"
+            )
+            continue
+        if span == "wide_pose":
+            if delta_t == "deliberate_hold" or hold_reason:
+                warnings.append(
+                    f"acting_choreography: shot/{key} combines acting_span='wide_pose' with deliberate_hold/hold_reason; "
+                    "choose one consistent motion intent"
+                )
+            elif delta_t == "camera_progression" or (
+                cam in ("slow_dolly_in", "pull_back_reveal", "lateral_track", "pan_sweep", "arc_orbit", "follow_track", "crane_rise", "crane_descend")
+                and delta_t != "same_frame_acting"
+            ):
+                warnings.append(
+                    f"acting_choreography: shot/{key} combines acting_span='wide_pose' with {cam or delta_t}; "
+                    "apply Lock-the-World / Free-the-Body (locked_still + same_frame_acting) so LTX-2.3 devotes its "
+                    "motion budget to bold spine/limb acting without mid-clip snaps (see acting-and-blocking.md)"
+                )
+        if not _shot_is_occupied(shot, bible):
+            continue
+        is_hold = span == "deliberate_hold" or delta_t == "deliberate_hold" or bool(hold_reason)
+        if not is_hold:
+            arc = shot_acting_arc(shot)
+            if not arc:
+                warnings.append(
+                    f"acting_choreography: occupied shot/{key} is missing storyboard.acting_arc "
+                    "(describe concrete weight transfer -> turn -> settle body mechanics per acting-and-blocking.md)"
+                )
+            elif not _PHYSICAL_ACTING_VERB_RE.search(arc):
+                warnings.append(
+                    f"acting_choreography: shot/{key} storyboard.acting_arc reads abstract/emotion-only without "
+                    f"observable body mechanics ({arc!r}); specify concrete spine, limb, hand, sleeve, or gaze action"
+                )
+        staging_blob = " ".join(
+            str(x or "") for x in (notes.get("blocking"), notes.get("framing"), shot.get("framing"), notes.get("first"))
+        )
+        if _has_flat_staging_cue(staging_blob):
+            warnings.append(
+                f"acting_choreography: shot/{key} framing/blocking suggests flat frontal or mannequin turnaround staging; "
+                "angle 30-45 deg oblique and establish asymmetric weight transfer per acting-and-blocking.md"
+            )
+
+    # Catch consecutive occupied shots repeating symmetrical frontal table/desk staging.
+    seen_pairs = set()
+    for order in orders.values():
+        prev_key = None
+        prev_table = False
+        for row in order:
+            key = row["key"]
+            if key in finale_keys or key not in shots:
+                prev_key, prev_table = None, False
+                continue
+            shot = shots[key]
+            if not _shot_is_occupied(shot, bible):
+                prev_key, prev_table = None, False
+                continue
+            notes = shot_notes(shot)
+            blob = " ".join(
+                str(x or "") for x in (notes.get("blocking"), notes.get("framing"), shot.get("framing"), notes.get("first"))
+            )
+            is_table = bool(_SEATED_FRONTAL_TABLE_RE.search(blob))
+            if is_table and prev_table and prev_key and (prev_key, key) not in seen_pairs:
+                seen_pairs.add((prev_key, key))
+                warnings.append(
+                    f"acting_choreography: consecutive occupied shots {prev_key} -> {key} repeat frontal table/desk staging; "
+                    "break symmetry with oblique corner, profile, level-break, or depth-staggered blocking"
+                )
+            prev_key, prev_table = key, is_table
+    return warnings
 
 
 def camera_diversity_warnings(shots, orders):
@@ -138,6 +345,54 @@ def camera_diversity_warnings(shots, orders):
                 f"camera_diversity: {locked}/{len(declared)} ({ratio:.0%}) playable non-finale shots are locked_still "
                 f"(> 50% ceiling); add motivated camera_move choices (slow_dolly_in, pull_back_reveal, lateral_track, "
                 f"pan_sweep, arc_orbit, follow_track, crane_rise, tilt_follow, rack_focus) so the film does not read as a static slideshow"
+            )
+    return warnings
+
+
+def opening_hook_warnings(project, shots, orders):
+    """Flag weak, static, or invalid opening-shot hooks (first shot must be visually stunning or suspenseful)."""
+    warnings = []
+    require_hook = project.get("opening_hook_required") is True
+    seen = set()
+    opening_keys = []
+    for order in orders.values():
+        if order:
+            key = order[0]["key"]
+            if key not in seen and key in shots:
+                seen.add(key)
+                opening_keys.append(key)
+    for key, shot in shots.items():
+        hook_type = opening_hook_type(shot)
+        if hook_type is not None and hook_type not in ALLOWED_OPENING_HOOK_TYPES:
+            warnings.append(
+                f"shot/{key}: unknown opening_hook_type {hook_type!r} "
+                f"(expected one of {', '.join(ALLOWED_OPENING_HOOK_TYPES)})"
+            )
+    for key in opening_keys:
+        shot = shots[key]
+        notes = shot_notes(shot)
+        hook_type = opening_hook_type(shot)
+        raw_hook = notes.get("opening_hook") or shot.get("opening_hook")
+        has_hook_attempt = hook_type is not None or (isinstance(raw_hook, str) and bool(raw_hook.strip()))
+        if require_hook or has_hook_attempt:
+            if hook_type is None:
+                warnings.append(
+                    f"opening_hook: opening shot/{key} is missing opening_hook_type "
+                    f"(declare {', '.join(ALLOWED_OPENING_HOOK_TYPES)} per art-bible.md#opening-shot)"
+                )
+            if not opening_hook_text(notes, shot):
+                warnings.append(
+                    f"opening_hook: opening shot/{key} needs concrete Chinese storyboard.opening_hook explaining "
+                    "the 0-2 s visual awe or suspense hook (reject placeholders such as '惊艳'/'有悬疑')"
+                )
+        cam = str(shot.get("camera_move") or "").strip().lower()
+        delta_t = str(shot.get("endpoint_delta_type") or "").strip().lower()
+        if (cam == "locked_still" or delta_t == "deliberate_hold") and hook_type not in ("suspense", "both"):
+            warnings.append(
+                f"opening_hook: opening shot/{key} uses {cam or delta_t} without a suspense/both hook; "
+                "use a motivated camera move (slow_dolly_in, pull_back_reveal, crane_rise, lateral_track, "
+                "pan_sweep, rack_focus) or stage an unmistakable suspense freeze with living internal motion "
+                "so viewers stay past 0-2 s"
             )
     return warnings
 
@@ -278,10 +533,16 @@ def render_storyboard(episode, project, shots, orders, bible=None, *, legacy_ope
                 if notes.get("text_cue"):
                     lines.extend([f"- **词句与画面**　“{notes['text_cue']}”　{notes['visual_evidence']}", ""])
                 framing, first, action, last, reason = shot_directions(shot, row, position, legacy_opening=legacy_opening)
+                hook_note = shot_opening_hook_note(shot) if position == 1 else None
+                blocking_note = shot_blocking_note(shot)
                 cam_note = shot_camera_note(shot)
                 acting_arc = shot_acting_arc(shot)
+                if hook_note:
+                    lines.append(f"- **开篇钩子**　{hook_note}")
                 if framing:
                     lines.append(f"- **景别与机位**　{framing}")
+                if blocking_note:
+                    lines.append(f"- **调度与姿态**　{blocking_note}")
                 if cam_note:
                     lines.append(f"- **运镜设计**　{cam_note}")
                 if reason:

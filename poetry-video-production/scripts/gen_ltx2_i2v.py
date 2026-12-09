@@ -32,19 +32,31 @@ if _aipipe_env:
     if AIPIPE_ROOT.is_dir() and str(AIPIPE_ROOT) not in sys.path:
         sys.path.insert(0, str(AIPIPE_ROOT))
 
-from aipipe import compute, config as aipipe_config  # noqa: E402
+try:
+    from aipipe import compute, config as aipipe_config  # noqa: E402
+except ModuleNotFoundError:
+    compute = None  # type: ignore[assignment]
+    aipipe_config = None  # type: ignore[assignment]
 
 DEFAULT_NEGATIVE = (
     "floating subtitle overlay, UI text, on-screen caption, watermark, corner logo, picture frame border, "
-    "scene cut, camera jump, camera shake, handheld shake, camera drift, jitter, wobble, "
-    "warping background, texture boiling, morphing face, extra limbs, live-action photo, "
+    "scene cut, hard cut, jump cut, sudden snap, teleporting limb, camera jump, camera shake, handheld shake, "
+    "camera drift, jitter, wobble, warping background, texture boiling, morphing face, extra limbs, live-action photo, "
     "greasy plastic skin, oversaturated neon, blurry, flicker, distorted anatomy, "
     "stop motion, animated on twos, low framerate, choppy, stutter, frame skip, "
     "duplicate frames, repeated frame, pulldown, telecine"
 )
 # Camera-move negative omits "camera drift" so intentional dolly/glide/crane/tilt moves are not suppressed,
-# while still suppressing handheld jitter, sudden jump cuts, boiling, and low-framerate stutter.
+# while still suppressing handheld jitter, sudden jump cuts, snaps, boiling, and low-framerate stutter.
 CAMERA_MOVE_NEGATIVE = DEFAULT_NEGATIVE.replace("camera drift, ", "")
+
+ACTING_STRENGTH_PRESETS: dict[str, tuple[float, float]] = {
+    "wide_pose": (0.82, 0.45),
+    "subtle_micro": (0.85, 0.65),
+    "locomotion": (0.82, 0.48),
+    "deliberate_hold": (0.92, 0.72),
+}
+COMPACT_CONTINUITY_SPANS = frozenset(("wide_pose", "subtle_micro", "locomotion"))
 
 CAMERA_MOVE_FAMILY_PATTERNS: dict[str, re.Pattern[str]] = {
     "push_in": re.compile(
@@ -102,6 +114,28 @@ DAMPENING_ADVERB_RE = re.compile(
     re.IGNORECASE,
 )
 LOCKED_FRAME_RE = re.compile(r"\b(?:static\s+locked\s+frame|locked\s+steady)\b", re.IGNORECASE)
+CUT_TRIGGER_RE = re.compile(
+    r"(?:\[\s*\d+(?:\.\d+)?\s*[-–]\s*\d+(?:\.\d+)?\s*s\s*\]|"
+    r"\bfor\s+the\s+first\s+(?:second|few\s+seconds|\d+\s+seconds?)\b|"
+    r"\bfirst\s*,[^.]{0,120}\bthen\s+(?:suddenly|abruptly|he|she|they)\b|"
+    r"\b(?:next\s+shot|cut\s+to|scene\s+switches)\b)",
+    re.IGNORECASE,
+)
+
+
+def resolve_acting_strengths(
+    acting_span: str | None,
+    *,
+    strength: float | None = None,
+    end_strength: float | None = None,
+) -> tuple[float, float]:
+    """Resolve start/end conditioning strengths from acting_span unless explicitly overridden."""
+    span = str(acting_span or "").strip().lower()
+    default_s, default_e = ACTING_STRENGTH_PRESETS.get(span, (0.95, 0.75))
+    return (
+        float(strength) if strength is not None else default_s,
+        float(end_strength) if end_strength is not None else default_e,
+    )
 
 
 def detect_camera_move_families(prompt: str) -> list[str]:
@@ -113,14 +147,21 @@ def has_camera_move_intent(prompt: str) -> bool:
     return bool(CAMERA_MOVE_PROMPT_RE.search(prompt or ""))
 
 
-def analyze_motion_prompt(prompt: str, *, camera_move: bool = False) -> list[str]:
-    """Return non-blocking coaching warnings when a motion prompt over-dampens acting or stacks conflicting camera moves."""
+def analyze_motion_prompt(
+    prompt: str,
+    *,
+    camera_move: bool = False,
+    end_image: bool = False,
+    acting_span: str | None = None,
+    end_strength: float | None = None,
+) -> list[str]:
+    """Return non-blocking coaching warnings when a motion prompt over-dampens acting, risks mid-clip snaps, or stacks conflicting camera moves."""
     warnings: list[str] = []
     text = prompt or ""
     damp = DAMPENING_ADVERB_RE.findall(text)
-    if len(damp) >= 6:
+    if len(damp) >= 3:
         warnings.append(
-            f"over_dampened_prompt: {len(damp)} slow/soft/locked adverbs ({', '.join(damp[:6])}...) "
+            f"over_dampened_prompt: {len(damp)} slow/soft/locked adverbs ({', '.join(damp[:6])}) "
             "may collapse LTX-2.3 into a near-static breathing still; keep <= 2 dampening adverbs and describe crisp physical beats"
         )
     if (camera_move or has_camera_move_intent(text)) and LOCKED_FRAME_RE.search(text):
@@ -133,6 +174,18 @@ def analyze_motion_prompt(prompt: str, *, camera_move: bool = False) -> list[str
         warnings.append(
             f"multi_camera_move_conflict: prompt stacks multiple primary camera moves ({', '.join(families)}) in one clip; "
             "keep at most one dominant camera move per 4-10 s clip to avoid trajectory fighting, drift, or warping"
+        )
+    if end_image and CUT_TRIGGER_RE.search(text):
+        warnings.append(
+            "cut_trigger_phrasing: prompt uses segmented beat phrasing ('For the first second... Then...' or '[0-2s]') "
+            "with --end-image, which triggers sudden mid-clip hard cuts/snaps on 8-step distilled LTX; rewrite as one "
+            "unbroken continuous biomechanical flow ('In one unbroken continuous fluid motion with zero cuts, ...')"
+        )
+    span = str(acting_span or "").strip().lower()
+    if span == "wide_pose" and end_image and end_strength is not None and float(end_strength) >= 0.65:
+        warnings.append(
+            f"wide_pose_high_end_strength: acting_span='wide_pose' with --end-strength {float(end_strength):.2f} >= 0.65 "
+            "risks a mid-clip snap on distilled LTX; use --end-strength 0.40-0.50 (preset 0.45)"
         )
     return warnings
 
@@ -463,13 +516,24 @@ def main() -> int:
                     help="Sampler override (default: auto = deterministic euler to prevent ancestral camera shake, "
                          "background boiling, and velocity hitches; pass euler_ancestral only as an explicit opt-in)")
     ap.add_argument("--seed", type=int, default=1082)
-    ap.add_argument("--strength", type=float, default=0.95,
-                    help="Start-frame conditioning strength (default 0.95; use 0.85-0.90 for wider acting or camera progression)")
+    ap.add_argument("--acting-span", choices=["auto", "none", "wide_pose", "subtle_micro", "locomotion", "deliberate_hold"],
+                    default="auto",
+                    help="Character acting span preset (auto reads acting_span from --continuity-spec). Sets empirically "
+                         "verified strength/end_strength (wide_pose 0.82/0.45, subtle_micro 0.85/0.65, locomotion 0.82/0.48, "
+                         "deliberate_hold 0.92/0.72) and auto-enables compact continuity on character acting spans")
+    ap.add_argument("--strength", type=float, default=None,
+                    help="Start-frame conditioning strength (default: from --acting-span preset, or 0.95 when unset)")
     ap.add_argument("--end-image", type=Path, default=None,
                     help="Optional approved last.png endpoint guided via LTXVAddGuide(frame_idx=-1) + LTXVCropGuides "
                          "(attach ONLY to single-part or final-part segments)")
-    ap.add_argument("--end-strength", type=float, default=0.75,
-                    help="End-frame LTXVAddGuide strength when --end-image is set (default 0.75; typical range 0.65-0.85)")
+    ap.add_argument("--end-strength", type=float, default=None,
+                    help="End-frame LTXVAddGuide strength when --end-image is set (default: from --acting-span preset — "
+                         "0.45 for wide_pose, 0.65 for subtle_micro, 0.48 for locomotion, or 0.75 when unset)")
+    cont_grp = ap.add_mutually_exclusive_group()
+    cont_grp.add_argument("--compact-continuity", action="store_true",
+                          help="Append a concise low-dilution continuity anchor (auto-enabled on character acting spans)")
+    cont_grp.add_argument("--full-continuity", action="store_true",
+                          help="Force the full verbose continuity_clause even on character acting spans")
     ap.add_argument("--camera-move", action="store_true",
                     help="Drop 'camera drift' from the negative prompt so intentional dolly/glide/crane/tilt moves execute cleanly")
     ap.add_argument("--img-compression", type=int, default=18)
@@ -511,14 +575,42 @@ def main() -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
     import continuity as cont  # noqa: E402
     from episode_standards import validate_production_frame  # noqa: E402
+    c_shot = None
+    c_bible = None
     if args.continuity_spec:
         c_spec, c_bible, _ = cont.load_spec_and_bible(args.continuity_spec)
         key = args.shot or args.image.stem
         c_shot = next((s for s in c_spec.get("shots", []) if s.get("key") == key), None)
         if c_shot is None:
             ap.error(f"shot '{key}' not found in {args.continuity_spec}")
+    if args.acting_span == "auto":
+        raw_span = (
+            (c_shot.get("acting_span") or (c_shot.get("storyboard") or {}).get("acting_span"))
+            if isinstance(c_shot, dict)
+            else None
+        )
+        eff_acting_span = str(raw_span).strip().lower() if isinstance(raw_span, str) and raw_span.strip() else None
+        if eff_acting_span not in ACTING_STRENGTH_PRESETS:
+            eff_acting_span = None
+    elif args.acting_span == "none":
+        eff_acting_span = None
+    else:
+        eff_acting_span = args.acting_span
+    args.strength, args.end_strength = resolve_acting_strengths(
+        eff_acting_span,
+        strength=args.strength,
+        end_strength=args.end_strength,
+    )
+    use_compact_cont = (
+        True if args.compact_continuity
+        else False if args.full_continuity
+        else (eff_acting_span in COMPACT_CONTINUITY_SPANS)
+    )
+    if args.continuity_spec and c_shot is not None:
+        key = args.shot or args.image.stem
         if cont.uses_continuity(c_shot, c_bible):
-            args.prompt = f"{args.prompt.rstrip('. ')}. {cont.i2v_clause(c_shot, c_bible)}"
+            clause = cont.i2v_clause_compact(c_shot, c_bible) if use_compact_cont else cont.i2v_clause(c_shot, c_bible)
+            args.prompt = f"{args.prompt.rstrip('. ')}. {clause}"
         else:
             print(f"[ltx-i2v] WARNING: shot '{key}' has no continuity bible entry; prompt left unchanged", file=sys.stderr)
     label = args.shot or args.image.stem
@@ -530,7 +622,13 @@ def main() -> int:
     )
     if issues:
         ap.error(issues[0])
-    prompt_warnings = analyze_motion_prompt(args.prompt, camera_move=args.camera_move)
+    prompt_warnings = analyze_motion_prompt(
+        args.prompt,
+        camera_move=args.camera_move,
+        end_image=(args.end_image is not None),
+        acting_span=eff_acting_span,
+        end_strength=args.end_strength,
+    )
     for w in prompt_warnings:
         print(f"[ltx-i2v] WARNING: {w}", file=sys.stderr)
     if not args.print_prompt or args.image.exists() or args.preprocess_handoff is not None:
@@ -577,6 +675,11 @@ def main() -> int:
         print(f"[ltx-i2v] INFO: --fps {args.fps:g} selected; ensure both episode manifests set \"fps\": {int(round(args.fps))} "
               f"for native {args.fps:g} fps end-to-end builds.", file=sys.stderr)
 
+    if compute is None or aipipe_config is None:
+        raise SystemExit(
+            "Missing `aipipe` package for ComfyUI GPU dispatch; set POETRY_AIPIPE_ROOT / AIPIPE_ROOT "
+            "or add ai-pipeline to PYTHONPATH."
+        )
     t0 = time.time()
     cfg = aipipe_config.load()
 
@@ -728,8 +831,11 @@ def main() -> int:
         "cond_fps": eff_cond_fps,
         "sampler": eff_sampler,
         "temporal_size": eff_temporal_size,
+        "acting_span": eff_acting_span,
+        "strength": args.strength,
         "end_image": str(args.end_image) if args.end_image is not None else None,
         "end_strength": args.end_strength if args.end_image is not None else None,
+        "compact_continuity": use_compact_cont,
         "camera_move": bool(args.camera_move) or has_camera_move_intent(args.prompt),
         "local_draft": bool(args.local_draft),
         "prompt_warnings": prompt_warnings,

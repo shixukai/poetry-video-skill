@@ -16,6 +16,8 @@ Hard pre-flight guards built in:
 from __future__ import annotations
 
 import re
+import struct
+from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -31,6 +33,111 @@ FONTS_DIR = SKILL_ROOT.parent / "shared" / "assets" / "fonts"
 F_BRUSH = str(FONTS_DIR / "MaShanZheng-Regular.ttf")
 F_SERIF = str(FONTS_DIR / "SourceHanSerifSC-Heavy.ttf")
 F_WENKAI = str(FONTS_DIR / "LXGWWenKai-Medium.ttf")
+
+
+@lru_cache(maxsize=16)
+def _ttf_cmap(font_path: str) -> frozenset[int]:
+    """Return Unicode codepoints supported by a TTF/OTF font via its cmap table."""
+    data = Path(font_path).read_bytes()
+    num_tables = struct.unpack(">H", data[4:6])[0]
+    cmap_off = None
+    for i in range(num_tables):
+        tag, _, off, _ = struct.unpack(">4sIII", data[12 + i * 16 : 28 + i * 16])
+        if tag == b"cmap":
+            cmap_off = off
+            break
+    if cmap_off is None:
+        return frozenset()
+    n_sub = struct.unpack(">H", data[cmap_off + 2 : cmap_off + 4])[0]
+    chars: set[int] = set()
+    for i in range(n_sub):
+        _, _, sub_off = struct.unpack(">HHI", data[cmap_off + 4 + i * 8 : cmap_off + 12 + i * 8])
+        off = cmap_off + sub_off
+        fmt = struct.unpack(">H", data[off : off + 2])[0]
+        if fmt == 4:
+            seg_cnt = struct.unpack(">H", data[off + 6 : off + 8])[0] // 2
+            end_base = off + 14
+            start_base = end_base + seg_cnt * 2 + 2
+            for s in range(seg_cnt):
+                ec = struct.unpack(">H", data[end_base + s * 2 : end_base + s * 2 + 2])[0]
+                sc = struct.unpack(">H", data[start_base + s * 2 : start_base + s * 2 + 2])[0]
+                if sc == 0xFFFF:
+                    continue
+                chars.update(range(sc, ec + 1))
+        elif fmt == 12:
+            n_grp = struct.unpack(">I", data[off + 12 : off + 16])[0]
+            for g in range(n_grp):
+                sc, ec, _ = struct.unpack(">III", data[off + 16 + g * 12 : off + 28 + g * 12])
+                chars.update(range(sc, ec + 1))
+    return frozenset(chars)
+
+
+def _char_font(font_path: str, font_size: int, ch: str, primary: ImageFont.FreeTypeFont,
+               fallback_cache: dict[int, ImageFont.FreeTypeFont]) -> ImageFont.FreeTypeFont:
+    if ord(ch) in _ttf_cmap(font_path) or font_path == F_WENKAI:
+        return primary
+    fb_size = max(12, int(round(font_size * 0.88))) if font_path == F_BRUSH else font_size
+    if fb_size not in fallback_cache:
+        fallback_cache[fb_size] = ImageFont.truetype(F_WENKAI, fb_size)
+    return fallback_cache[fb_size]
+
+
+def _measure_h_text(text: str, font_path: str, font_size: int) -> tuple[int, int, int, int]:
+    primary = ImageFont.truetype(font_path, font_size)
+    if all(ord(ch) in _ttf_cmap(font_path) for ch in text) or font_path == F_WENKAI:
+        return primary.getbbox(text)
+    fb_cache: dict[int, ImageFont.FreeTypeFont] = {}
+    ref_bb = primary.getbbox("国")
+    ref_cy = (ref_bb[1] + ref_bb[3]) / 2.0
+    x = 0.0
+    min_y, max_y = ref_bb[1], ref_bb[3]
+    for ch in text:
+        f = _char_font(font_path, font_size, ch, primary, fb_cache)
+        bb = f.getbbox(ch)
+        if f is not primary:
+            cy = (bb[1] + bb[3]) / 2.0
+            dy = ref_cy - cy
+            min_y = min(min_y, int(round(bb[1] + dy)))
+            max_y = max(max_y, int(round(bb[3] + dy)))
+        else:
+            min_y = min(min_y, bb[1])
+            max_y = max(max_y, bb[3])
+        x += f.getlength(ch)
+    return (0, min_y, int(round(x)), max_y)
+
+
+def _draw_h_text(
+    td: ImageDraw.ImageDraw,
+    sd: ImageDraw.ImageDraw | None,
+    pos: tuple[int, int],
+    text: str,
+    font_path: str,
+    font_size: int,
+    fill: tuple[int, int, int, int],
+    shadow_fill: tuple[int, int, int, int] | None = None,
+    shadow_offset: tuple[int, int] = (0, 0),
+) -> int:
+    primary = ImageFont.truetype(font_path, font_size)
+    x0, y0 = pos
+    if all(ord(ch) in _ttf_cmap(font_path) for ch in text) or font_path == F_WENKAI:
+        if sd is not None and shadow_fill is not None:
+            sd.text((x0 + shadow_offset[0], y0 + shadow_offset[1]), text, font=primary, fill=shadow_fill)
+        td.text((x0, y0), text, font=primary, fill=fill)
+        bb = primary.getbbox(text)
+        return bb[2] - bb[0]
+    fb_cache: dict[int, ImageFont.FreeTypeFont] = {}
+    ref_bb = primary.getbbox("国")
+    ref_cy = (ref_bb[1] + ref_bb[3]) / 2.0
+    cur_x = float(x0)
+    for ch in text:
+        f = _char_font(font_path, font_size, ch, primary, fb_cache)
+        bb = f.getbbox(ch)
+        dy = 0 if f is primary else int(round(ref_cy - (bb[1] + bb[3]) / 2.0))
+        if sd is not None and shadow_fill is not None:
+            sd.text((int(round(cur_x)) + shadow_offset[0], y0 + dy + shadow_offset[1]), ch, font=f, fill=shadow_fill)
+        td.text((int(round(cur_x)), y0 + dy), ch, font=f, fill=fill)
+        cur_x += f.getlength(ch)
+    return int(round(cur_x - x0))
 
 BANNED_PUBLIC_BRANDS = tuple(
     str(name).lower()
@@ -118,6 +225,7 @@ def draw_vertical_text(
     accent_fill: tuple[int, int, int, int] | None = None,
 ) -> tuple[int, Image.Image]:
     font = ImageFont.truetype(font_path, font_size)
+    fb_cache: dict[int, ImageFont.FreeTypeFont] = {}
     w, h = canvas.size
     shadow_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     sd = ImageDraw.Draw(shadow_layer)
@@ -126,15 +234,16 @@ def draw_vertical_text(
 
     cur_y = y_top
     for idx, ch in enumerate(text):
-        bbox = font.getbbox(ch)
+        ch_font = _char_font(font_path, font_size, ch, font, fb_cache)
+        bbox = ch_font.getbbox(ch)
         cw = bbox[2] - bbox[0]
         ch_h = bbox[3] - bbox[1]
         tx = x_center - cw // 2 - bbox[0]
         ty = cur_y - bbox[1]
         col = accent_fill if (accent_indices and accent_fill and idx in accent_indices) else fill
         if shadow_fill:
-            sd.text((tx + shadow_offset[0], ty + shadow_offset[1]), ch, font=font, fill=shadow_fill)
-        td.text((tx, ty), ch, font=font, fill=col)
+            sd.text((tx + shadow_offset[0], ty + shadow_offset[1]), ch, font=ch_font, fill=shadow_fill)
+        td.text((tx, ty), ch, font=ch_font, fill=col)
         cur_y += ch_h + gap
 
     out = canvas.convert("RGBA")
@@ -308,16 +417,13 @@ def build_cover_b(spec: dict[str, Any], cfg: dict[str, Any], base_dir: Path, out
     sub_title = title_parts[1] if multi_title else ""
 
     title_size = int(cfg.get("title_size", (176 if multi_title else (240 if len(main_title) <= 3 else 190))))
-    f_title = ImageFont.truetype(F_BRUSH, title_size)
-    t_bb = f_title.getbbox(main_title)
-    t_w = t_bb[2] - t_bb[0]
     t_y = 158 if multi_title else 198
-    sd.text((x0 + 4, t_y + 8), main_title, font=f_title, fill=(14, 10, 8, 220))
-    td.text((x0, t_y), main_title, font=f_title, fill=(252, 246, 232, 255))
+    t_w = _draw_h_text(td, sd, (x0, t_y), main_title, F_BRUSH, title_size,
+                       fill=(252, 246, 232, 255), shadow_fill=(14, 10, 8, 220), shadow_offset=(4, 8))
     if multi_title:
-        f_tsub = ImageFont.truetype(F_BRUSH, int(cfg.get("subtitle_title_size", 94)))
-        sd.text((x0 + 6, 354), sub_title, font=f_tsub, fill=(14, 10, 8, 220))
-        td.text((x0 + 2, 348), sub_title, font=f_tsub, fill=(248, 238, 214, 252))
+        sub_sz = int(cfg.get("subtitle_title_size", 94))
+        _draw_h_text(td, sd, (x0 + 2, 348), sub_title, F_BRUSH, sub_sz,
+                     fill=(248, 238, 214, 252), shadow_fill=(14, 10, 8, 220), shadow_offset=(4, 6))
 
     meta_y = 472 if multi_title else 460
     f_sub = ImageFont.truetype(F_WENKAI, 46)
@@ -469,16 +575,13 @@ def build_cover_4x3(spec: dict[str, Any], cfg: dict[str, Any], base_dir: Path, o
         sub_title = title_parts[1] if multi_title else ""
 
         title_size = int(cfg.get("title_size", (156 if multi_title else (210 if len(main_title) <= 3 else 168))))
-        f_title = ImageFont.truetype(F_BRUSH, title_size)
-        t_bb = f_title.getbbox(main_title)
-        t_w = t_bb[2] - t_bb[0]
         t_y = 154 if multi_title else 186
-        sd.text((x0 + 4, t_y + 8), main_title, font=f_title, fill=(14, 10, 8, 220))
-        td.text((x0, t_y), main_title, font=f_title, fill=(252, 246, 232, 255))
+        t_w = _draw_h_text(td, sd, (x0, t_y), main_title, F_BRUSH, title_size,
+                           fill=(252, 246, 232, 255), shadow_fill=(14, 10, 8, 220), shadow_offset=(4, 8))
         if multi_title:
-            f_tsub = ImageFont.truetype(F_BRUSH, int(cfg.get("subtitle_title_size", 82)))
-            sd.text((x0 + 6, 334), sub_title, font=f_tsub, fill=(14, 10, 8, 220))
-            td.text((x0 + 2, 328), sub_title, font=f_tsub, fill=(248, 238, 214, 252))
+            sub_sz = int(cfg.get("subtitle_title_size", 82))
+            _draw_h_text(td, sd, (x0 + 2, 328), sub_title, F_BRUSH, sub_sz,
+                         fill=(248, 238, 214, 252), shadow_fill=(14, 10, 8, 220), shadow_offset=(4, 6))
 
         meta_y = 442 if multi_title else 434
         f_sub = ImageFont.truetype(F_WENKAI, 42)
@@ -550,22 +653,19 @@ def build_cover_vertical(spec: dict[str, Any], cfg: dict[str, Any], base_dir: Pa
     sub_title = title_parts[1] if multi_title else ""
 
     t_size = int(cfg.get("title_size", (166 if multi_title else (200 if len(main_title) <= 3 else 164))))
-    f_t = ImageFont.truetype(F_BRUSH, t_size)
-    bb = f_t.getbbox(main_title)
+    bb = _measure_h_text(main_title, F_BRUSH, t_size)
     tw = bb[2] - bb[0]
     tx = (W - tw) // 2 - 42
     t_fill = (250, 244, 232, 255) if top_dark else (20, 28, 32, 255)
     t_halo = (8, 12, 18, 235) if top_dark else (255, 252, 244, 240)
     t_y = 52 if multi_title else 76
-    sd.text((tx, t_y), main_title, font=f_t, fill=t_halo)
-    td.text((tx, t_y), main_title, font=f_t, fill=t_fill)
+    _draw_h_text(td, sd, (tx, t_y), main_title, F_BRUSH, t_size, fill=t_fill, shadow_fill=t_halo)
 
     if multi_title:
-        f_tsub = ImageFont.truetype(F_BRUSH, int(cfg.get("subtitle_title_size", 82)))
-        bb_sub = f_tsub.getbbox(sub_title)
+        sub_sz = int(cfg.get("subtitle_title_size", 82))
+        bb_sub = _measure_h_text(sub_title, F_BRUSH, sub_sz)
         tx_sub = (W - (bb_sub[2] - bb_sub[0])) // 2
-        sd.text((tx_sub, 232), sub_title, font=f_tsub, fill=t_halo)
-        td.text((tx_sub, 232), sub_title, font=f_tsub, fill=t_fill)
+        _draw_h_text(td, sd, (tx_sub, 232), sub_title, F_BRUSH, sub_sz, fill=t_fill, shadow_fill=t_halo)
 
     f_sub = ImageFont.truetype(F_WENKAI, 40)
     bb2 = f_sub.getbbox(subtitle)

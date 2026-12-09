@@ -135,8 +135,11 @@ WRITTEN_INK_RE = re.compile(
 )
 DIEGETIC_PAPER_INK_CUE = (
     "Every visible physical letter, sheet of paper, unrolled scroll or open book page in the scene is warm ivory "
-    "handmade Xuan paper with subtle fiber grain, natural fold creases or faint traditional ruled column lines, "
-    "visibly filled with vertical columns of refined dark-ink Chinese brush handwriting with varied brushstroke weight."
+    "handmade Xuan paper with subtle fiber grain, natural fold creases or faint traditional ruled column lines "
+    "running strictly parallel to the book spine, visibly filled with vertical columns of refined dark-ink Chinese "
+    "brush handwriting with varied brushstroke weight oriented upright exclusively to the in-world reader's "
+    "eye-line and physical page perspective (with column tops toward the reader's top edge and bottoms toward "
+    "the reader's body, so pages seen across a desk from the opposite side naturally appear upside-down to the camera)."
 )
 PLAIN_ATTIRE_RE = re.compile(
     r"朴素|简朴|素朴|素面|素衣|素袍|素裙|素衫|素布|素色(?:布袍|布衣|长袍|长裙|衣衫|儒衫)"
@@ -623,6 +626,43 @@ def i2v_clause(shot: dict, bible: dict) -> str:
             f"physical action and framing progression - {continuity_clause(shot, bible)}.")
 
 
+def i2v_clause_compact(shot: dict, bible: dict) -> str:
+    """Compact low-dilution I2V anchor for character acting shots where keyframes already lock fine costume details."""
+    sid = shot["scene"]
+    sc = bible["scenes"][sid]
+    env = scene_env(bible, sid, shot.get("scene_state"))
+    anchors: list[str] = []
+    light_bits = [env[f].strip() for f in ("light", "weather") if env.get(f, "").strip()]
+    if light_bits:
+        anchors.append(f"lighting ({', '.join(light_bits)})")
+    else:
+        anchors.append(f"setting ({sc.get('label') or sid})")
+    cast_names = [
+        str((bible.get("characters") or {}).get(cid, {}).get("label") or cid).strip()
+        for cid in shot_characters(shot, bible)
+    ]
+    if cast_names:
+        anchors.append(f"cast ({', '.join(cast_names)})")
+    items = bible.get("items") or {}
+    item_names = [
+        str(items[iid].get("label") or iid).strip()
+        for iid in effective_items(shot, bible)
+        if iid in items
+    ]
+    if item_names:
+        anchors.append(f"props ({', '.join(item_names)})")
+    parts = [
+        f"Preserve the exact face, costume, {', '.join(anchors)} from the input keyframes throughout the continuous motion."
+    ]
+    entry = state_description(shot, "entry_state")
+    exit_pose = state_description(shot, "exit_state")
+    if entry:
+        parts.append(f"At the start, {entry}.")
+    if exit_pose:
+        parts.append(f"By the end, {exit_pose}.")
+    return " ".join(parts)
+
+
 def state_description(shot: dict, field: str) -> str:
     facts = shot.get(field, {})
     if not isinstance(facts, dict):
@@ -887,7 +927,7 @@ def lint(
         sb = s.get("storyboard")
         if isinstance(sb, dict):
             # Screen visual descriptions only; text_cue quotes the original poem verbatim.
-            for field in ("framing", "first", "action", "last", "visual_evidence"):
+            for field in ("framing", "first", "action", "last", "visual_evidence", "opening_hook"):
                 val = str(sb.get(field) or "")
                 issues += footwear_issues(f"{k}.storyboard.{field}", val)
                 issues += character_style_issues(f"{k}.storyboard.{field}", val)

@@ -319,6 +319,106 @@ def _bg_wobble_similarity_3x3(tiles_a, tw: int, th: int, scale: float) -> float:
     return float(np.median(tile_rms))
 
 
+_PERIM_4X4_IDX = (0, 1, 2, 3, 4, 7, 8, 11, 12, 13, 14, 15)
+
+
+def _estimate_motion_perimeter_4x4(
+    tile_shifts_a,
+    tw: int,
+    th: int,
+    scale: float,
+    fps: float,
+    *,
+    tile_stds=None,
+    wobble: bool = True,
+) -> dict[str, Any]:
+    """Estimate rigid camera translation, shake, hitch, zoom, and background boiling from the 4x4 outer perimeter ring.
+
+    Using the 12 textured perimeter tiles (excluding the 4 central interior tiles) keeps global_shake,
+    velocity_hitch, and background_boiling immune to energetic medium/close-up character acting occupying
+    central and lower-middle tiles, while still catching true camera jitter, temporal decode seams,
+    and scene-wide non-rigid diffusion boiling.
+    """
+    import numpy as np
+
+    T = int(tile_shifts_a.shape[1])
+    if tile_stds is not None:
+        valid = [i for i in _PERIM_4X4_IDX if float(tile_stds[i]) >= 1.5]
+        if len(valid) < 6:
+            valid = list(_PERIM_4X4_IDX)
+    else:
+        valid = list(_PERIM_4X4_IDX)
+    valid_set = set(valid)
+
+    def _fit_similarity(arr_16):
+        grid = arr_16.reshape(4, 4, T, 2)
+        eps_parts = []
+        for ty in range(4):
+            i_l, i_r = ty * 4, ty * 4 + 3
+            if i_l in valid_set and i_r in valid_set:
+                eps_parts.append((grid[ty, 3, :, 0] - grid[ty, 0, :, 0]) / max(1.0, 3.0 * tw))
+        for tx in range(4):
+            i_t, i_b = tx, 12 + tx
+            if i_t in valid_set and i_b in valid_set:
+                eps_parts.append((grid[3, tx, :, 1] - grid[0, tx, :, 1]) / max(1.0, 3.0 * th))
+        if len(eps_parts) < 2:
+            eps_parts = [
+                *((grid[ty, 3, :, 0] - grid[ty, 0, :, 0]) / max(1.0, 3.0 * tw) for ty in range(4)),
+                *((grid[3, tx, :, 1] - grid[0, tx, :, 1]) / max(1.0, 3.0 * th) for tx in range(4)),
+            ]
+        eps = np.median(np.stack(eps_parts, axis=0), axis=0)
+        cx = np.array([((idx % 4) - 1.5) * tw for idx in valid], dtype=np.float32)[:, None]
+        cy = np.array([((idx // 4) - 1.5) * th for idx in valid], dtype=np.float32)[:, None]
+        u = arr_16[valid, :, 0] - cx * eps[None, :]
+        v = arr_16[valid, :, 1] - cy * eps[None, :]
+        return np.median(u, axis=0), np.median(v, axis=0), eps
+
+    tx_step, ty_step, _ = _fit_similarity(tile_shifts_a)
+    g = np.stack([tx_step, ty_step], axis=1)
+    g_px = g * scale
+    if len(g_px) >= 5:
+        hitch = np.sqrt(((g_px[2:-2] - 0.5 * (g_px[:-4] + g_px[4:])) ** 2).sum(axis=1))
+        max_hitch = float(hitch.max())
+        hitch_frame = int(np.argmax(hitch)) + 3
+    else:
+        max_hitch, hitch_frame = 0.0, 0
+
+    traj = np.cumsum(g, axis=0)
+    hf = traj - _gauss_smooth(traj, fps * 0.25)
+    shake = float(np.sqrt((hf ** 2).sum(axis=1).mean()) * scale)
+    hf_shake_p2p = float(np.hypot(np.ptp(hf[:, 0]), np.ptp(hf[:, 1])) * scale)
+    drift_p2p = float(np.hypot(np.ptp(traj[:, 0]), np.ptp(traj[:, 1])) * scale)
+
+    wob = None
+    bg_wob = None
+    cam_zoom_pct = None
+    if wobble:
+        cum_tiles = np.cumsum(tile_shifts_a, axis=1)
+        _, _, eps_cum = _fit_similarity(cum_tiles)
+        cam_zoom_pct = float(eps_cum[-1] * 100.0)
+        hf_tiles = np.array([tt - _gauss_smooth(tt, fps * 0.25) for tt in cum_tiles])
+        resid_all = hf_tiles - hf_tiles.mean(axis=0, keepdims=True)
+        wob = float(np.sqrt((resid_all ** 2).sum(axis=2).mean()) * scale)
+        tx_hf, ty_hf, eps_hf = _fit_similarity(hf_tiles)
+        cx = np.array([((idx % 4) - 1.5) * tw for idx in valid], dtype=np.float32)[:, None]
+        cy = np.array([((idx // 4) - 1.5) * th for idx in valid], dtype=np.float32)[:, None]
+        rx = hf_tiles[valid, :, 0] - (tx_hf[None, :] + cx * eps_hf[None, :])
+        ry = hf_tiles[valid, :, 1] - (ty_hf[None, :] + cy * eps_hf[None, :])
+        tile_rms = np.sqrt((rx ** 2 + ry ** 2).mean(axis=1)) * scale
+        bg_wob = float(np.median(tile_rms))
+
+    return {
+        "max_hitch_px": max_hitch,
+        "hitch_frame": hitch_frame,
+        "shake_rms_px": shake,
+        "hf_shake_p2p_px": hf_shake_p2p,
+        "drift_p2p_px": drift_p2p,
+        "camera_zoom_delta_pct": cam_zoom_pct,
+        "bg_wobble_rms_px": bg_wob,
+        "wobble_rms_px": wob,
+    }
+
+
 def measure_motion(
     path: Path,
     *,
@@ -359,23 +459,29 @@ def measure_motion(
     dup_ratio = float((d < dup_thresh).mean())
 
     scale = 1920.0 / _MOTION_W
-    th, tw = _MOTION_H // 3, _MOTION_W // 3
+    th, tw = _MOTION_H // 4, _MOTION_W // 4
     twin = np.outer(np.hanning(th), np.hanning(tw)).astype(np.float32)
     tile_shifts = []
-    for ty in range(3):
-        for tx in range(3):
+    tile_stds = []
+    ref_frame = F[0]
+    for ty in range(4):
+        for tx in range(4):
             sl = (slice(ty * th, (ty + 1) * th), slice(tx * tw, (tx + 1) * tw))
             s = np.array([_phase_shift(F[i][sl], F[i - 1][sl], twin) for i in range(1, n)])
             tile_shifts.append(s)
-    tile_shifts_a = np.array(tile_shifts)  # (9, n-1, 2)
-    g = np.median(tile_shifts_a, axis=0)
-    g_px = g * scale
-    if len(g_px) >= 5:
-        hitch = np.sqrt(((g_px[2:-2] - 0.5 * (g_px[:-4] + g_px[4:])) ** 2).sum(axis=1))
-        max_hitch = float(hitch.max())
-        hitch_frame = int(np.argmax(hitch)) + 3
-    else:
-        max_hitch, hitch_frame = 0.0, 0
+            tile_stds.append(float(ref_frame[sl].std()))
+    tile_shifts_a = np.array(tile_shifts)  # (16, n-1, 2)
+    cam_stats = _estimate_motion_perimeter_4x4(
+        tile_shifts_a, tw, th, scale, fps, tile_stds=tile_stds, wobble=wobble,
+    )
+    max_hitch = cam_stats["max_hitch_px"]
+    hitch_frame = cam_stats["hitch_frame"]
+    shake = cam_stats["shake_rms_px"]
+    hf_shake_p2p = cam_stats["hf_shake_p2p_px"]
+    drift_p2p = cam_stats["drift_p2p_px"]
+    cam_zoom_pct = cam_stats["camera_zoom_delta_pct"]
+    bg_wob = cam_stats["bg_wobble_rms_px"]
+    wob = cam_stats["wobble_rms_px"]
 
     # Local animated-on-twos detector: consecutive alternating high/near-static MAD transitions
     # catches localized 12fps bursts in character motion even when the rest of the clip is quiet.
@@ -393,42 +499,29 @@ def measure_motion(
         else:
             cur_run = 1 if is_drop else 0
 
-    traj = np.cumsum(g, axis=0)
-    hf = traj - _gauss_smooth(traj, fps * 0.25)
-    shake = float(np.sqrt((hf ** 2).sum(axis=1).mean()) * scale)
-    hf_shake_p2p = float(np.hypot(np.ptp(hf[:, 0]), np.ptp(hf[:, 1])) * scale)
-    drift_p2p = float(np.hypot(np.ptp(traj[:, 0]), np.ptp(traj[:, 1])) * scale)
     stride_1s = max(1, int(round(fps)))
     if n > stride_1s:
         motion_1s_mad = float(np.abs(F[stride_1s:] - F[:-stride_1s]).mean())
     else:
         motion_1s_mad = float(np.abs(F[-1] - F[0]).mean())
+    duration_s = float(n / max(fps, 1e-3))
+    split_idx = max(2, min(n - 2, int(round(n * 0.65))))
+    body_F, tail_F = F[:split_idx], F[split_idx:]
+    cmp_stride = max(1, min(stride_1s, len(body_F) - 1, len(tail_F) - 1))
+    body_motion_mad = float(np.abs(body_F[cmp_stride:] - body_F[:-cmp_stride]).mean())
+    tail_motion_mad = float(np.abs(tail_F[cmp_stride:] - tail_F[:-cmp_stride]).mean())
+    tail_to_body_ratio = float(tail_motion_mad / max(body_motion_mad, 1e-6))
     endpoint_reach_mad = None
     if target_last_frame is not None and Path(target_last_frame).is_file():
         from PIL import Image
         with Image.open(target_last_frame) as im:
             tgt = np.asarray(im.convert("L").resize((_MOTION_W, _MOTION_H), Image.Resampling.BILINEAR), dtype=np.float32)
         endpoint_reach_mad = float(np.abs(F[-1] - tgt).mean())
-    wob = None
-    bg_wob = None
-    cam_zoom_pct = None
-    if wobble:
-        cum_tiles = np.array([np.cumsum(s, axis=0) for s in tile_shifts_a])  # (9, T, 2)
-        cum_grid = cum_tiles.reshape(3, 3, -1, 2)
-        eps_x_c = (cum_grid[:, 2, -1, 0] - cum_grid[:, 0, -1, 0]) / max(1.0, 2.0 * tw)
-        eps_y_c = (cum_grid[2, :, -1, 1] - cum_grid[0, :, -1, 1]) / max(1.0, 2.0 * th)
-        cam_zoom_pct = float(np.median(np.concatenate([eps_x_c, eps_y_c])) * 100.0)
-        tiles = [tt - _gauss_smooth(tt, fps * 0.25) for tt in cum_tiles]
-        tiles_a = np.array(tiles)
-        resid = tiles_a - tiles_a.mean(axis=0, keepdims=True)
-        wob = float(np.sqrt((resid ** 2).sum(axis=2).mean()) * scale)
-        # Similarity-calibrated spatial median across 3x3 tiles: immune to 1-3 moving foreground tiles
-        # AND smooth radial camera zoom/dolly-in/pull-back, while catching true non-rigid boiling.
-        bg_wob = _bg_wobble_similarity_3x3(tiles_a, tw, th, scale)
     return {
         "file": str(path),
         "fps": round(fps, 3),
         "frames": int(n),
+        "duration_s": round(duration_s, 3),
         "cadence_cv": round(cadence_cv, 3),
         "cadence_amp": round(cadence_amp, 3),
         "judder_hz": round(judder_hz, 2),
@@ -445,6 +538,9 @@ def measure_motion(
         "drift_p2p_px": round(drift_p2p, 1),
         "camera_zoom_delta_pct": None if cam_zoom_pct is None else round(cam_zoom_pct, 2),
         "motion_1s_mad": round(motion_1s_mad, 2),
+        "body_motion_mad": round(body_motion_mad, 2),
+        "tail_motion_mad": round(tail_motion_mad, 2),
+        "tail_to_body_ratio": round(tail_to_body_ratio, 3),
         "endpoint_reach_mad": None if endpoint_reach_mad is None else round(endpoint_reach_mad, 2),
         "bg_wobble_rms_px": None if bg_wob is None else round(bg_wob, 3),
         "wobble_rms_px": None if wob is None else round(wob, 3),
@@ -465,6 +561,10 @@ def _motion_limits(tokens: dict[str, Any]) -> dict[str, float]:
         "warn_wobble_rms_px": 1.2,
         "warn_min_motion_1s_mad": 3.5,
         "warn_endpoint_reach_mad": 18.0,
+        "warn_dead_tail_mad": 1.8,
+        "warn_dead_tail_ratio": 0.25,
+        "dead_tail_min_body_mad": 4.0,
+        "dead_tail_min_duration_s": 4.5,
     }
     lim.update(((tokens.get("video") or {}).get("motion_gate") or {}).get("limits") or {})
     return lim
@@ -549,6 +649,25 @@ def evaluate_motion(
             f"endpoint_mismatch:final_frame_vs_last_png={m['endpoint_reach_mad']} > {max_ep_mad} "
             "(clip ending diverges from approved last.png; inspect reach or re-roll with --end-image)"
         )
+    body_mad = m.get("body_motion_mad")
+    tail_mad = m.get("tail_motion_mad")
+    dur_s = m.get("duration_s")
+    if dur_s is None and m.get("frames") and m.get("fps"):
+        dur_s = float(m["frames"]) / max(float(m["fps"]), 1e-3)
+    if body_mad is not None and tail_mad is not None:
+        tail_ratio = m.get("tail_to_body_ratio")
+        if tail_ratio is None:
+            tail_ratio = float(tail_mad) / max(float(body_mad), 1e-6)
+        min_dur = float(lim.get("dead_tail_min_duration_s", 4.5))
+        min_body = float(lim.get("dead_tail_min_body_mad", 4.0))
+        max_tail = float(lim.get("warn_dead_tail_mad", 1.8))
+        max_ratio = float(lim.get("warn_dead_tail_ratio", 0.25))
+        if (dur_s is None or float(dur_s) >= min_dur) and float(body_mad) >= min_body and float(tail_mad) < max_tail and float(tail_ratio) < max_ratio:
+            warnings.append(
+                f"dead_tail_freeze:tail_motion_mad={tail_mad} (< {max_tail}) vs body_motion_mad={body_mad} "
+                f"(ratio={round(float(tail_ratio), 3)} < {max_ratio}) - action stalls in the final third; "
+                "shorten or split this character beat into 4-6 s coverage cuts"
+            )
     return issues, warnings
 
 

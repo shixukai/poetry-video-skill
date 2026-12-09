@@ -1262,7 +1262,7 @@ def main() -> int:
         tokens = json.loads((SKILL_ROOT.parent / "shared" / "config" / "brand-tokens.json").read_text(encoding="utf-8"))
         video_tok = tokens.get("video") or {}
         max_frames = int(video_tok.get("ltx2_max_frames", 321))
-        acting_warn_s = float((video_tok.get("camera_and_acting") or {}).get("character_acting_warn_s", 8.5))
+        acting_warn_s = float((video_tok.get("camera_and_acting") or {}).get("character_acting_warn_s", 7.5))
         plan = []
         for idx, (sh, (st_t, en_t), need) in enumerate(zip(shots, shot_spans, targets), 1):
             frames = ltx_frames_for(need, master_fps)
@@ -1292,9 +1292,9 @@ def main() -> int:
             "max_frames": max_frames,
             "total_dur_s": total_dur,
             "note": (
-                "gflow video i2v --model omni-1.2 --aspect 16:9 --duration <gflow_duration_s> (<=10s with --end-frame; prefer 4-7s character acting / 6-10s camera glide; split acting_beat_long/too_long beats into complementary coverage cuts instead of 15-25s stretches)"
+                "gflow video i2v --model omni-1.2 --aspect 16:9 --duration <gflow_duration_s> (<=10s with --end-frame; prefer 4-6s character acting / 6-10s camera glide; split acting_beat_long (>7.5s) or too_long beats into Action->Detail->Reaction coverage cuts instead of 9-25s stretches)"
                 if master_fps == 24
-                else f"gen_ltx2_i2v.py --fps {master_fps} --length <ltx_length> [--end-image last.png] [--camera-move]; prefer 4-7s character acting / 6-10s scenic glides; acting_beat_long/too_long -> split beat into complementary camera-scale/reaction cuts (attach --end-image ONLY on the final part if continuing)"
+                else f"gen_ltx2_i2v.py --fps {master_fps} --length <ltx_length> [--acting-span auto] [--end-image last.png] [--camera-move]; prefer 4-6s character acting (wide_pose 0.82/0.45, subtle_micro 0.85/0.65) / 6-10s scenic glides; acting_beat_long (>7.5s) or too_long -> split beat into Action->Detail->Reaction coverage cuts (attach --end-image ONLY on the final part if continuing)"
             ),
             "shots": plan,
         }, ensure_ascii=False, indent=2))

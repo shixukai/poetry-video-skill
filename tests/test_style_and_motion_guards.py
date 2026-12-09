@@ -29,6 +29,10 @@ class StyleAndMotionGuardTests(unittest.TestCase):
         opening = shots[play_order[0]]
         self.assertTrue(cont.shot_characters(opening, bible))
         self.assertFalse(opening.get("reference_only"))
+        self.assertIn(opening.get("opening_hook_type"), ("visual_awe", "suspense", "both"))
+        self.assertTrue(str((opening.get("storyboard") or {}).get("opening_hook") or "").strip())
+        lint_issues = cont.lint(spec, bible, check_files=False)["issues"]
+        self.assertFalse(any(issue.startswith(opening["key"]) for issue in lint_issues), lint_issues)
         set_reference = shots[cont.scene_master_key(opening, bible)]
         self.assertTrue(set_reference["reference_only"])
         self.assertFalse(cont.shot_characters(set_reference, bible))
@@ -192,6 +196,8 @@ class StyleAndMotionGuardTests(unittest.TestCase):
         shot = {"key": "s01", "scene": "study", "use_char": False, "items": ["letter"], "framing": "close-up", "action": "lamp light falls across the unfolded letter"}
         prompt = cont.compose_keyframe_prompt(shot, bible, ["style anchor"])
         self.assertIn(cont.DIEGETIC_PAPER_INK_CUE, prompt)
+        self.assertIn("parallel to the book spine", prompt)
+        self.assertIn("in-world reader's", prompt)
         # LTX negative prompt blocks floating UI overlays without wiping diegetic Chinese brushwork off physical letters.
         self.assertNotIn("chinese characters", ltx.DEFAULT_NEGATIVE.lower())
         self.assertIn("floating subtitle overlay", ltx.DEFAULT_NEGATIVE.lower())
@@ -1060,6 +1066,225 @@ class StyleAndMotionGuardTests(unittest.TestCase):
             Image.new("RGB", (320, 180), (140, 120, 100)).save(b_diff, format="PNG")
             self.assertLess(fr._endpoint_mad(a, b_same), 6.0)
             self.assertGreater(fr._endpoint_mad(a, b_diff), 20.0)
+
+    def test_acting_blocking_ltx_presets_prompt_guards_and_compact_continuity(self):
+        from PIL import Image
+
+        # 1. brand-tokens.json schema sync for camera moves, acting spans, presets, and dead-tail limits
+        tokens = json.loads((REPO / "shared/config/brand-tokens.json").read_text(encoding="utf-8"))
+        ca = tokens["video"]["camera_and_acting"]
+        for move in ("pan_sweep", "arc_orbit", "follow_track"):
+            self.assertIn(move, ca["allowed_camera_moves"])
+        self.assertEqual(ca["allowed_acting_spans"], ["wide_pose", "subtle_micro", "locomotion", "deliberate_hold"])
+        self.assertEqual(ca["character_acting_target_s"], [4.0, 6.0])
+        self.assertEqual(ca["character_acting_warn_s"], 7.5)
+        self.assertEqual(ca["acting_strength_presets"]["wide_pose"], {"strength": 0.82, "end_strength": 0.45})
+        self.assertEqual(tokens["video"]["motion_gate"]["camera_motion_model"], "perimeter_similarity_4x4")
+        self.assertIn("warn_dead_tail_mad", tokens["video"]["motion_gate"]["limits"])
+
+        # 2. Anti-snap terms live in both DEFAULT_NEGATIVE and CAMERA_MOVE_NEGATIVE
+        for neg in (ltx.DEFAULT_NEGATIVE.lower(), ltx.CAMERA_MOVE_NEGATIVE.lower()):
+            for term in ("hard cut", "jump cut", "sudden snap", "teleporting limb"):
+                self.assertIn(term, neg)
+
+        # 3. Adaptive acting_span conditioning strength presets & explicit overrides
+        self.assertEqual(ltx.resolve_acting_strengths("wide_pose"), (0.82, 0.45))
+        self.assertEqual(ltx.resolve_acting_strengths("subtle_micro"), (0.85, 0.65))
+        self.assertEqual(ltx.resolve_acting_strengths("locomotion"), (0.82, 0.48))
+        self.assertEqual(ltx.resolve_acting_strengths("deliberate_hold"), (0.92, 0.72))
+        self.assertEqual(ltx.resolve_acting_strengths(None), (0.95, 0.75))
+        self.assertEqual(ltx.resolve_acting_strengths("wide_pose", strength=0.80, end_strength=0.42), (0.80, 0.42))
+
+        # 4. Tightened dampening cap (>= 3 warns, <= 2 clean), cut_trigger_phrasing & wide_pose_high_end_strength
+        w3 = ltx.analyze_motion_prompt("He slowly, gently, calmly raises the bronze wine cup.")
+        self.assertTrue(any("over_dampened_prompt" in w for w in w3), w3)
+        self.assertEqual(ltx.analyze_motion_prompt("He slowly raises the cup and settles calmly onto the stool."), [])
+
+        cut_prompt = "For the first second he stays bowed over the ledge. Then he rises upright into the wind."
+        w_cut = ltx.analyze_motion_prompt(cut_prompt, end_image=True)
+        self.assertTrue(any("cut_trigger_phrasing" in w for w in w_cut), w_cut)
+        self.assertEqual(ltx.analyze_motion_prompt(cut_prompt, end_image=False), [])
+
+        tc_prompt = "[0-2s] He leans forward over the page. [2-5s] He sinks back into the wooden chair."
+        self.assertTrue(any("cut_trigger_phrasing" in w for w in ltx.analyze_motion_prompt(tc_prompt, end_image=True)))
+
+        fluid_prompt = (
+            "In one unbroken continuous fluid motion with zero cuts, he pushes off the lacquer corner with his "
+            "left palm, uncoiling upright as his right arm sweeps the bronze cup aloft and his wide sleeve trails."
+        )
+        self.assertEqual(
+            ltx.analyze_motion_prompt(fluid_prompt, end_image=True, acting_span="wide_pose", end_strength=0.45),
+            [],
+        )
+        w_high = ltx.analyze_motion_prompt(fluid_prompt, end_image=True, acting_span="wide_pose", end_strength=0.72)
+        self.assertTrue(any("wide_pose_high_end_strength" in w for w in w_high), w_high)
+
+        # 5. Compact I2V continuity avoids verbose static lock dilution while preserving entry/exit & cast/props
+        bible = {
+            "characters": {
+                "poet": {
+                    "label": "Poet",
+                    "lock": (
+                        "Lean 44-year-old Tang scholar with elongated face, high cheekbones, large open rounded "
+                        "expressive eyes, straight nose bridge, sparse goatee, neat hair bun with jade pin"
+                    ),
+                    "states": {
+                        "default": (
+                            "Mid-Tang celadon wide-sleeved silk robe with crisp ivory inner collar lining, woven "
+                            "cloud-pattern jacquard cuff borders, embroidered indigo waist sash with jade clasp and "
+                            "tassel, soft black continuous-sole court boots"
+                        )
+                    },
+                }
+            },
+            "items": {
+                "wine_cup": {"label": "bronze wine cup", "lock": "engraved bronze footed goblet with dark lacquer sheen"}
+            },
+            "scenes": {
+                "hall": {
+                    "lock": "carved timber banquet hall with vermilion pillars and warm lanterns",
+                    "time_of_day": "night",
+                    "weather": "clear",
+                    "light": "warm amber lantern glow",
+                }
+            },
+        }
+        shot = {
+            "key": "s_toast",
+            "scene": "hall",
+            "use_char": True,
+            "characters": ["poet"],
+            "items": ["wine_cup"],
+            "acting_span": "wide_pose",
+            "entry_state": {"posture": "coiled forward with left palm bracing the lacquer table corner"},
+            "exit_state": {"posture": "standing tall raising the bronze cup high above his shoulder"},
+        }
+        full_c = cont.i2v_clause(shot, bible)
+        compact_c = cont.i2v_clause_compact(shot, bible)
+        self.assertLess(len(compact_c), len(full_c) * 0.65)
+        self.assertIn("coiled forward", compact_c)
+        self.assertIn("standing tall", compact_c)
+        self.assertIn("Poet", compact_c)
+        self.assertIn("bronze wine cup", compact_c)
+        self.assertNotIn("jacquard cuff borders", compact_c)
+
+        # 6. CLI --print-prompt auto-selects compact continuity on wide_pose and supports --full-continuity override
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "bible.json").write_text(json.dumps(bible, ensure_ascii=False), encoding="utf-8")
+            spec = {"continuity_bible": "bible.json", "shots": [shot]}
+            spec_p = root / "spec.json"
+            spec_p.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+            img1 = root / "first.png"
+            img2 = root / "last.png"
+            Image.new("RGB", (1920, 1080), (40, 50, 60)).save(img1, format="PNG")
+            Image.new("RGB", (1920, 1080), (60, 70, 80)).save(img2, format="PNG")
+            r_compact = subprocess.run(
+                [
+                    sys.executable, "-B", "-X", "utf8", str(SCRIPTS / "gen_ltx2_i2v.py"),
+                    "--image", str(img1), "--end-image", str(img2),
+                    "--continuity-spec", str(spec_p), "--shot", "s_toast",
+                    "--prompt", fluid_prompt, "--output", str(root / "out.mp4"), "--print-prompt",
+                ],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(r_compact.returncode, 0, r_compact.stderr)
+            self.assertNotIn("jacquard cuff borders", r_compact.stdout)
+            self.assertIn("coiled forward", r_compact.stdout)
+            self.assertEqual(r_compact.stderr.strip(), "")
+
+            r_full = subprocess.run(
+                [
+                    sys.executable, "-B", "-X", "utf8", str(SCRIPTS / "gen_ltx2_i2v.py"),
+                    "--image", str(img1), "--end-image", str(img2),
+                    "--continuity-spec", str(spec_p), "--shot", "s_toast",
+                    "--full-continuity", "--end-strength", "0.72",
+                    "--prompt", cut_prompt, "--output", str(root / "out.mp4"), "--print-prompt",
+                ],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(r_full.returncode, 0, r_full.stderr)
+            self.assertIn("jacquard cuff borders", r_full.stdout)
+            self.assertIn("cut_trigger_phrasing", r_full.stderr)
+            self.assertIn("wide_pose_high_end_strength", r_full.stderr)
+
+    def test_motion_gate_perimeter_4x4_acting_immunity_and_dead_tail_freeze(self):
+        import numpy as np
+        import check_consistency as cc
+
+        tw, th = cc._MOTION_W // 4, cc._MOTION_H // 4
+        scale = 1920.0 / cc._MOTION_W
+        T = 90
+        fps = 30.0
+        textured = np.full(16, 18.0, dtype=np.float32)
+
+        # 1. Pure smooth radial zoom across all 16 tiles -> zero shake, hitch, and bg_wobble
+        eps_step = np.full(T, 0.0005, dtype=np.float32)
+        zoom_shifts = np.zeros((16, T, 2), dtype=np.float32)
+        for ty in range(4):
+            for tx in range(4):
+                idx = ty * 4 + tx
+                zoom_shifts[idx, :, 0] = (tx - 1.5) * tw * eps_step
+                zoom_shifts[idx, :, 1] = (ty - 1.5) * th * eps_step
+        res_zoom = cc._estimate_motion_perimeter_4x4(zoom_shifts, tw, th, scale, fps, tile_stds=textured)
+        self.assertLess(res_zoom["shake_rms_px"], 0.01)
+        self.assertLess(res_zoom["max_hitch_px"], 0.01)
+        self.assertLess(res_zoom["bg_wobble_rms_px"], 0.01)
+        self.assertGreater(res_zoom["camera_zoom_delta_pct"], 4.0)
+
+        # 2. Energetic character acting occupying 7 of 16 tiles (4 interior + 3 center-top/bottom perimeter)
+        #    while outer background stays rock-steady -> passes global_shake, hitch, and bg_wobble!
+        rng = np.random.default_rng(7)
+        acting_shifts = np.zeros((16, T, 2), dtype=np.float32)
+        for fg_idx in (5, 6, 9, 10, 1, 13, 14):
+            acting_shifts[fg_idx] = rng.normal(0.0, 2.2 / scale, size=(T, 2)).astype(np.float32)
+        res_act = cc._estimate_motion_perimeter_4x4(acting_shifts, tw, th, scale, fps, tile_stds=textured)
+        self.assertLess(res_act["shake_rms_px"], 0.05)
+        self.assertLess(res_act["max_hitch_px"], 0.05)
+        self.assertLess(res_act["bg_wobble_rms_px"], 0.05)
+        self.assertGreater(res_act["wobble_rms_px"], 1.5)
+
+        # 3. True global camera shake across all 16 tiles -> hard-fails global_shake (> 0.6 px)
+        t_axis = np.arange(T, dtype=np.float32)
+        jitter = (2.0 / scale) * np.sin(2.0 * np.pi * 6.0 * t_axis / fps)
+        shake_shifts = np.zeros((16, T, 2), dtype=np.float32)
+        shake_shifts[:, :, 0] = jitter[None, :]
+        res_shake = cc._estimate_motion_perimeter_4x4(shake_shifts, tw, th, scale, fps, tile_stds=textured)
+        self.assertGreater(res_shake["shake_rms_px"], 1.0)
+
+        # 4. True scene-wide diffusion boiling across all 16 tiles -> hard-fails background_boiling (> 1.2 px)
+        boil_shifts = rng.normal(0.0, 2.5 / scale, size=(16, T, 2)).astype(np.float32)
+        res_boil = cc._estimate_motion_perimeter_4x4(boil_shifts, tw, th, scale, fps, tile_stds=textured)
+        self.assertGreater(res_boil["bg_wobble_rms_px"], 1.5)
+
+        # 5. Dead-tail freeze detector warns on long clips whose tail stalls while staying silent on active or short clips
+        lim = cc._motion_limits({})
+        base = {
+            "fps": 30.0, "frames": 240, "duration_s": 8.0, "judder_hz": 5.0, "judder_prominence": 2.0,
+            "active_judder_prominence": 2.0, "cadence_amp": 0.05, "dup_frame_ratio": 0.0, "max_twos_run": 0,
+            "max_hitch_px": 0.08, "shake_rms_px": 0.04, "bg_wobble_rms_px": 0.09, "wobble_rms_px": 0.5,
+            "motion_1s_mad": 6.2, "endpoint_reach_mad": 8.0,
+        }
+        issues_dt, warns_dt = cc.evaluate_motion(
+            {**base, "body_motion_mad": 9.2, "tail_motion_mad": 0.9, "tail_to_body_ratio": 0.098},
+            lim, 30.0,
+        )
+        self.assertEqual(issues_dt, [])
+        self.assertTrue(any("dead_tail_freeze" in w for w in warns_dt), warns_dt)
+
+        issues_alive, warns_alive = cc.evaluate_motion(
+            {**base, "body_motion_mad": 9.2, "tail_motion_mad": 6.4, "tail_to_body_ratio": 0.696},
+            lim, 30.0,
+        )
+        self.assertEqual(issues_alive, [])
+        self.assertFalse(any("dead_tail_freeze" in w for w in warns_alive), warns_alive)
+
+        issues_short, warns_short = cc.evaluate_motion(
+            {**base, "frames": 120, "duration_s": 4.0, "body_motion_mad": 9.2, "tail_motion_mad": 0.9, "tail_to_body_ratio": 0.098},
+            lim, 30.0,
+        )
+        self.assertEqual(issues_short, [])
+        self.assertFalse(any("dead_tail_freeze" in w for w in warns_short), warns_short)
 
 
 if __name__ == "__main__":

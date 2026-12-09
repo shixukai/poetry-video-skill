@@ -18,9 +18,11 @@ from storyboard import (
     ROLE_NAMES,
     generated_path,
     shot_acting_arc,
+    shot_blocking_note,
     shot_camera_note,
     shot_directions,
     shot_notes,
+    shot_opening_hook_note,
 )
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "assets" / "storyboard-preview.html"
@@ -126,10 +128,12 @@ def shot_html(images, bible, shot, row, position):
     pair = grid((images.figure(images.episode / frame_file(key, side), SIDES[side], alt=f"{title} · {SIDES[side]}")
                  for side in FRAME_SIDES), "pair")
     framing, first, action, last, cut = shot_directions(shot, row, position)
+    hook_note = shot_opening_hook_note(shot) if position == 1 else None
+    blocking_note = shot_blocking_note(shot)
     cam_note = shot_camera_note(shot)
     acting_arc = shot_acting_arc(shot)
     cue = notes.get("text_cue")
-    fields = [("景别与构图", framing), ("运镜设计", cam_note), ("起幅", first), ("表演节拍", acting_arc),
+    fields = [("开篇钩子", hook_note), ("景别与构图", framing), ("调度与姿态", blocking_note), ("运镜设计", cam_note), ("起幅", first), ("表演节拍", acting_arc),
               ("动作", action), ("落幅", last),
               ("对应词句", cue if all(cue != words for _, words in row["script"]) else None),
               ("诗意落点", notes.get("visual_evidence")), ("由上一镜切入", cut)]

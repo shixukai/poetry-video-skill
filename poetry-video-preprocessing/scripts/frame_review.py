@@ -17,16 +17,31 @@ from episode_standards import fingerprint, hash_file as file_hash
 from finale_card import cached_layer, plate_path
 from finale_template import template_digest
 from preprocess import read_json, require, write_json
-from storyboard import STORYBOARD_NAME
+from storyboard import OPENING_HOOK_PLACEHOLDERS, STORYBOARD_NAME, opening_hook_type, shot_acting_arc, shot_acting_span
 
 
-def _endpoint_mad(first_path, last_path, *, sample_size=(160, 90)):
-    """Lightweight grayscale MAD (0-255) between first and last endpoints to catch static pairs."""
+def _endpoint_delta_regions(first_path, last_path, *, sample_size=(160, 90)):
+    """Compute full-frame, central 60% acting zone, and outer border grayscale MAD (0-255)."""
+    w, h = sample_size
     with Image.open(first_path) as a, Image.open(last_path) as b:
         ga = a.convert("L").resize(sample_size, Image.Resampling.BILINEAR)
         gb = b.convert("L").resize(sample_size, Image.Resampling.BILINEAR)
         diff = ImageChops.difference(ga, gb)
-        return float(ImageStat.Stat(diff).mean[0])
+        full_mad = float(ImageStat.Stat(diff).mean[0])
+        x0, x1 = int(round(w * 0.2)), int(round(w * 0.8))
+        y0, y1 = int(round(h * 0.2)), int(round(h * 0.8))
+        center_crop = diff.crop((x0, y0, x1, y1))
+        center_mad = float(ImageStat.Stat(center_crop).mean[0])
+        total_px = float(w * h)
+        center_px = float((x1 - x0) * (y1 - y0))
+        border_px = max(1.0, total_px - center_px)
+        border_mad = max(0.0, (full_mad * total_px - center_mad * center_px) / border_px)
+        return {"mad": full_mad, "center_mad": center_mad, "border_mad": border_mad}
+
+
+def _endpoint_mad(first_path, last_path, *, sample_size=(160, 90)):
+    """Lightweight grayscale MAD (0-255) between first and last endpoints to catch static pairs."""
+    return _endpoint_delta_regions(first_path, last_path, sample_size=sample_size)["mad"]
 
 
 def check_image(path, size):
@@ -82,15 +97,31 @@ def make_boards(group, rows, qa, root, anchor=None, *, width=448, anchor_label="
     return pages
 
 
-def make_overview(target, project, shots, orders, root):
-    """The standard creator preview: both editions in playback order, opening | closing frame per shot."""
+OVERVIEW_MAX_IMAGES_PER_ROW = 2
+OVERVIEW_MAX_HEIGHT = 64000
+
+
+def make_overview(target, project, shots, orders, root, *, max_images_per_row=OVERVIEW_MAX_IMAGES_PER_ROW):
+    """The standard creator preview: both editions in playback order, opening | closing frame per shot (<= 2 images/row)."""
     from storyboard import EDITION_NAMES
 
-    thumb_w, thumb_h, label_h, gap, per_row, margin, heading = 320, 180, 34, 16, 3, 32, 64
-    cell_w = 2 * thumb_w + 4
+    require(
+        isinstance(max_images_per_row, int) and 2 <= max_images_per_row <= OVERVIEW_MAX_IMAGES_PER_ROW,
+        f"Overview layout allows at most {OVERVIEW_MAX_IMAGES_PER_ROW} images per row",
+    )
+    per_row = max(1, max_images_per_row // 2)
+    thumb_w, thumb_h, label_h, pair_gap, gap, margin, heading = 640, 360, 38, 12, 20, 32, 64
     font = board_font(root)
     sections = [(label, orders[edition]) for edition, label in EDITION_NAMES.items()]
     rows_needed = [-(-len(order) // per_row) for _, order in sections]
+    total_rows = sum(rows_needed)
+    fixed_h = 2 * margin + heading + len(sections) * heading
+    if total_rows > 0:
+        max_thumb_h = (OVERVIEW_MAX_HEIGHT - fixed_h - total_rows * (label_h + gap)) // total_rows
+        if max_thumb_h < thumb_h:
+            thumb_h = max(90, max_thumb_h)
+            thumb_w = max(160, (thumb_h * 16) // 9)
+    cell_w = 2 * thumb_w + pair_gap
     width = 2 * margin + per_row * cell_w + (per_row - 1) * gap
     height = margin + heading + sum(heading + n * (thumb_h + label_h + gap) for n in rows_needed) + margin
     page = Image.new("RGB", (width, height), "#1d2226")
@@ -106,11 +137,11 @@ def make_overview(target, project, shots, orders, root):
             cell_top = top + line * (thumb_h + label_h + gap)
             title = shots[row["key"]].get("storyboard", {}).get("title") or ""
             caption = f"{index + 1:02d}  {row['key']}" + (f"  {title}" if title else "")
-            draw.text((left, cell_top + 4), caption, font=font, fill="#f6f3ea")
+            draw.text((left, cell_top + 6), caption, font=font, fill="#f6f3ea")
             for offset, side in enumerate(("first", "last")):
                 with Image.open(target.parent / "frames" / row["key"] / f"{side}.png") as im:
                     thumb = im.convert("RGB").resize((thumb_w, thumb_h), Image.Resampling.LANCZOS)
-                page.paste(thumb, (left + offset * (thumb_w + 4), cell_top + label_h))
+                page.paste(thumb, (left + offset * (thumb_w + pair_gap), cell_top + label_h))
         top += count * (thumb_h + label_h + gap)
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".overview-", dir=target.parent) as directory:
@@ -133,6 +164,7 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
     lettering_pixels = set()
     usage = defaultdict(list)
     cards = {order[-1]["key"]: order[-1]["finale_card"] for order in orders.values()}
+    opening_keys = {order[0]["key"] for order in orders.values() if order}
     for edition, order in orders.items():
         for row in order:
             usage[row["key"]].append((edition, row["beat"], row["script"]))
@@ -198,25 +230,79 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
         if cues := shot_readings(bible, key):
             card_context["wardrobe_readings"] = [{"quote": cue["quote"], "character": cue["character"],
                                                   "expected": cue["shots"][key]} for cue in cues]
-        ep_mad = _endpoint_mad(files["first"], files["last"])
+        ep_regions = _endpoint_delta_regions(files["first"], files["last"])
+        ep_mad = ep_regions["mad"]
+        center_mad = ep_regions["center_mad"]
+        border_mad = ep_regions["border_mad"]
+        is_opening = key in opening_keys
+        hook_type = opening_hook_type(shot) if is_opening else None
+        raw_hook = str((shot.get("storyboard") or {}).get("opening_hook") or shot.get("opening_hook") or "").strip() if is_opening else ""
+        opening_review_required = is_opening and (project.get("opening_hook_required") is True or bool(hook_type) or bool(raw_hook))
+        span = shot_acting_span(shot)
         is_hold = bool(
             (isinstance(hold_reason, str) and hold_reason.strip())
             or str(shot.get("endpoint_delta_type") or "").strip().lower() == "deliberate_hold"
+            or span == "deliberate_hold"
             or key in cards
         )
         low_motion_warn = (not is_hold) and (ep_mad < 6.0)
-        ep_delta = {"mad": round(ep_mad, 2), "low_motion_warning": low_motion_warn}
+        camera_only_fake_motion = bool(
+            cast
+            and (not is_hold)
+            and (border_mad >= 10.0)
+            and (center_mad < 5.0 or (center_mad / max(border_mad, 1.0) < 0.45 and center_mad < 9.0))
+        )
+        ep_delta = {
+            "mad": round(ep_mad, 2),
+            "center_mad": round(center_mad, 2),
+            "border_mad": round(border_mad, 2),
+            "low_motion_warning": low_motion_warn,
+            "camera_only_fake_motion": camera_only_fake_motion,
+        }
+        notes_list = []
         if low_motion_warn:
-            ep_delta["note"] = (
-                "First/last endpoint delta is very subtle (MAD < 6.0); widen pose, gaze or framing progression "
-                "on last.png (or declare deliberate_hold/hold_reason) so I2V does not collapse into a breathing still."
+            notes_list.append(
+                "Opening shot endpoint delta is very subtle (MAD < 6.0); widen the 0-2 s visual awe or "
+                "suspense pose/gaze/framing delta on last.png so viewers do not swipe away."
+                if is_opening
+                else (
+                    "First/last endpoint delta is very subtle (MAD < 6.0); widen pose, gaze or framing progression "
+                    "on last.png (or declare deliberate_hold/hold_reason) so I2V does not collapse into a breathing still."
+                )
             )
+        if camera_only_fake_motion:
+            notes_list.append(
+                f"Outer border shifted strongly (border_mad={border_mad:.1f}) while the central character region "
+                f"barely changed (center_mad={center_mad:.1f}); verify this is not camera-only zoom hiding a frozen pose."
+            )
+        if notes_list:
+            ep_delta["note"] = " ".join(notes_list)
+        opening_ctx = {}
+        if is_opening:
+            opening_ctx["is_opening"] = True
+            if hook_type:
+                opening_ctx["opening_hook_type"] = hook_type
+            if raw_hook:
+                opening_ctx["opening_hook"] = raw_hook
+            if opening_review_required:
+                opening_ctx["opening_hook_review_required"] = True
+        acting_ctx = {}
+        if span:
+            acting_ctx["acting_span"] = span
+        blocking_txt = str((shot.get("storyboard") or {}).get("blocking") or "").strip()
+        if blocking_txt:
+            acting_ctx["blocking"] = blocking_txt
+        arc_txt = shot_acting_arc(shot)
+        if arc_txt:
+            acting_ctx["acting_arc"] = arc_txt
         groups["pairs"].append({
             "id": f"shot/{key}", "sig": fingerprint(shot_signatures[key], pixels),
             "left": (f"{key}  FIRST", files["first"]), "right": (f"{key}  LAST", files["last"]),
             "context": {"scene": shot["scene"], "action": shot.get("action"), "entry": shot.get("entry_state", {}),
                         "exit": shot.get("exit_state", {}), "script": usage[key],
                         "endpoint_delta": ep_delta,
+                        **opening_ctx,
+                        **acting_ctx,
                         **({"camera_move": shot["camera_move"]} if shot.get("camera_move") else {}),
                         **({"endpoint_delta_type": shot["endpoint_delta_type"]} if shot.get("endpoint_delta_type") else {}),
                         **({"characters": cast} if cast else {}), **card_context},
@@ -280,6 +366,8 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
                                   "result": prior.get("result", "pending"), "observation": prior.get("observation", "")})
                 if group == "pairs":
                     decisions[-1]["style_observation"] = prior.get("style_observation", "")
+                    if row["context"].get("opening_hook_review_required"):
+                        decisions[-1]["opening_hook_observation"] = prior.get("opening_hook_observation", "")
                     if cues := row["context"].get("wardrobe_readings"):
                         decisions[-1]["wardrobe_observations"] = prior.get("wardrobe_observations") or {c["quote"]: "" for c in cues}
                 if cast := row["context"].get("characters"):
@@ -307,6 +395,23 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
             style = decision.get("style_observation")
             require(isinstance(style, str) and style.strip(),
                     f"{row['id']}: compare both frames with the channel reference and record a visible match in style_observation")
+            if row["context"].get("opening_hook_review_required"):
+                hook_obs = decision.get("opening_hook_observation")
+                copied = {
+                    s.strip().casefold()
+                    for s in (
+                        *OPENING_HOOK_PLACEHOLDERS,
+                        row["context"].get("opening_hook") or "",
+                        observation or "",
+                        style or "",
+                    )
+                    if isinstance(s, str) and s.strip()
+                }
+                require(
+                    isinstance(hook_obs, str) and bool(hook_obs.strip()) and hook_obs.strip().casefold() not in copied,
+                    f"{row['id']}: inspect the opening shot at phone-feed width and record distinct, concrete visual "
+                    f"awe or suspense proof in opening_hook_observation",
+                )
         if "finale_card" in row["context"]:
             require(decision.get("full_text_readable") == {"first": "pass", "last": "pass"},
                     f"{row['id']}: read the complete closing card in both PNGs and record full_text_readable for first and last")

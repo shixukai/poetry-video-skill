@@ -266,7 +266,8 @@ def initialize(episode):
     created = not config_path.exists()
     if created:
         write_json(config_path, {"author": receipt["author"], "title": receipt["title"], "size": list(MASTER_SIZE),
-                                 "recitation_arc": "", "wardrobe_from_verse": receipt["status"] == "clear", **STANDARD_INPUTS})
+                                 "recitation_arc": "", "wardrobe_from_verse": receipt["status"] == "clear",
+                                 "opening_hook_required": receipt["status"] == "clear", **STANDARD_INPUTS})
     config = read_json(config_path)
     anchors = resolve_channel_anchors()
     seeded_anchors = {}
@@ -434,8 +435,11 @@ def load_plan(episode, check_files, *, config=None, legacy_clues=True):
         for w in report.get("warnings") or []:
             if w not in continuity_warnings:
                 continuity_warnings.append(w)
-    from storyboard import camera_diversity_warnings
-    for w in camera_diversity_warnings({k: shots[k] for k in used}, orders):
+    from storyboard import acting_choreography_warnings, camera_diversity_warnings, opening_hook_warnings
+    used_shots = {k: shots[k] for k in used}
+    acting_warns = acting_choreography_warnings(used_shots, orders, bible=bible)
+    schema_acting_warns = [w for w in acting_warns if "unknown acting_span" in w or "combines acting_span='wide_pose'" in w]
+    for w in [*camera_diversity_warnings(used_shots, orders), *opening_hook_warnings(config, used_shots, orders), *schema_acting_warns]:
         if w not in continuity_warnings:
             continuity_warnings.append(w)
     width, height = config.get("size", MASTER_SIZE)
@@ -516,6 +520,7 @@ def process_project(command, episode, root, *, read_only=False, requested_master
 
             overview = episode / OVERVIEW_NAME
             make_overview(overview, project, shots, orders, root)
+        from storyboard import acting_choreography_warnings
         page = write_storyboard_preview(episode, project, shots, orders, bible, storyboard, overview=overview)
         return {"status": "planned" if command == "plan" else "preview_ready", "preview_html": page,
                 "unique_shots": len(shots), "required_images": 2 * len(shots),
@@ -523,6 +528,7 @@ def process_project(command, episode, root, *, read_only=False, requested_master
                 "storyboard": storyboard.name, "nonstandard_inputs": nonstandard_inputs(project),
                 "finale_typography": assessment,
                 "continuity_warnings": continuity_warnings,
+                "acting_warnings": acting_choreography_warnings(shots, orders, bible=bible),
                 "missing_storyboard_fields": missing_fields}
     from frame_review import make_overview, review_frames
 

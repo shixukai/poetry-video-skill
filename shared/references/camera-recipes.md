@@ -1,6 +1,6 @@
 # Classical Poetry Camera Choreography, Preconditions & Curated Shot Recipes
 
-Single shared reference for `poetry-video-preprocessing` (first-frame staging & storyboard `camera_move` selection) and `poetry-video-production` (pure-positive `CFG = 1.0` I2V motion prompting for Colab `LTX-2.3` and Google Flow `omni-1.2`). All recipes obey the channel's [shared visual invariants](episode-standards.md#shared-visual-invariants) (Light Chaser theatrical 3D Guofeng, zero hardware/overlay nouns, zero eerie triggers, warm Xuan paper with dark-ink brushwork).
+Single shared reference for `poetry-video-preprocessing` (first-frame staging & storyboard `camera_move` selection) and `poetry-video-production` (pure-positive `CFG = 1.0` I2V motion prompting for Colab `LTX-2.3` and Google Flow `omni-1.2`). Pair with [acting-and-blocking.md](acting-and-blocking.md) for character blocking geometry, dynamic `first.png -> last.png` pose arcs (`wide_pose` / `subtle_micro` / `locomotion`), the Lock-the-World / Free-the-Body rule, and LTX-2.3 single-take biomechanical phrasing. All recipes obey the channel's [shared visual invariants](episode-standards.md#shared-visual-invariants) (Light Chaser theatrical 3D Guofeng, zero hardware/overlay nouns, zero eerie triggers, warm Xuan paper with dark-ink brushwork).
 
 ## 1. Camera move taxonomy, first-frame preconditions & failure guardrails
 
@@ -20,17 +20,18 @@ Keep **at most ONE dominant camera move per `4–10 s` clip** (`gen_ltx2_i2v.py`
 | `rack_focus` | 焦点转移 | Silent psychological link between foreground prop/flower and midground figure/doorway | Strong front-to-back depth separation and clean silhouette contrast legible at phone scale | Avoid subtle low-contrast focus shifts (invisible on phones) or simultaneous fast camera travel |
 | `locked_still` | 静置定镜 | Contemplative stillness, quiet wait, atmospheric tableau, or full-poem finale | Must carry visible **internal living motion** (flame, steam, rain, ripples, falling petals, breathing posture) | Never use on completely motionless scenery/props (collapses into a dead still / triggers `under_animated`) |
 
-## 2. Pre-animation staging & micro-action preconditions
+## 2. Pre-animation staging & acting preconditions
 
-Design `first.png` and `last.png` in preprocessing so I2V animates physically plausible, artifact-free motion on the first render:
+Design `first.png` and `last.png` in preprocessing so I2V animates **expressive, physically grounded acting** rather than stiff mannequins or distorted limbs (see [acting-and-blocking.md](acting-and-blocking.md) for blocking geometry, Line of Action, and `wide_pose` archetypes):
 
-1. **Contact-proximal hand staging:** On knocking, pouring, cup-lifting, page-turning, or letter-holding shots, stage the hand **already near the contact surface** on `first.png` (rather than demanding a long waist-to-face reach), and keep finger trajectories single-axis and unhurried to prevent extra-finger fusion.
-2. **Portrait turn ceiling (`<= 90°`):** For head turns, glances back (`回眸`), or profile-to-three-quarter turns, keep rotation `<= 90°` and preserve rounded eye anatomy so facial identity stays locked to the cast sheet.
-3. **Two-person gesture hygiene:** When two figures converse or share a pavilion/boat, sustain mutual eyeline and calm subtle reactions (nodding, slight cup tilt, sleeve shift) — never script simultaneous sweeping arm gestures for both characters in one clip.
-4. **Static vessel during fluid physics:** When pouring tea/wine or showing ripples, droplets, or rising steam, keep the cup/pot grounded and avoid moving the container and camera simultaneously.
-5. **Weather & particle restraint:** Keep falling snow, rain, embers, or petals at moderate density so foreground strokes stay readable and never dissolve into whiteout noise.
-6. **Diegetic paper & calligraphy hygiene:** On open books, scrolls, or letters (including wind-turned pages), pair warm handmade Xuan paper with visible vertical dark-ink brush columns ([art-bible.md](art-bible.md#diegetic-paper-letters-and-ink-writing)), and describe natural ink-line texture rather than demanding specific legible small Hanzi per page.
-7. **Back-view token hygiene:** On rear `follow_track` or back-view silhouettes, omit front-only facial, mustache, throat-clasp, or belt-buckle descriptors so LTX-2.3 / Gemma-3 does not twist the figure `180°` toward the lens.
+1. **Lock-the-World / Free-the-Body on `wide_pose` acting shots:** For bold full/upper-body posture arcs (pushing off a table corner to toast, straightening from a bowed cliff lean into the wind, collapsing back into an armchair), keep camera framing, set perspective, and grounded foot placement **identical** across `first.png` and `last.png` (`camera_move: locked_still`, `acting_span: wide_pose`, `endpoint_delta_type: same_frame_acting`) so 100% of LTX-2.3's motion budget goes into spine, arm, sleeve, and facial choreography rather than fighting a simultaneous zoom. Reserve big camera moves (`pull_back_reveal`, `crane_rise`, `lateral_track`, `pan_sweep`, `arc_orbit`) for scenic vistas, `locomotion`, or `subtle_micro` beats.
+2. **Dynamic hand & prop staging (never frozen turnaround arms):** On knocking, pouring, cup-lifting, page-turning, or letter-holding beats, pose the body with clear asymmetric weight transfer and silhouette separation outside the torso; for delicate finger contact (`subtle_micro`), start fingers close to the prop surface along a clean single-axis path to avoid extra-finger fusion, while for bold `wide_pose` hoists/sweeps let the arm sweep clearly across open negative space inside `4.0–5.5 s`.
+3. **Portrait turn ceiling (`<= 90°`):** For head turns, glances back (`回眸`), or profile-to-three-quarter turns, keep rotation `<= 90°` and preserve rounded eye anatomy so facial identity stays locked to the cast sheet.
+4. **Two-person staggered blocking & gesture hygiene:** Stagger depth and torso angles along the shared eyeline; assign the active gesture to one primary actor while the listener shows an asymmetrical grounded reaction (head incline, lowered sleeve, torso shift) — never script simultaneous competing arm swings for both characters in one clip.
+5. **Static vessel during fluid physics:** When pouring tea/wine or showing ripples, droplets, or rising steam, keep the receiving cup/pot grounded and avoid moving the container and camera simultaneously.
+6. **Weather & particle restraint:** Keep falling snow, rain, embers, or petals at moderate density so foreground strokes stay readable and never dissolve into whiteout noise.
+7. **Diegetic paper & calligraphy hygiene:** On open books, scrolls, or letters (including wind-turned pages), pair warm handmade Xuan paper with visible vertical dark-ink brush columns oriented upright for the in-world reader ([art-bible.md](art-bible.md#diegetic-paper-letters-and-ink-writing)), and describe natural ink-line texture rather than demanding specific legible small Hanzi per page.
+8. **Back-view token hygiene:** On rear `follow_track` or back-view silhouettes, omit front-only facial, mustache, throat-clasp, or belt-buckle descriptors so LTX-2.3 / Gemma-3 does not twist the figure `180°` toward the lens.
 
 ## 3. Curated classical-poetry shot recipes
 
@@ -123,4 +124,4 @@ Exclude the following commercial/short-video gimmicks unless the creator explici
 - **Whip-pan (`甩镜头`), FPV dive (`穿越机极速俯冲`), barrel roll (`旋转翻转`), Hitchcock dolly-zoom (`希区柯克变焦`):** Clash with classical poetic rhythm and trigger LTX-2.3 / Flow structural warping.
 - **Full `360°` orbits around people or groups:** High back-side identity/costume collapse.
 - **Commercial black-void studio lighting, product exploded views, neon cyberpunk cities, surreal sci-fi/fantasy props:** Violate the Light Chaser classical Chinese world in [art-bible.md](art-bible.md#core-visual-signature).
-- **Fixed 5-second uniform clip cadence:** Always size clips from `voice_summary.json` via `build_episode_master.py --plan-clips` (`4–7 s` character acting, `6–10 s` scenic glides).
+- **Fixed 5-second uniform clip cadence:** Always size clips from `voice_summary.json` via `build_episode_master.py --plan-clips` (`4–6 s` character acting, `6–10 s` scenic glides).

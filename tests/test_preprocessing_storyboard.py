@@ -2024,6 +2024,126 @@ class StoryboardTests(unittest.TestCase):
         self.assertEqual(letter_job["status"], "ready")
         self.assertIn("vertical columns of refined dark-ink Chinese brush handwriting", letter_job["prompt"])
 
+    def test_opening_shot_hook_required_on_new_episodes_and_verified_in_review(self):
+        # 1. init sets opening_hook_required=True on clear episodes and False on cover-only revisions.
+        self.channel()
+        self.cli("dedup", episode="fresh-hook", extra=("--author", "王维", "--title", "山居秋暝"))
+        self.cli("init", episode="fresh-hook")
+        fresh_cfg = json.loads((self.work / "fresh-hook" / "preprocess.json").read_text(encoding="utf-8"))
+        self.assertIs(fresh_cfg.get("opening_hook_required"), True)
+
+        (self.episode / "channel/已发布" / self.SLUG).mkdir()
+        self.cli("dedup", episode="cover-hook", extra=("--author", self.project["author"], "--title", self.project["title"], "--revise-covers"))
+        self.cli("init", episode="cover-hook")
+        cover_cfg = json.loads((self.work / "cover-hook" / "preprocess.json").read_text(encoding="utf-8"))
+        self.assertIs(cover_cfg.get("opening_hook_required"), False)
+
+        # 2. When opening_hook_required=True, missing/invalid/placeholder opening hooks are flagged in plan.
+        self.project["opening_hook_required"] = True
+        put(self.episode / "preprocess.json", self.project)
+        missing_plan = self.cli("plan")
+        self.assertIn("recitation/path:opening_hook_type", missing_plan["missing_storyboard_fields"])
+        self.assertIn("appreciation/path:opening_hook_type", missing_plan["missing_storyboard_fields"])
+        self.assertIn("recitation/path:opening_hook", missing_plan["missing_storyboard_fields"])
+        self.assertIn("appreciation/path:opening_hook", missing_plan["missing_storyboard_fields"])
+        self.assertTrue(any("missing opening_hook_type" in w for w in missing_plan["continuity_warnings"]))
+
+        spec_path = self.episode / "spec.json"
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        spec["shots"][0]["opening_hook_type"] = "plain_warm_up"
+        spec["shots"][0]["storyboard"] = {"opening_hook": "惊艳", "first": "青苔小径与紧闭柴门入画。", "last": "画面落定在门扉前。"}
+        put(spec_path, spec)
+        bad_plan = self.cli("plan")
+        self.assertIn("recitation/path:opening_hook_type", bad_plan["missing_storyboard_fields"])
+        self.assertIn("recitation/path:opening_hook", bad_plan["missing_storyboard_fields"])
+        self.assertTrue(any("unknown opening_hook_type" in w for w in bad_plan["continuity_warnings"]))
+        self.assertTrue(any("storyboard.opening_hook" in w for w in bad_plan["continuity_warnings"]))
+
+        # 3. Eerie/horror suspense wording inside storyboard.opening_hook is hard-blocked at plan.
+        spec["shots"][0]["opening_hook_type"] = "suspense"
+        spec["shots"][0]["storyboard"]["opening_hook"] = "阴森恐怖的鬼影掠过门缝制造悬疑。"
+        put(spec_path, spec)
+        self.assertIn("eerie/horror imagery trigger", self.cli("plan", expected=2)["detail"])
+
+        # 4. Static locked_still on a visual_awe opener warns, while suspense or motivated camera moves clear it.
+        hook_text = "清晨斜阳劈开微湿青苔与半掩柴门，书生指节悬在叩门前的一瞬，抛出“门内是否有人”的静默悬疑。"
+        spec["shots"][0]["opening_hook_type"] = "visual_awe"
+        spec["shots"][0]["camera_move"] = "locked_still"
+        spec["shots"][0]["storyboard"]["opening_hook"] = hook_text
+        put(spec_path, spec)
+        static_warn = self.cli("plan")
+        self.assertTrue(any("uses locked_still without a suspense/both hook" in w for w in static_warn["continuity_warnings"]))
+
+        spec["shots"][0]["opening_hook_type"] = "suspense"
+        put(spec_path, spec)
+        self.assertEqual(self.cli("plan")["continuity_warnings"], [])
+
+        spec["shots"][0]["opening_hook_type"] = "both"
+        spec["shots"][0]["camera_move"] = "pull_back_reveal"
+        spec["shots"][0]["endpoint_delta_type"] = "camera_progression"
+        put(spec_path, spec)
+        clean_plan = self.cli("plan")
+        self.assertEqual(clean_plan["continuity_warnings"], [])
+        self.assertFalse(any("opening_hook" in f for f in clean_plan["missing_storyboard_fields"]))
+
+        # 5. Storyboard Markdown and HTML render the opening hook on Shot 01 only.
+        md = (self.episode / clean_plan["storyboard"]).read_text(encoding="utf-8")
+        self.assertEqual(md.count(f"- **开篇钩子**　惊艳兼悬疑（both）· {hook_text}\n"), 2)
+        html = (self.episode / clean_plan["preview_html"]).read_text(encoding="utf-8")
+        self.assertEqual(html.count("<dt>开篇钩子</dt>"), 2)
+
+        # 6. Visual review requires a distinct, concrete opening_hook_observation on Shot 01 before verify/deliver.
+        self.project["size"] = [1920, 1080]
+        put(self.episode / "preprocess.json", self.project)
+        for shot in spec["shots"]:
+            notes = shot.setdefault("storyboard", {})
+            notes.setdefault("first", "青苔小径与柴门入画。")
+            notes.setdefault("last", "画面落定在设计好的终点。")
+        put(spec_path, spec)
+        app_path = self.episode / "appreciation.json"
+        app = json.loads(app_path.read_text(encoding="utf-8"))
+        for row in app["shots"][1:]:
+            row.setdefault("cut_reason", "承接上一镜视线转入赏析。")
+        put(app_path, app)
+        for key in self.keys:
+            folder = self.episode / "frames" / key
+            folder.mkdir(parents=True)
+            for side, color in (("first", "green"), ("last", "yellow")):
+                img = Image.new("RGB", self.project["size"], color)
+                img.save(folder / f"{side}.png")
+                if key == "end":
+                    plate = self.episode / "refs" / "plates" / key / f"{side}.png"
+                    plate.parent.mkdir(parents=True, exist_ok=True)
+                    img.save(plate)
+        self.cli("compose-finale")
+        self.render_fixture_covers()
+        self.cli("review")
+        record = json.loads((self.qa / "review.json").read_text(encoding="utf-8"))
+        opener_row = next(r for r in record["rows"] if r["id"] == "shot/path")
+        self.assertIs(opener_row["context"].get("is_opening"), True)
+        self.assertEqual(opener_row["context"].get("opening_hook_type"), "both")
+        self.assertIn("opening_hook_observation", opener_row)
+        self.approve(record)
+
+        # Empty, placeholder, or copied opening_hook_observation is blocked by verify.
+        for bad_obs in ("", "很惊艳", hook_text):
+            with self.subTest(bad_obs=bad_obs):
+                record = json.loads((self.qa / "review.json").read_text(encoding="utf-8"))
+                next(r for r in record["rows"] if r["id"] == "shot/path")["opening_hook_observation"] = bad_obs
+                put(self.qa / "review.json", record)
+                self.assertIn("opening_hook_observation", self.cli("verify", expected=2)["detail"])
+
+        record = json.loads((self.qa / "review.json").read_text(encoding="utf-8"))
+        next(r for r in record["rows"] if r["id"] == "shot/path")["opening_hook_observation"] = (
+            "手机缩略宽度下冷青苔与暖晨光形成鲜明明暗层次，紧闭柴门与门前停驻主体一眼制造“门后是谁”的悬疑张力。"
+        )
+        put(self.qa / "review.json", record)
+        local = self.cli("verify")
+        self.assertEqual(local["status"], "verified_local")
+        self.assertTrue(local["storyboard_complete"])
+        delivered = self.cli("deliver", extra=("--approved-preview", local["preview_id"]))
+        self.assertEqual(delivered["status"], "delivered")
+
     def test_legacy_folder_without_receipt_is_still_caught_by_dedup(self):
         put(self.delivery / "叶绍翁_游园不值_旧版/preprocess.json", {"author": "叶绍翁", "title": "游园不值"})
         self.channel()
@@ -2100,6 +2220,138 @@ class StoryboardTests(unittest.TestCase):
                 manifest["verse_overlays"] = [{"beat": 1, key: value}]
                 put(path, manifest)
                 self.assertIn("Channel typography", self.cli("plan", expected=2)["detail"])
+
+    def test_acting_choreography_blocking_image_job_and_fake_camera_motion_review(self):
+        spec = self.add_cast()
+        spec_path = self.episode / "spec.json"
+        # 1. Invalid acting_span, wide_pose + camera_progression conflict, abstract acting_arc, and flat frontal staging trigger warnings.
+        spec["shots"][1]["acting_span"] = "turbo_spin"
+        spec["shots"][2]["acting_span"] = "wide_pose"
+        spec["shots"][2]["camera_move"] = "slow_dolly_in"
+        spec["shots"][2]["endpoint_delta_type"] = "camera_progression"
+        spec["shots"][2].setdefault("storyboard", {})["acting_arc"] = "满怀惆怅与孤寂感。"
+        spec["shots"][2]["storyboard"]["blocking"] = "人物正面平拍居中站桩。"
+        put(spec_path, spec)
+        bad_plan = self.cli("plan")
+        joined_act = " | ".join(bad_plan["acting_warnings"])
+        joined_cont = " | ".join(bad_plan["continuity_warnings"])
+        self.assertIn("unknown acting_span", joined_act)
+        self.assertIn("unknown acting_span", joined_cont)
+        self.assertIn("Lock-the-World / Free-the-Body", joined_act)
+        self.assertIn("Lock-the-World / Free-the-Body", joined_cont)
+        self.assertIn("abstract/emotion-only", joined_act)
+        self.assertIn("flat frontal or mannequin", joined_act)
+
+        # 2. Clean wide_pose Lock-the-World/Free-the-Body + subtle_micro choreography clears acting_warnings and renders in 分镜说明.md & HTML.
+        blocking_text = "斜45°侧低机位，左足踩稳青石，首尾锁死机位与落脚点，留出右上方宽袖舒展空间。"
+        spec["shots"][1]["acting_span"] = "subtle_micro"
+        spec["shots"][1]["camera_move"] = "slow_dolly_in"
+        spec["shots"][1]["endpoint_delta_type"] = "camera_progression"
+        spec["shots"][1].setdefault("storyboard", {})["blocking"] = "斜侧三四分位近景，肩线错开避免正面平拍。"
+        spec["shots"][1]["storyboard"]["acting_arc"] = "指节离开门板，肩线微松后缓缓抬头望向墙头。"
+        spec["shots"][2]["acting_span"] = "wide_pose"
+        spec["shots"][2]["camera_move"] = "locked_still"
+        spec["shots"][2]["endpoint_delta_type"] = "same_frame_acting"
+        spec["shots"][2]["storyboard"]["blocking"] = blocking_text
+        spec["shots"][2]["storyboard"]["acting_arc"] = "左手撑石起身挺直脊背，右臂抬起带动青袖在风中扬开。"
+        put(spec_path, spec)
+        clean_plan = self.cli("plan")
+        self.assertEqual(clean_plan["acting_warnings"], [])
+        md = (self.episode / clean_plan["storyboard"]).read_text(encoding="utf-8")
+        self.assertIn(f"- **调度与姿态**　大姿态转换（wide_pose）· {blocking_text}", md)
+        html = (self.episode / clean_plan["preview_html"]).read_text(encoding="utf-8")
+        self.assertIn("<dt>调度与姿态</dt>", html)
+
+        # 3. image-job injects anti-turnaround-pose cues, storyboard.blocking, and Lock-the-World/Free-the-Body on wide_pose last.png.
+        sample = self.episode / "frames/look up/first.png"
+        sample.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (128, 96), "seagreen").save(sample)
+        pilot_job = self.cli("image-job", extra=(
+            "--kind", "pilot", "--shot", "look up", "--side", "first",
+            "--prompt", "书生斜侧微仰头望向墙头。",
+        ))
+        self.assertEqual(pilot_job["acting_span"], "subtle_micro")
+        self.assertIn("NEVER copy its neutral standing turnaround pose", pilot_job["prompt"])
+        self.assertIn("斜侧三四分位近景", pilot_job["prompt"])
+
+        self.prepare_cast_readings()
+        self.cli("character-style", extra=("--confirm-pilot",))
+        detail_first = self.episode / "frames/detail/first.png"
+        detail_first.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (128, 96), "steelblue").save(detail_first)
+        last_job = self.cli("image-job", extra=(
+            "--kind", "frame", "--shot", "detail", "--side", "last",
+            "--prompt", "书生原地挺直脊背，右臂扬起青袖。",
+        ))
+        self.assertEqual(last_job["acting_span"], "wide_pose")
+        self.assertIn("LOCK-THE-WORLD / FREE-THE-BODY (wide_pose)", last_job["prompt"])
+        self.assertIn(blocking_text, last_job["prompt"])
+
+        # 4. frame_review catches camera_only_fake_motion when outer border shifts strongly while center character stays frozen.
+        repo = CLI.parents[2]
+        for p in (repo / "shared/scripts", repo / "poetry-video-production/scripts", CLI.parent):
+            if str(p) not in sys.path:
+                sys.path.insert(0, str(p))
+        import frame_review as fr  # noqa: E402
+        from PIL import ImageDraw
+
+        with TemporaryDirectory() as td:
+            f1 = Path(td) / "f1.png"
+            f2_fake = Path(td) / "f2_fake.png"
+            f2_real = Path(td) / "f2_real.png"
+            # Outer ring dark vs bright, identical inner 60% center -> fake camera-only zoom
+            im1 = Image.new("RGB", (320, 180), (20, 20, 20))
+            ImageDraw.Draw(im1).rectangle((64, 36, 256, 144), fill=(120, 120, 120))
+            im1.save(f1, format="PNG")
+            im2_fake = Image.new("RGB", (320, 180), (220, 220, 220))
+            ImageDraw.Draw(im2_fake).rectangle((64, 36, 256, 144), fill=(121, 121, 121))
+            im2_fake.save(f2_fake, format="PNG")
+            # Same outer ring, strong inner character pose change -> real acting
+            im2_real = Image.new("RGB", (320, 180), (22, 22, 22))
+            ImageDraw.Draw(im2_real).rectangle((64, 36, 256, 144), fill=(210, 210, 210))
+            im2_real.save(f2_real, format="PNG")
+
+            reg_fake = fr._endpoint_delta_regions(f1, f2_fake)
+            self.assertGreater(reg_fake["border_mad"], 100.0)
+            self.assertLess(reg_fake["center_mad"], 3.0)
+            reg_real = fr._endpoint_delta_regions(f1, f2_real)
+            self.assertLess(reg_real["border_mad"], 5.0)
+            self.assertGreater(reg_real["center_mad"], 60.0)
+
+        # Also confirm review.json surfaces camera_only_fake_motion and acting_span on occupied shots.
+        w, h = tuple(self.project["size"])
+        for key in self.keys:
+            folder = self.episode / "frames" / key
+            folder.mkdir(parents=True, exist_ok=True)
+            for side, color in (("first", "green"), ("last", "yellow")):
+                target_p = folder / f"{side}.png"
+                if key == "look up" and side == "first":
+                    # Preserve already-confirmed pilot dimensions at episode size and re-confirm below
+                    Image.new("RGB", (w, h), "seagreen").save(target_p, format="PNG")
+                else:
+                    Image.new("RGB", (w, h), color).save(target_p, format="PNG")
+                if key == "end":
+                    plate = self.episode / "refs/plates" / key / f"{side}.png"
+                    plate.parent.mkdir(parents=True, exist_ok=True)
+                    Image.new("RGB", (w, h), color).save(plate, format="PNG")
+        # Overwrite detail endpoints with fake camera-only frames (outer shifts, inner 60% frozen)
+        im1_full = Image.new("RGB", (w, h), (20, 20, 20))
+        ImageDraw.Draw(im1_full).rectangle((int(w * 0.2), int(h * 0.2), int(w * 0.8), int(h * 0.8)), fill=(120, 120, 120))
+        im1_full.save(self.episode / "frames/detail/first.png", format="PNG")
+        im2_full = Image.new("RGB", (w, h), (220, 220, 220))
+        ImageDraw.Draw(im2_full).rectangle((int(w * 0.2), int(h * 0.2), int(w * 0.8), int(h * 0.8)), fill=(121, 121, 121))
+        im2_full.save(self.episode / "frames/detail/last.png", format="PNG")
+        self.cli("compose-finale")
+        self.render_fixture_covers()
+        self.prepare_cast_readings()
+        self.cli("character-style", extra=("--confirm-pilot",))
+        self.cli("review")
+        review_rows = {r["id"]: r for r in json.loads((self.qa / "review.json").read_text("utf-8"))["rows"]}
+        detail_ctx = review_rows["shot/detail"]["context"]
+        self.assertEqual(detail_ctx.get("acting_span"), "wide_pose")
+        self.assertEqual(detail_ctx.get("blocking"), blocking_text)
+        self.assertTrue(detail_ctx["endpoint_delta"]["camera_only_fake_motion"])
+        self.assertIn("camera-only zoom", detail_ctx["endpoint_delta"]["note"])
 
 
 class ScreenTypeTests(unittest.TestCase):
@@ -2324,4 +2576,48 @@ class SharedStandardsTests(unittest.TestCase):
                                     capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(r_good.returncode, 0, r_good.stderr)
             self.assertEqual(json.loads(r_good.stdout)["status"], "passed")
+
+    def test_overview_layout_max_two_images_per_row(self):
+        scripts_dir = str(CLI.parent)
+        shared_dir = str(CLI.parents[2] / "shared/scripts")
+        prod_dir = str(CLI.parents[2] / "poetry-video-production/scripts")
+        for p in (scripts_dir, shared_dir, prod_dir):
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        import frame_review
+
+        self.assertEqual(frame_review.OVERVIEW_MAX_IMAGES_PER_ROW, 2)
+        with TemporaryDirectory() as tmp:
+            ep = Path(tmp)
+            shots = {}
+            orders = {"recitation": [], "appreciation": []}
+            for i in range(4):
+                k = f"s{i:02d}"
+                shots[k] = {"storyboard": {"title": f"镜{i + 1}"}}
+                (ep / "frames" / k).mkdir(parents=True, exist_ok=True)
+                Image.new("RGB", (64, 36), "navy").save(ep / "frames" / k / "first.png")
+                Image.new("RGB", (64, 36), "teal").save(ep / "frames" / k / "last.png")
+                if i < 3:
+                    orders["recitation"].append({"key": k})
+                orders["appreciation"].append({"key": k})
+            target = ep / "分镜总览.jpg"
+            project = {"title": "测试诗", "author": "测试"}
+            frame_review.make_overview(target, project, shots, orders, CLI.parents[1])
+            with Image.open(target) as im:
+                # 1 shot per row = strictly 2 images per row (first | last) at 640x360
+                self.assertEqual(im.width, 2 * 32 + 2 * 640 + 12)
+                expected_h = 32 + 64 + (64 + 3 * (360 + 38 + 20)) + (64 + 4 * (360 + 38 + 20)) + 32
+                self.assertEqual(im.height, expected_h)
+            with self.assertRaises(ValueError):
+                frame_review.make_overview(target, project, shots, orders, CLI.parents[1], max_images_per_row=4)
+            # Stress-check JPEG height cap on an ultra-long 180-row episode (still 2 images per row)
+            long_orders = {
+                "recitation": [{"key": "s00"} for _ in range(70)],
+                "appreciation": [{"key": "s00"} for _ in range(110)],
+            }
+            frame_review.make_overview(target, project, shots, long_orders, CLI.parents[1])
+            with Image.open(target) as im:
+                self.assertLessEqual(im.height, frame_review.OVERVIEW_MAX_HEIGHT)
+                self.assertLess(im.width, 2 * 32 + 2 * 640 + 12)
+
 
