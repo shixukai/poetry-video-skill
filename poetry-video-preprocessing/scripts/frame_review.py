@@ -16,8 +16,66 @@ from episode_standards import fingerprint, hash_file as file_hash
 
 from finale_card import cached_layer, plate_path
 from finale_template import template_digest
-from preprocess import read_json, require, write_json
+from preprocess import read_json, require, scene_master_file, write_json
+from scene_masters import require_scene_continuity_observation
 from storyboard import OPENING_HOOK_PLACEHOLDERS, STORYBOARD_NAME, opening_hook_type, shot_acting_arc, shot_acting_span
+
+
+def _band_mean_rgb(img: Image.Image, y0_frac: float, y1_frac: float) -> tuple[float, float, float]:
+    w, h = img.size
+    y0 = max(0, min(h - 1, int(round(h * y0_frac))))
+    y1 = max(y0 + 1, min(h, int(round(h * y1_frac))))
+    crop = img.crop((0, y0, w, y1))
+    mean = ImageStat.Stat(crop).mean[:3]
+    return (float(mean[0]), float(mean[1]), float(mean[2]))
+
+
+def _rgb_dist(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
+    return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5
+
+
+def _scene_palette_metrics(master_path: Path, first_path: Path, last_path: Path, *, scene_state: str, episode: Path) -> dict:
+    """Compare sky (top 35%) and terrain (bottom 45%) RGB harmony against the approved scene master."""
+    sz = (160, 90)
+    with Image.open(master_path) as im_m, Image.open(first_path) as im_f, Image.open(last_path) as im_l:
+        m = im_m.convert("RGB").resize(sz, Image.Resampling.BILINEAR)
+        f = im_f.convert("RGB").resize(sz, Image.Resampling.BILINEAR)
+        l = im_l.convert("RGB").resize(sz, Image.Resampling.BILINEAR)
+        m_sky, m_gnd = _band_mean_rgb(m, 0.0, 0.35), _band_mean_rgb(m, 0.55, 1.0)
+        f_sky, f_gnd = _band_mean_rgb(f, 0.0, 0.35), _band_mean_rgb(f, 0.55, 1.0)
+        l_sky, l_gnd = _band_mean_rgb(l, 0.0, 0.35), _band_mean_rgb(l, 0.55, 1.0)
+    f_sky_d = _rgb_dist(f_sky, m_sky)
+    l_sky_d = _rgb_dist(l_sky, m_sky)
+    f_gnd_d = _rgb_dist(f_gnd, m_gnd)
+    l_gnd_d = _rgb_dist(l_gnd, m_gnd)
+    ep_sky_d = _rgb_dist(f_sky, l_sky)
+    ep_gnd_d = _rgb_dist(f_gnd, l_gnd)
+    same_state = not scene_state or scene_state == "default"
+    drift_warn = bool(
+        same_state and (max(f_sky_d, l_sky_d, f_gnd_d, l_gnd_d) >= 52.0 or max(ep_sky_d, ep_gnd_d) >= 45.0)
+    )
+    rel_master = (
+        master_path.resolve().relative_to(episode.resolve()).as_posix()
+        if master_path.resolve().is_relative_to(episode.resolve())
+        else str(master_path)
+    )
+    out = {
+        "master_file": rel_master,
+        "scene_state": scene_state or "default",
+        "first_sky_delta": round(f_sky_d, 1),
+        "last_sky_delta": round(l_sky_d, 1),
+        "first_ground_delta": round(f_gnd_d, 1),
+        "last_ground_delta": round(l_gnd_d, 1),
+        "endpoint_sky_delta": round(ep_sky_d, 1),
+        "endpoint_ground_delta": round(ep_gnd_d, 1),
+        "palette_drift_warning": drift_warn,
+    }
+    if drift_warn:
+        out["note"] = (
+            "Large sky or terrain palette shift relative to this scene's approved master without a scene_state "
+            "change; inspect scene-consistency-*.jpg for terrain mutation, missing landmarks, or unintended lighting jump."
+        )
+    return out
 
 
 def _endpoint_delta_regions(first_path, last_path, *, sample_size=(160, 90)):
@@ -152,12 +210,14 @@ def make_overview(target, project, shots, orders, root, *, max_images_per_row=OV
 
 
 def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, *, storyboard_name=STORYBOARD_NAME,
-                  character_lock):
+                  character_lock, scene_lock=None):
     reference_signature = fingerprint(bible, sorted(file_hash(path) for path in refs))
     project = read_json(episode / "preprocess.json")
     spec_path = episode / project["keyframes_spec"]
     spec = read_json(spec_path)
+    bible_path = continuity.resolve_path(spec_path.parent, spec.get("continuity_bible"))
     anchor = spec_path.parent / spec["style_anchor"]
+    scene_continuity_required = project.get("scene_continuity_required") is True
     recipes = {}
     finale_plate_sources = {}
     finale_plate_hashes = {}
@@ -170,6 +230,7 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
             usage[row["key"]].append((edition, row["beat"], row["script"]))
     groups = {"pairs": []}
     frame_files, frame_hashes, shot_signatures = {}, {}, {}
+    scene_master_map: dict[str, Path] = {}
     for key, shot in shots.items():
         files, pixels = {}, {}
         for side in ("first", "last"):
@@ -185,6 +246,8 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
         cast = continuity.shot_characters(shot, bible)
         if cast:
             shot_signatures[key] = fingerprint(shot_signatures[key], character_lock["signature"])
+        if scene_lock and scene_lock.get("status") == "passed" and key not in cards:
+            shot_signatures[key] = fingerprint(shot_signatures[key], scene_lock["signature"])
         card_context = {}
         if key in cards:
             recipe = template_digest(cards[key], size, root.parent / "shared/assets/fonts")
@@ -295,6 +358,21 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
         arc_txt = shot_acting_arc(shot)
         if arc_txt:
             acting_ctx["acting_arc"] = arc_txt
+        scene_ctx = {}
+        if key not in cards:
+            sid = shot["scene"]
+            mfile = scene_master_file(episode, spec_path, spec, bible, bible_path, sid)
+            if mfile and mfile.is_file():
+                scene_master_map[key] = mfile.resolve()
+                scene_ctx["scene_consistency"] = _scene_palette_metrics(
+                    mfile.resolve(), files["first"], files["last"],
+                    scene_state=str(shot.get("scene_state") or "default"), episode=episode,
+                )
+            if scene_continuity_required or (mfile and mfile.is_file()):
+                scene_ctx["scene_continuity_review_required"] = scene_continuity_required
+            smap = continuity.spatial_map_text((bible.get("scenes") or {}).get(sid) or {})
+            if smap:
+                scene_ctx["spatial_map"] = smap
         groups["pairs"].append({
             "id": f"shot/{key}", "sig": fingerprint(shot_signatures[key], pixels),
             "left": (f"{key}  FIRST", files["first"]), "right": (f"{key}  LAST", files["last"]),
@@ -303,6 +381,7 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
                         "endpoint_delta": ep_delta,
                         **opening_ctx,
                         **acting_ctx,
+                        **scene_ctx,
                         **({"camera_move": shot["camera_move"]} if shot.get("camera_move") else {}),
                         **({"endpoint_delta_type": shot["endpoint_delta_type"]} if shot.get("endpoint_delta_type") else {}),
                         **({"characters": cast} if cast else {}), **card_context},
@@ -323,6 +402,7 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
                 "id": f"{edition}/{a}/{b}", "sig": fingerprint(*signature_inputs),
                 "left": (f"{a}  LAST", left), "right": (f"{b}  FIRST", right),
                 "context": {"from_scene": shots[a]["scene"], "to_scene": shots[b]["scene"],
+                            "same_scene": shots[a]["scene"] == shots[b]["scene"],
                             "transition": shots[b].get("continuity_break"), "cut_reason": reason, "from_script": outgoing["script"],
                             "to_script": incoming["script"],
                             **({"to_finale_card": cards[b]} if b in cards else {})},
@@ -353,6 +433,18 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
                 ref_label = "频道女性人物母版" if row_anchor.resolve() != default_char_anchor.resolve() else "频道人物母图"
                 occupied_rows.append({**row, "anchor": (ref_label, row_anchor)})
             pages["character-frames"] = make_boards("character-frames", occupied_rows, qa, root, width=640)
+        scene_rows_by_id: dict[str, list[dict]] = defaultdict(list)
+        for row in groups["pairs"]:
+            key = row["id"].split("/", 1)[1]
+            if key in scene_master_map:
+                sid = row["context"]["scene"]
+                scene_rows_by_id[sid].append({**row, "anchor": (f"场景母图 · {sid}", scene_master_map[key])})
+        scene_board_rows = [
+            r for sid in list((bible.get("scenes") or {}).keys()) + [s for s in scene_rows_by_id if s not in (bible.get("scenes") or {})]
+            for r in scene_rows_by_id.get(sid, ())
+        ]
+        if scene_board_rows:
+            pages["scene-consistency"] = make_boards("scene-consistency", scene_board_rows, qa, root, width=640)
         for group, rows in groups.items():
             pages[group] = make_boards(group, rows, qa, root, anchor if group == "pairs" else None)
             for row in rows:
@@ -366,6 +458,8 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
                                   "result": prior.get("result", "pending"), "observation": prior.get("observation", "")})
                 if group == "pairs":
                     decisions[-1]["style_observation"] = prior.get("style_observation", "")
+                    if "scene_continuity_review_required" in row["context"]:
+                        decisions[-1]["scene_continuity_observation"] = prior.get("scene_continuity_observation", "")
                     if row["context"].get("opening_hook_review_required"):
                         decisions[-1]["opening_hook_observation"] = prior.get("opening_hook_observation", "")
                     if cues := row["context"].get("wardrobe_readings"):
@@ -395,6 +489,12 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
             style = decision.get("style_observation")
             require(isinstance(style, str) and style.strip(),
                     f"{row['id']}: compare both frames with the channel reference and record a visible match in style_observation")
+            if row["context"].get("scene_continuity_review_required"):
+                require_scene_continuity_observation(
+                    decision.get("scene_continuity_observation"),
+                    row["id"],
+                    other_notes=(observation or "", style or ""),
+                )
             if row["context"].get("opening_hook_review_required"):
                 hook_obs = decision.get("opening_hook_observation")
                 copied = {
@@ -437,4 +537,6 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
                "orders": {e: [r["key"] for r in order] for e, order in orders.items()}, "sha256": frame_hashes}
     if character_lock["status"] == "passed":
         receipt["visual"]["character_style"] = character_lock
+    if scene_lock and scene_lock.get("status") == "passed":
+        receipt["visual"]["scene_masters"] = scene_lock
     return receipt

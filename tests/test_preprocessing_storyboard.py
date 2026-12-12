@@ -74,9 +74,9 @@ class StoryboardTests(unittest.TestCase):
         self.assertEqual(proc.returncode, expected, proc.stderr + proc.stdout)
         return json.loads(proc.stdout)
 
-    def production_script_check(self, manifest, expected=0):
+    def production_script_check(self, manifest, expected=0, *, extra=()):
         args = [sys.executable, "-B", "-X", "utf8", str(CHECK), "appreciation",
-                str(self.episode / "appreciation-text.json"), "--manifest", str(manifest)]
+                str(self.episode / "appreciation-text.json"), "--manifest", str(manifest), *extra]
         proc = subprocess.run(args, capture_output=True, encoding="utf-8", cwd=self.episode, env=self.env)
         self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
         return json.loads(proc.stdout)
@@ -122,6 +122,71 @@ class StoryboardTests(unittest.TestCase):
         rejected("小扣柴扉久不开")
         review["passages"][0]["beat"] = 1
         rejected("appreciation beat 1")
+
+    def test_focused_script_precedes_shot_binding_and_an_outside_target_is_advisory(self):
+        app_path = self.episode / "appreciation.json"
+        strict = ("--require-focus",)
+        self.assertIn("opening_quote", self.production_script_check(app_path, 1, extra=strict)["detail"])
+        self.project.update(appreciation_focus_required=True, opening_selection_required=True)
+        put(self.episode / "preprocess.json", self.project)
+        for inputs in self.editions.values():
+            voice_path = self.episode / inputs["voice_plan"]
+            voice = json.loads(voice_path.read_text("utf-8"))
+            segments = voice["jobs"][0]["segments"]
+            segments.insert(0, {"role": "credit", "text": "《游园不值》，叶绍翁。", "beat": 1})
+            put(voice_path, voice)
+            card = {"title": "游园不值", "author": "宋·叶绍翁",
+                    "columns": [s["text"] for s in segments if s["role"] == "poem"]}
+            path = self.episode / inputs["manifest"]
+            edit = json.loads(path.read_text("utf-8"))
+            edit.update(opening_quote=None, full_poem_finale=card, verse_overlays=[dict(card, beat=1)])
+            put(path, edit)
+        app = json.loads(app_path.read_text("utf-8"))
+        self.assertIn("appreciation_review.focus", self.cli("plan", expected=2)["detail"])
+        self.assertIn("appreciation_review.focus", self.production_script_check(app_path, 1, extra=strict)["detail"])
+        focus = {"emotion": "久候时仍体谅主人", "question": "门里没人应，他怎么猜想？",
+                 "progression": "轻叩无声，转而替主人设想。", "phrase": "应", "landing": "连园主的面都没见着"}
+        app["appreciation_review"]["focus"] = focus
+        shots = app.pop("shots")
+        overlays = app.pop("verse_overlays")
+        put(app_path, app)
+        timing = self.production_script_check(app_path, extra=strict)["appreciation_timing"]
+        self.assertEqual((timing["tier"], timing["fit"]), ("standard", "below"))
+        app["shots"] = shots
+        app["verse_overlays"] = overlays
+        for key in (None, "path", "end", "missing"):
+            focus["keyframe"] = key
+            put(app_path, app)
+            self.assertIn("focus.keyframe", self.cli("plan", expected=2)["detail"])
+        focus["keyframe"] = "detail"
+        put(app_path, app)
+        self.assertIn("text_cue", self.cli("plan", expected=2)["detail"])
+        spec_path = self.episode / "spec.json"
+        spec = json.loads(spec_path.read_text("utf-8"))
+        spec["shots"][2]["storyboard"] = {"text_cue": "门外人的猜想", "visual_evidence": "他收回叩门的手，低头望向青苔。"}
+        put(spec_path, spec)
+        result = self.cli("plan")
+        self.assertEqual(result["appreciation_timing"], timing)
+        board = self.episode / result["storyboard"]
+        for path in (board, self.episode / result["preview_html"]):
+            contents = path.read_text("utf-8")
+            self.assertIn(focus["question"], contents)
+            self.assertIn("重点镜头", contents)
+            self.assertIn("镜头 03", contents)
+        sys.path.insert(0, str(CLI.parents[2] / "shared/scripts"))
+        from appreciation import approved_narration
+        self.assertEqual(approved_narration(board), {2: OPENING + READING})
+
+        # The signed cut owns the creative choices even when the recording plan lives elsewhere.
+        package = self.episode / "approved"
+        put(package / "cuts/appreciation.json", app)
+        shutil.copyfile(board, package / "分镜说明.md")
+        receipt = package / "qa/preprocess/handoff.json"
+        put(receipt, {"status": "verified", "delivery_status": "delivered"})
+        app["preprocess_handoff"] = str(receipt)
+        focus["tier"] = "extended"
+        put(app_path, app)
+        self.assertEqual(self.production_script_check(app_path)["appreciation_timing"], timing)
 
     def test_legacy_spoken_blocks_support_local_review_without_changing_the_package(self):
         voice_path = self.episode / "appreciation-text.json"
@@ -1781,6 +1846,15 @@ class StoryboardTests(unittest.TestCase):
         self.assertIn(self.SLUG, [row["project"] for row in duplicate["matches"]])
         revision = self.cli("dedup", episode="next-episode", extra=(*args, "--revise"))
         self.assertEqual((revision["status"], revision["revision_of"]["project"]), ("clear", self.SLUG))
+        # Revising while the same unapproved slug is also staged in 待评审 succeeds,
+        # while a match in 待发布 still blocks full --revise.
+        (self.episode / "channel/待评审" / self.SLUG).mkdir(parents=True, exist_ok=True)
+        rev_with_review = self.cli("dedup", episode="next-episode", extra=(*args, "--revise"))
+        self.assertEqual((rev_with_review["status"], rev_with_review["review_revision"]["source"]),
+                         ("clear", "review_dir"))
+        (self.episode / "channel/待发布" / self.SLUG).mkdir(parents=True, exist_ok=True)
+        rev_blocked = self.cli("dedup", episode="next-episode", expected=1, extra=(*args, "--revise"))
+        self.assertEqual(rev_blocked["status"], "duplicate")
 
     def test_audit_lists_everything_that_is_not_a_standard_package(self):
         self.review_fixture(master=True)
@@ -2031,12 +2105,14 @@ class StoryboardTests(unittest.TestCase):
         self.cli("init", episode="fresh-hook")
         fresh_cfg = json.loads((self.work / "fresh-hook" / "preprocess.json").read_text(encoding="utf-8"))
         self.assertIs(fresh_cfg.get("opening_hook_required"), True)
+        self.assertIs(fresh_cfg.get("appreciation_focus_required"), True)
 
         (self.episode / "channel/已发布" / self.SLUG).mkdir()
         self.cli("dedup", episode="cover-hook", extra=("--author", self.project["author"], "--title", self.project["title"], "--revise-covers"))
         self.cli("init", episode="cover-hook")
         cover_cfg = json.loads((self.work / "cover-hook" / "preprocess.json").read_text(encoding="utf-8"))
         self.assertIs(cover_cfg.get("opening_hook_required"), False)
+        self.assertIs(cover_cfg.get("appreciation_focus_required"), False)
 
         # 2. When opening_hook_required=True, missing/invalid/placeholder opening hooks are flagged in plan.
         self.project["opening_hook_required"] = True
@@ -2352,6 +2428,156 @@ class StoryboardTests(unittest.TestCase):
         self.assertEqual(detail_ctx.get("blocking"), blocking_text)
         self.assertTrue(detail_ctx["endpoint_delta"]["camera_only_fake_motion"])
         self.assertIn("camera-only zoom", detail_ctx["endpoint_delta"]["note"])
+
+    def test_scene_continuity_spatial_map_masters_gate_and_review_boards(self):
+        # 1. init sets scene_continuity_required=True on clear episodes and False on cover-only revisions.
+        self.channel()
+        self.cli("dedup", episode="fresh-scene", extra=("--author", "马致远", "--title", "天净沙·秋思"))
+        self.cli("init", episode="fresh-scene")
+        fresh_cfg = json.loads((self.work / "fresh-scene" / "preprocess.json").read_text(encoding="utf-8"))
+        self.assertIs(fresh_cfg.get("scene_continuity_required"), True)
+
+        (self.episode / "channel/已发布" / self.SLUG).mkdir()
+        self.cli("dedup", episode="cover-scene", extra=("--author", self.project["author"], "--title", self.project["title"], "--revise-covers"))
+        self.cli("init", episode="cover-scene")
+        cover_cfg = json.loads((self.work / "cover-scene" / "preprocess.json").read_text(encoding="utf-8"))
+        self.assertIs(cover_cfg.get("scene_continuity_required"), False)
+
+        # 2. continuity lint warns on waterway without directional flow, missing spatial_map (>=4 shots),
+        #    and overloaded single scene (>=8 shots).
+        bible_path = self.episode / "bible.json"
+        spec_path = self.episode / "spec.json"
+        bible = json.loads(bible_path.read_text(encoding="utf-8"))
+        bible["scenes"]["garden"]["lock"] = "Ancient northern river valley with a shallow pebble creek, gnarled elm tree and stone-walled cottage."
+        bible["scenes"]["garden"]["screen_direction"] = "West wind blows reeds toward screen-left."
+        bible["scenes"]["garden"]["master_image"] = "refs/set_garden_master.png"
+        put(bible_path, bible)
+
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        app_path = self.episode / "appreciation.json"
+        app_orig = json.loads(app_path.read_text(encoding="utf-8"))
+        base_shots = list(spec["shots"])
+        extra_shots = [
+            {"key": f"extra_{i}", "scene": "garden", "use_char": False, "action": f"Slow dolly along bank {i}.",
+             "camera_move": "slow_dolly_in", "endpoint_delta_type": "camera_progression"}
+            for i in range(1, 7)
+        ]
+        spec["shots"] = base_shots[:-1] + extra_shots + [base_shots[-1]]
+        put(spec_path, spec)
+        app_over = json.loads(json.dumps(app_orig))
+        last_beat = app_over["shots"][-2]["beat"]
+        app_over["shots"] = app_over["shots"][:-1] + [
+            {"keyframe": f"extra_{i}", "beat": last_beat, "cut_reason": f"延伸河岸第{i}镜。"}
+            for i in range(1, 7)
+        ] + [app_over["shots"][-1]]
+        put(app_path, app_over)
+        warn_plan = self.cli("plan")
+        warns = warn_plan["continuity_warnings"]
+        self.assertTrue(any("continuous entry-to-exit flow path" in w for w in warns), warns)
+        self.assertTrue(any("without a spatial_map" in w for w in warns), warns)
+        self.assertTrue(any("depend on a single scene master" in w for w in warns), warns)
+
+        # Restore 4-shot fixture + add spatial_map & flow direction -> warnings clear.
+        put(app_path, app_orig)
+        spec["shots"] = base_shots
+        spec["shots"][0]["derive"] = True
+        spec["shots"][1]["ref_shots"] = ["path/first"]
+        put(spec_path, spec)
+        bible["scenes"]["garden"]["spatial_map"] = (
+            "Left-bank gnarled elm (1), continuous shallow creek entering upper-right and flowing unbroken "
+            "beneath single timber footbridge (1) to exit lower-left, far-left stone-walled cottage (1), "
+            "right-bank pale-ochre road."
+        )
+        bible["scenes"]["garden"]["screen_direction"] = "Shallow creek flows continuously from upper-right to lower-left."
+        put(bible_path, bible)
+        self.assertEqual(self.cli("plan")["continuity_warnings"], [])
+
+        # 3. With scene_continuity_required=True, batch --kind frame blocks until scene-masters --check passes.
+        self.project["scene_continuity_required"] = True
+        put(self.episode / "preprocess.json", self.project)
+        master_img = self.episode / "refs/set_garden_master.png"
+        master_img.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (128, 72), (160, 120, 80)).save(master_img, format="PNG")
+        blocked = self.cli("image-job", expected=2, extra=(
+            "--kind", "frame", "--shot", "path", "--side", "first",
+            "--prompt", "Wide view of the wooden bridge over the autumn creek.",
+        ))
+        self.assertIn("scene-masters --check", blocked["detail"])
+
+        # Run scene-masters -> creates qa/preprocess/scene-masters-01.jpg + pending scene_masters.json.
+        prep = self.cli("scene-masters")
+        self.assertEqual(prep["status"], "awaiting_visual_review")
+        self.assertTrue((self.qa / "scene-masters-01.jpg").is_file())
+        sm_path = self.qa / "scene_masters.json"
+        sm_doc = json.loads(sm_path.read_text(encoding="utf-8"))
+        # Placeholder fails --check
+        sm_doc["rows"]["scene/garden"].update(
+            result="pass", landmark_topology="一致", waterway_continuity="无异常", cross_zone_harmony="ok",
+        )
+        put(sm_path, sm_doc)
+        self.assertIn("landmark_topology", self.cli("scene-masters", expected=2, extra=("--check",))["detail"])
+
+        # Concrete distinct readings pass --check and unlock image-job.
+        sm_doc["rows"]["scene/garden"].update(
+            result="pass",
+            landmark_topology="左岸1棵孤榆与1间石墙灰瓦土屋、中下1座单跨木板桥、右岸平滑黄土古道。",
+            waterway_continuity="浅溪自右后山口连续流经单跨木板桥下并从左下角完整流出画外，无树下断流，石墩稳落水中。",
+            cross_zone_harmony="暖杏右侧斜照、干黄土谷与冷靛远山轮廓与频道画风母图过渡自然。",
+        )
+        put(sm_path, sm_doc)
+        self.assertEqual(self.cli("scene-masters", extra=("--check",))["status"], "passed")
+
+        # 4. image-job injects set geography lock, spatial_map, hydrology cue, derive=true layout role, and ref_shots.
+        job_first = self.cli("image-job", extra=(
+            "--kind", "frame", "--shot", "path", "--side", "first",
+            "--prompt", "Wide view of the wooden footbridge over the shallow creek.",
+        ))
+        self.assertEqual(job_first["status"], "ready")
+        self.assertIn("Set geography lock (garden):", job_first["prompt"])
+        self.assertIn("Spatial map & fixed landmark topology:", job_first["prompt"])
+        self.assertIn("Physical geography and hydrology continuity:", job_first["prompt"])
+        self.assertIn("PRIMARY LAYOUT CANVAS - derive=true", job_first["prompt"])
+        self.assertEqual(Path(job_first["refs"][0]).name, "set_garden_master.png")
+
+        # Prepare look up ref_shot anchor and check ref_shots attachment on image-job.
+        (self.episode / "frames/path").mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (128, 72), (155, 118, 78)).save(self.episode / "frames/path/first.png", format="PNG")
+        job_ref = self.cli("image-job", extra=(
+            "--kind", "frame", "--shot", "look up", "--side", "first", "--max-refs", "8",
+            "--prompt", "The wooden footbridge and creek bank seen from a closer angle.",
+        ))
+        self.assertIn(str((self.episode / "frames/path/first.png").resolve()), job_ref["refs"])
+
+        # 5. review builds scene-consistency-01.jpg (master in col 1), computes palette_drift_warning,
+        #    and verify blocks placeholder/missing scene_continuity_observation before passing.
+        shutil.rmtree(self.episode / "frames")
+        self.review_fixture()
+        # Overwrite look up frames with strongly shifted blue-black palette so palette_drift_warning fires
+        Image.new("RGB", self.project["size"], (10, 15, 30)).save(self.episode / "frames/look up/first.png", format="PNG")
+        Image.new("RGB", self.project["size"], (12, 18, 35)).save(self.episode / "frames/look up/last.png", format="PNG")
+        rev = self.cli("review")
+        self.assertIn("scene-consistency", rev["boards"])
+        self.assertTrue((self.qa / "scene-consistency-01.jpg").is_file())
+        record = json.loads((self.qa / "review.json").read_text(encoding="utf-8"))
+        rows_by_id = {r["id"]: r for r in record["rows"]}
+        self.assertTrue(rows_by_id["shot/look up"]["context"]["scene_consistency"]["palette_drift_warning"])
+        self.assertIn("scene_continuity_observation", rows_by_id["shot/path"])
+        self.assertIs(rows_by_id["recitation/path/look up"]["context"]["same_scene"], True)
+
+        self.approve(record)
+        rows_by_id["shot/path"]["scene_continuity_observation"] = "场景一致"
+        put(self.qa / "review.json", record)
+        self.assertIn("scene_continuity_observation", self.cli("verify", expected=2)["detail"])
+
+        for r in record["rows"]:
+            if "scene_continuity_observation" in r:
+                r["scene_continuity_observation"] = (
+                    f"{r['id']}: 左岸孤榆与单间石墙土屋、中下唯一木板桥及右进左下出连续浅溪位置数量与场景母图一致，山脊与暖光统一。"
+                )
+        put(self.qa / "review.json", record)
+        verified = self.cli("verify")
+        self.assertEqual(verified["status"], "verified_local")
+        self.assertEqual(verified["visual"]["scene_masters"]["status"], "passed")
 
 
 class ScreenTypeTests(unittest.TestCase):

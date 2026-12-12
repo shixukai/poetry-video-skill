@@ -123,6 +123,15 @@ $header
       }
       selectEdition(buttons[0]);
       editions.hidden = false;
+      const focalShot = document.getElementById('focus-shot');
+      if (focalShot) {
+        function revealFocus() {
+          selectEdition(editions.querySelector('[aria-controls="appreciation"]'));
+          focalShot.open = true;
+        }
+        document.querySelector('#focus a[href="#focus-shot"]').addEventListener('click', revealFocus);
+        if (location.hash === '#focus-shot') revealFocus();
+      }
     }
   </script>
 </body>

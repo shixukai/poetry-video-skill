@@ -270,7 +270,7 @@ def main() -> int:
     steps = args.steps or prof["steps"]
     cfg = args.cfg if args.cfg is not None else prof["cfg"]
 
-    spec, bible, bible_path = cont.load_spec_and_bible(args.spec)
+    spec, bible, bible_path = cont.load_checked_spec(args.spec)
     if args.coverage_only and bible is None:
         ap.error("--coverage-only needs a continuity_bible to identify the scene masters")
     episode = preprocessing_episode(args.spec)

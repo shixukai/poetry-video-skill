@@ -23,6 +23,7 @@
     "editions": {
       "appreciation": {
         "label_zh": "赏析版",
+        "recommended_topic": "诗词赏析",
         "filename_patterns": [
           "*_赏析版_master.mp4",
           "*_master.mp4"
@@ -31,6 +32,7 @@
       },
       "recitation": {
         "label_zh": "朗诵版",
+        "recommended_topic": "古诗词朗诵",
         "filename_patterns": [
           "*_朗诵版_master.mp4",
           "*_纯享朗诵版.mp4"
@@ -87,7 +89,6 @@
   "optional_ai_creation": false,
   "recommended_core_tags": [
     "古诗词",
-    "诗词赏析",
     "国风动画"
   ],
   "douyin_join_eligible_activities": null,
@@ -110,23 +111,30 @@
         "join_eligible_activities": null
       },
       "xiaohongshu": {
-        "suggest_trending_relevant_topics": true,
-        "suggest_eligible_activities": true
+        "select_trending_relevant_topics": true,
+        "join_eligible_activities": null
       }
     }
   },
+  "douyin": {
+    "default_editions": ["appreciation", "recitation"]
+  },
   "douyin_collections": {
-    "enabled": false,
-    "require_collection_at_publication": false,
+    "enabled": true,
+    "require_collection_at_publication": true,
     "no_ad_hoc_collections_without_authorization": true,
     "exclude_private_or_personal_videos": true,
     "episode_ordering": "newest_first",
     "profile_display_order": [],
-    "classification_priority": "Provide a classification rule in the private profile when enabling collections.",
-    "collections": []
+    "classification_priority": "Match the verified master edition to one existing collection by ID and verify its title.",
+    "collections": [
+      { "id": "appreciation", "title": "赏析版" },
+      { "id": "recitation", "title": "朗诵版" }
+    ]
   },
   "platform_sync": {
     "primary": "douyin",
+    "default_editions": ["appreciation"],
     "enabled": false,
     "targets": [],
     "association_labels": {
@@ -142,7 +150,8 @@
   },
   "xiaohongshu": {
     "enabled": true,
-    "mode": "user_operated_handoff",
+    "mode": "agent_submission",
+    "default_editions": ["appreciation"],
     "video_aspect_ratio": "16:9",
     "cover_aspect_ratio": "4:3",
     "cover_resolution": [

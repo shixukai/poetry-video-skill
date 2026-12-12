@@ -53,14 +53,37 @@ class PublishingProfileTests(unittest.TestCase):
         self.assertEqual(settings["platform_sync"]["targets"], ["douyin", "toutiao", "fanqie_novel"])
         self.assertEqual(settings["video_download"]["platforms"], ["bilibili"])
 
-    def test_bilibili_defaults_to_back_to_back_appreciation_and_recitation(self):
+    def test_paired_editions_and_douyin_collection_routing(self):
         with patch.dict(os.environ, {profile.CONFIG_DIR: ""}):
             settings, _, _ = profile.resolve_profile()
-        bilibili = settings["bilibili"]
-        self.assertEqual(bilibili["default_editions"], ["appreciation", "recitation"])
-        self.assertEqual(bilibili["recommended_min_gap_hours"], 0)
+        editions = ["appreciation", "recitation"]
+        self.assertEqual(settings["douyin"]["default_editions"], editions)
+        self.assertEqual(settings["platform_sync"]["default_editions"], ["appreciation"])
+        self.assertEqual(settings["xiaohongshu"]["default_editions"], ["appreciation"])
+        self.assertEqual(settings["bilibili"]["default_editions"], editions)
+        self.assertEqual(settings["bilibili"]["recommended_min_gap_hours"], 0)
+        collections = settings["douyin_collections"]
+        self.assertTrue(collections["enabled"])
+        self.assertTrue(collections["require_collection_at_publication"])
+        self.assertEqual(
+            [(item["id"], item["title"]) for item in collections["collections"]],
+            [("appreciation", "赏析版"), ("recitation", "朗诵版")],
+        )
         self.assertEqual(settings["video_delivery"]["default_edition"], "appreciation")
         self.assertTrue(settings["video_delivery"]["publish_recitation_only_when_requested"])
+
+    def test_xiaohongshu_agent_submission_inherits_account_preferences(self):
+        with TemporaryDirectory() as tmp:
+            local = Path(tmp) / "publishing-profile.local.json"
+            local.write_text('{"xiaohongshu":{"allow_download":false}}', encoding="utf-8")
+            settings, _, _ = profile.resolve_profile(local)
+        xhs = settings["xiaohongshu"]
+        self.assertTrue(xhs["enabled"])
+        self.assertEqual(xhs["mode"], "agent_submission")
+        self.assertFalse(xhs["allow_download"])
+        self.assertEqual(xhs["video_aspect_ratio"], "16:9")
+        self.assertEqual(xhs["cover_aspect_ratio"], "4:3")
+        self.assertEqual(xhs["cover_filename"], "cover_4x3_xiaohongshu.jpg")
 
     def test_banned_studio_names_match_brand_tokens(self):
         tokens = json.loads((ROOT / "shared" / "config" / "brand-tokens.json").read_text(encoding="utf-8"))
@@ -82,11 +105,9 @@ class PublishingProfileTests(unittest.TestCase):
         self.assertTrue(ta["verify_eligibility_and_tag_limits"])
         platforms = ta["platforms"]
         self.assertEqual(set(platforms.keys()), {"douyin", "toutiao", "bilibili", "xiaohongshu"})
-        for name in ("douyin", "toutiao", "bilibili"):
+        for name in platforms:
             self.assertTrue(platforms[name]["select_trending_relevant_topics"])
             self.assertIsNone(platforms[name]["join_eligible_activities"])
-        self.assertTrue(platforms["xiaohongshu"]["suggest_trending_relevant_topics"])
-        self.assertTrue(platforms["xiaohongshu"]["suggest_eligible_activities"])
 
     def test_legacy_douyin_activity_setting_harmonizes_with_nested_platforms(self):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {profile.CONFIG_DIR: tmp}):

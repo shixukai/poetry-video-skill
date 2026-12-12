@@ -17,7 +17,8 @@ from tempfile import NamedTemporaryFile
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
-from appreciation import beat_number, check_appreciation, edition_segments, script_by_beat
+from appreciation import (appreciation_timing, beat_number, check_appreciation, check_opening,
+                          edition_segments, script_by_beat)
 from channel_storage import (PREPROCESS_DIR, PREPROCESS_WORK_DIR, exclusive_file_lock, resolve_channel_anchors,
                              resolve_storage, user_environment_value)
 from episode_standards import EDIT_FILES, EDITIONS, MASTER_SIZE, OVERVIEW_NAME, TRANSFER_PREFIX, plan_card, verse_characters
@@ -202,7 +203,15 @@ def deduplicate(args, episode, root):
         result = production_query(root, "check-duplicate", "--author", author, "--poem-title", title)
         require(result.get("status") in ("clear", "duplicate") and result.get("published_index_exists"),
                 "Production index could not be confirmed")
-        matches, warnings = list(result["matches"]), list(result["warnings"])
+        raw_matches, warnings = list(result["matches"]), list(result["warnings"])
+        matches = []
+        review_revision = None
+        for row in raw_matches:
+            if args.revise and row.get("source") == "review_dir" and row.get("slug") == slug:
+                # Revising an unapproved review-stage episode in tandem with its preprocessing package.
+                review_revision = row
+            else:
+                matches.append(row)
         locations = [("local", episode.parent)]
         shared = preprocess_root(required=False)
         if shared and shared != episode.parent.resolve():
@@ -225,6 +234,10 @@ def deduplicate(args, episode, root):
                        matches=matches, warnings=warnings)
         if revision_of:
             receipt["revision_of"] = revision_of
+        elif review_revision:
+            receipt["revision_of"] = review_revision
+        if review_revision:
+            receipt["review_revision"] = review_revision
         if args.revise_covers:
             channels = {"preprocessing", "preprocessing_archive", "published_index", "archive_dir", "publish_dir", "review_dir"}
             existing = next((row for row in matches if row["match_type"] == "exact"
@@ -267,7 +280,11 @@ def initialize(episode):
     if created:
         write_json(config_path, {"author": receipt["author"], "title": receipt["title"], "size": list(MASTER_SIZE),
                                  "recitation_arc": "", "wardrobe_from_verse": receipt["status"] == "clear",
-                                 "opening_hook_required": receipt["status"] == "clear", **STANDARD_INPUTS})
+                                 "appreciation_focus_required": receipt["status"] == "clear",
+                                 "opening_hook_required": receipt["status"] == "clear",
+                                 "opening_selection_required": receipt["status"] == "clear",
+                                 "scene_context_required": receipt["status"] == "clear",
+                                 "scene_continuity_required": receipt["status"] == "clear", **STANDARD_INPUTS})
     config = read_json(config_path)
     anchors = resolve_channel_anchors()
     seeded_anchors = {}
@@ -341,9 +358,15 @@ def edition_plan(edition, config, episode, shots, project):
                 f"{edition}: declare the same named finale_reference in the episode's preprocess.json")
     voice_path = (episode / config["voice_plan"] if config.get("voice_plan")
                   else manifest_path.parent / manifest["voice_plan_json"])
-    segments = edition_segments(read_json(voice_path))
+    plan = read_json(voice_path)
+    segments = edition_segments(plan)
     by_beat = script_by_beat(segments, edition)
-    discussed = check_appreciation(by_beat, manifest.get("appreciation_review")) if edition == "appreciation" else {}
+    opening = check_opening(segments, manifest, project)
+    discussed, focus = {}, None
+    if edition == "appreciation":
+        review = manifest.get("appreciation_review")
+        discussed = check_appreciation(by_beat, review, require_focus=project.get("appreciation_focus_required"))
+        focus = review.get("focus")
     rows = manifest["shots"]
     require(isinstance(rows, list) and rows, f"{edition}: empty shot list")
     require(rows[-1].get("span") == "finale" and sum(r.get("span") == "finale" for r in rows) == 1,
@@ -380,8 +403,21 @@ def edition_plan(edition, config, episode, shots, project):
     require(set(beats) == set(by_beat) and beats == sorted(beats),
             f"{edition}: uncovered or out-of-order script beats; missing {sorted(set(by_beat) - set(beats))}")
     require(len({r["key"] for r in order}) == len(order), f"{edition}: repeated shot; use a distinct key for distinct action")
+    if focus:
+        # Bind the key image only after scripting, so a script-only check needs no shot list.
+        key = focus.get("keyframe")
+        focal = next((row for row in order if row["key"] == key), None)
+        phrase = verse_characters(focus["phrase"])
+        require(focal and any(phrase in verse_characters(v) for v in focal.get("discussed_verse", [])),
+                "appreciation_review.focus.keyframe must name a shot in the commentary discussing focus.phrase")
+        notes = shots[key].get("storyboard", {})
+        cue = notes.get("text_cue")
+        require(cue and any(role == "narration" and cue in text for role, text in focal["script"]),
+                f"{key}: give the focal shot a verbatim narration text_cue and visual_evidence")
+        focal["focus"] = focus
+        focal["appreciation_timing"] = appreciation_timing(plan["jobs"][0], manifest, focus)
     recited_text = verse_characters("".join(segment["text"] for segment in segments if segment["role"] == "poem"))
-    return order, recited_text
+    return order, recited_text, opening
 
 
 def load_plan(episode, check_files, *, config=None, legacy_clues=True):
@@ -392,7 +428,7 @@ def load_plan(episode, check_files, *, config=None, legacy_clues=True):
         config = read_json(episode / "preprocess.json")
     require_clear_dedup(episode, config)
     spec_path = episode / config["keyframes_spec"]
-    spec, bible, bible_path = continuity.load_spec_and_bible(spec_path)
+    spec, bible, bible_path = continuity.load_checked_spec(spec_path, episode=episode)
     require(bible and spec.get("style_anchor"), "The continuity bible and channel style reference are required")
     for field in ("style_anchor", "char_style_anchor", "char_style_anchor_female", "char_sheet"):
         if spec.get(field):
@@ -405,10 +441,13 @@ def load_plan(episode, check_files, *, config=None, legacy_clues=True):
         shots[key] = shot
     orders = {}
     recitations = set()
+    openings = set()
     for edition in EDITIONS:
-        orders[edition], recited_text = edition_plan(edition, config["editions"][edition], episode, shots, config)
+        orders[edition], recited_text, opening = edition_plan(edition, config["editions"][edition], episode, shots, config)
         recitations.add(recited_text)
+        openings.add(opening)
     require(len(recitations) == 1, "The two editions contain different recited verse")
+    require(len(openings) == 1, "Both editions must use the same work form and spoken opening")
     closing = [orders[ed][-1] for ed in EDITIONS]
     cards = [row["finale_card"] for row in closing]
     layouts = [{k: v for k, v in card.items() if k != "lines"} for card in cards]
@@ -522,7 +561,9 @@ def process_project(command, episode, root, *, read_only=False, requested_master
             make_overview(overview, project, shots, orders, root)
         from storyboard import acting_choreography_warnings
         page = write_storyboard_preview(episode, project, shots, orders, bible, storyboard, overview=overview)
+        timing = next((r["appreciation_timing"] for r in orders["appreciation"] if "focus" in r), None)
         return {"status": "planned" if command == "plan" else "preview_ready", "preview_html": page,
+                **({"appreciation_timing": timing} if timing else {}),
                 "unique_shots": len(shots), "required_images": 2 * len(shots),
                 "orders": {e: [{"key": r["key"], "beat": r["beat"]} for r in rows] for e, rows in orders.items()},
                 "storyboard": storyboard.name, "nonstandard_inputs": nonstandard_inputs(project),
@@ -533,9 +574,15 @@ def process_project(command, episode, root, *, read_only=False, requested_master
     from frame_review import make_overview, review_frames
 
     from character_style import character_style
+    from scene_masters import scene_masters
     character_lock = character_style(episode, episode / project["keyframes_spec"], root)
     require(character_lock["status"] in ("passed", "not_required"),
             character_lock.get("detail") or "Character style pilot requires creator confirmation before review or verify.")
+    scene_lock = None
+    if project.get("scene_continuity_required") is True:
+        scene_lock = scene_masters(episode, episode / project["keyframes_spec"], root, prepare=False)
+        require(scene_lock["status"] in ("passed", "not_required"),
+                scene_lock.get("detail") or "Scene masters require topology and hydrology check (`scene-masters --check`) before review or verify.")
     if read_only:
         saved = storyboard.read_text(encoding="utf-8-sig")
         if saved != rendered:
@@ -544,7 +591,7 @@ def process_project(command, episode, root, *, read_only=False, requested_master
             require(saved == prior, "Run review to refresh the storyboard")
             missing_fields.append(f"{storyboard.name}: run review to refresh the opening action")
     report = review_frames(command, episode, qa, root, shots, orders, size, bible, refs,
-                           storyboard_name=storyboard.name, character_lock=character_lock)
+                           storyboard_name=storyboard.name, character_lock=character_lock, scene_lock=scene_lock)
     report["storyboard"] = storyboard.name
     if command == "review":
         report["finale_typography"] = assessment
@@ -583,7 +630,7 @@ def process_project(command, episode, root, *, read_only=False, requested_master
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("dedup", "init", "plan", "preview", "image-job", "character-style", "compose-finale", "covers", "review", "verify", "deliver", "audit"):
+    for name in ("dedup", "init", "context", "plan", "preview", "image-job", "scene-masters", "character-style", "compose-finale", "covers", "review", "verify", "deliver", "audit"):
         p = sub.add_parser(name)
         if name != "audit":
             p.add_argument("episode", type=Path,
@@ -609,6 +656,9 @@ def main():
                            help="On sheet jobs, optionally append style_anchor as a secondary ambient light reference")
             p.add_argument("--no-auto-prefix", action="store_true",
                            help="Do not auto-prepend CHAR_STYLE_PREFIX on character jobs")
+        if name == "scene-masters":
+            p.add_argument("--check", action="store_true",
+                           help="Require visual topology, continuous waterway hydrology, and cross-zone harmony pass on every scene master")
         if name == "character-style":
             mode = p.add_mutually_exclusive_group()
             mode.add_argument("--check", action="store_true",
@@ -662,6 +712,13 @@ def main():
                 report = deduplicate(args, episode, root)
         elif args.command == "init":
             report = initialize(episode)
+        elif args.command == "context":
+            from scene_context import check_workspace
+
+            project = read_json(episode / "preprocess.json")
+            require_clear_dedup(episode, project, allow_cover_revision=True)
+            bible = read_json(episode / "continuity_bible.json")
+            report = check_workspace(episode, {}, bible, project=project, before_design=True)
         elif args.command == "covers":
             from build_publish_covers import check_cover_preview, render_covers
 
@@ -708,6 +765,17 @@ def main():
                 include_scenic_light=args.include_scenic_light,
                 auto_prefix=not args.no_auto_prefix,
                 cover_only=checked["status"] == "cover_revision",
+            )
+        elif args.command == "scene-masters":
+            from scene_masters import scene_masters
+
+            project = read_json(episode / "preprocess.json")
+            require_clear_dedup(episode, project, allow_cover_revision=True)
+            report = scene_masters(
+                episode,
+                episode / project["keyframes_spec"],
+                root,
+                prepare=not args.check,
             )
         elif args.command == "character-style":
             from character_style import character_style

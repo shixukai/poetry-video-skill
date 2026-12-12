@@ -1,52 +1,98 @@
 # Writing the appreciation narration
 
-Preprocessing and production use the same finished Chinese voice script. Write the complete poem in order as `role: poem`, followed by the words the narrator will actually speak as `role: narration`. Finish the editorial read-through before fixing the shot list or generating stills. A standalone production does the same work before voice synthesis.
+Preprocessing and production use the same finished Chinese script. Plan the opening for both editions, then the complete text in order as `role: poem`. Only 赏析版 continues with `role: narration` after the full reading. Finish the read-through before choosing shots, drawing or synthesizing.
+
+## Spoken opening
+
+For **every poem, ci and prose work**, start both editions with one soft title and author credit. Use the same reciter for the credit and the entire text. Give the name one breath, then begin at the very first word and read through in order. A famous line belongs at its original position. Never preview it in speech, subtitles or a separate shot, even if it is the first line.
+
+For 《相见欢》 say “《相见欢》，李煜。” Pause, then read “无言独上西楼，月如钩。” Leave “剪不断，理还乱，是离愁。” for the lower stanza.
+
+- **Plan.** In each [edit](../assets/episode-template.json) set `work_form` to `poem`, `ci` or `prose`, `opening_quote` to JSON `null` and `voice_offset_s` to `0`. Begin [both voice plans](../assets/voice-plan-template.json) on beat 1 with `credit` followed by the first `poem` segment. Only `poem` supplies the original text, verse translation, coverage and closing card. The first commentary sentence in `appreciation_review.opening` follows the entire reading.
+- **Stage.** Start speaking over the first [moving image](art-bible.md#opening-shot). Use a single beat 1 overlay. Show the title and attribution as the reciter speaks, including the dynasty on screen only. Hold the verse lettering and translation until the first word of the text. In `cut_reason` describe what carries the viewer into that line. Keep movement and music continuous, with no presenter introduction or blank title card.
+- **Check.** Caption the credit and original separately. Listen from frame zero through the first complete line in both edits. When revising an old excerpt opening, remove its segment, shot, captions and overlay together. Reindex the beats, shots, commentary references and timings in both edits. Recheck the first image and regenerate both previews. Preserve approved legacy readings without `opening_quote` until an opening revision is requested.
+
+## Plan the emotional through-line
+
+Read the whole work first. Apply the [research and viewpoint guidance](scene-context.md#read-before-designing) to the claims in the script. Reserve the visual setup for storyboarding. Work out what changes for the speaker, or for the viewer in a landscape poem. Pick one feeling the listener can follow through its changes. Allow surprise, conflicting feelings and a quiet unresolved ending when the writing calls for them.
+
+In the appreciation edit only, sketch `appreciation_review.focus` in Chinese. Record the feeling in this situation (`emotion`), a question the text raises (`question`), the progression from the first image through the turn (`progression`), and the exact word or short phrase worth lingering on (`phrase`). Imagine the closing picture. The question guides the writer. It need not be asked aloud or shown on screen. Keep the existing `recitation_arc` about the action and viewpoint of the shared reading.
+
+### Choose the depth before writing
+
+Choose one `focus.tier` for the **whole 赏析版**. The two delivered editions stay the same. The creator's brief takes precedence. These are flexible editing targets, independent of the voice engine's pace settings.
+
+| Tier | Planned length | Editorial choice |
+| --- | --- | --- |
+| `light` · 轻赏析 | 60–90 s | A short work with one discovery. Connect the other lines in a sentence or two. |
+| `standard` · 常规赏析 (default) | 2–3 min | Let the listener follow one change in feeling. Spend the most time where the central word or gesture changes the scene. |
+| `deep` · 深度赏析 | 3–5 min | A change of time, addressee or perspective needs context. Bring each detail back to the same question. |
+| `extended` · 长篇精品 | Over 5 min | A long reading or several necessary narrative turns need space. Keep a single thread across them. |
+
+Reserve the title and author, full reading, breaths, handoff and closing card first. Use the [voice plan](../assets/voice-plan-template.json) and [cadence settings](../../poetry-video-production/references/script-and-voice.md) to budget the time left for commentary. Move to a longer cut if the poem and its essential turn need it. A finished reading between ranges can stand. Never pad a short draft, cut verse or push delivery faster to hit a target.
 
 ## From the poem to the spoken reading
 
-- **Open inside the concrete stakes of the poem.** Name the poet, place the listener in time and location, and explain the occasion or predicament that gives these lines their weight. Use the year and biographical turning point when established. If the date or occasion is uncertain, give the defensible period and distinguish what the speaker experiences in the poem from what is known about the writer.
-- **Express the poem's complete poetic conception (*意境*) concretely — never stop at abstract mood labels.** Do not gloss a couplet with hollow labels such as “写出了孤寂/旷达/思乡/春意盎然” or skip straight from one line to a vague moral. Put the listener physically inside every movement of the poem:
-  - **Sensory world (*景*):** Name the exact light, color contrast, temperature, weather, distance, sound, silence, or physical gesture the poem puts in front of the eye and ear.
-  - **Spatial & rhythmic architecture (*境*):** Trace how the perspective moves (near ↔ far, stillness ↔ motion, narrow courtyard ↔ boundless sky, bright crowd ↔ dim lamp, past splendor ↔ present solitude) and how each word choice, verb, sound, or allusion builds that atmosphere.
-  - **Human weight and unspoken resonance (*情*与*留白*).** Show what changes for the person in the scene. Where a turn in the poem suggests a familiar human situation, let the listener recognize it through a particular word or gesture. In 《游园不值》 the visitor can only guess why the gate stays closed. A narrator might say, “门里一直没人应，他却猜，也许是主人心疼那一地青苔。这个‘应’字，是站在门外的人替门里的人想。” The uncertainty in “应” leaves room for that generous reading.
-- **Cover every movement and turning point completely.** Walk through the poem in order (`起 → 承 → 转 → 合` or upper stanza *上片* → pivot *过片* → lower stanza *下片*) without rushing the middle or closing imagery. For each movement, pick a specific word, image, sound, action, allusion, or change of address, let the listener see and hear it first, then show what it unlocks in the overall *意境*. Make the transition into the next movement audible. A plain paraphrase can orient the listener, but the appreciation earns its place by revealing concrete texture and emotional depth that paraphrase alone leaves flat.
-- **Speak warmly and specifically, with room to go deep.** Talk as one thoughtful reader telling another what they actually saw and heard inside the poem. Bring in biography only where it sharpens a specific image or line. Let the closing sentences circle back to an opening image or phrase whose meaning has deepened over the poem, gathering the whole *意境* into one lingering picture. Do **not** cut concrete imagery short out of fear of length: for a rich *lüshi*, *ci*, or narrative poem, give every scene and emotional turn full expression — production automatically adapts the narration speaking rate (`3.30` up to `3.55–3.75 Hanzi/s` for longer commentary) so fuller appreciation stays crisp and engaging rather than dragging. The [channel phrase list](../config/brand-tokens.json) still blocks presenter transitions, exam jargon, stock sentiment, and clickbait.
-
-Compare a thin summary with a concrete, *意境*-complete reading:
-- **Too abstract (avoid):** “这首诗写了诗人拜访友人没遇见，却在墙头看见红杏，表现了关不住的春意和惊喜。”
-- **Concrete & full *意境* (target):** “你先看门外那片安静。早春微湿的石径上铺着青苔，诗人轻轻一扣柴门，怕木声太重惊了这方清静，可门里半天没有回响。他连园主的面都没见着，却先替人家找了个温柔的台阶——大概是主人怜惜青苔，才不肯轻启门扉。就在他停手微愣、目光顺着灰白院墙往上抬的那一刻，一枝鲜亮的红杏正探出墙头，在微凉的晨光里一下子把整幅画点活了。他始终没有跨进门去，却从这一枝伸出来的春色里，听见了满园都关不住的生机。” Notice how the listener sees the damp moss, hears the soft knock and long silence, feels the gentle turn of mind in “应怜”, and witnesses the bright apricot branch lighting up the wall.
+- **Enter the scene as soon as commentary begins.** Use the silence after a knock, a hand still holding a cup, or a question earned by what we just saw. Cut a year, place or biography detail if removing it leaves the listener's understanding unchanged. Keep full historical evidence in the research notes. Distinguish the speaker from the author and interpretation from documented events.
+- **Give the lines different amounts of time.** Let a brief spoken connection carry adjacent lines that do the same work. Preserve the middle, reversals and ending. Linger over one or two words, the particular sound, distance or gesture they create, and what the person in that scene now feels or understands. In a light reading one discovery can connect the entire work. In a deep reading each added passage should change how we hear that same discovery.
+- **Speak to one listener.** Use natural Mandarin, concrete verbs and varied sentence lengths. Remove serial paraphrases, lists of techniques, repeated emotion labels and sentences that merely describe the animation. Give enough sensory detail for the listener to follow with eyes closed. End on a particular image, sound or action that answers or deepens the opening question. Leave the final silence intact.
+- **Read it through without the shot notes.** Can the listener say what changed, which words made the difference and what stayed with them? Check the [phrase list](../config/brand-tokens.json), historical claims, uncertainties and transitions. If long, first remove background detours, repeated explanations and the summary after the closing image.
 
 ## Review before storyboarding or recording
 
-Read the narration aloud in running order with the poem and the storyboard notes covered. Check the opening facts, whether every movement renders concrete sensory imagery and the full *意境* (rather than bare paraphrase or hollow mood tags), which specific words support each reading, how transitions link movements, and what the ending gathers back. If a passage has only a translation, a topic label, a general sentiment, or visual detail trapped inside the shot notes instead of spoken aloud, revise its spoken sentences here. Choose cuts from that read-through. Carry each discussion into its shot, visible detail, and production pinned-verse overlay.
+Complete the same `appreciation_review` after the read-through. Keep editorial labels out of the voice track, subtitles and final card.
 
-Record this read-through in `appreciation_review` in the appreciation edit manifest. The script author fills it from the finished narration. The creator sees the complete prose in `分镜说明.md`.
+- Set `focus.landing` to the closing words of the final spoken image. Add `focus.keyframe` only when designing the shots.
+- With a focus and a spoken title and author, `opening.scene` can quote a concrete situation from the **first commentary sentence**. For a context-led opening, use the existing `opening.who`, `when` and `why` excerpts from that sentence. Supply only verifiable dates or periods. Older reviews retain this three-part check.
+- Group the full original text in order in `passages[].verse`. Each group names the narration `beat` and quotes a verbatim `reading` after the first sentence explaining its contribution. A short bridge counts. Several groups can share a beat. Keep the focal phrase together in a single group. The spoken interpretation can return to earlier words.
 
-- `opening.who`, `when` and `why` are verbatim excerpts from the first spoken narration sentence. They identify the author, the supported time and the occasion.
-- Each `passages` entry groups the exact source `verse` for a meaningful movement, names the narration `beat`, and quotes a `reading` from that beat that explains the effect. List the source groups in poem order so they cover the complete recitation. Several groups may use the same beat. A bridge and a reading can share a beat or a recording segment. The spoken commentary may revisit an earlier line.
+For example, in 《游园不值》 the long wait and the surprise belong to one story. A light reading after the complete poem could sound like this.
 
-For an opening sentence of “南宋的叶绍翁把一次访园未遇写进了诗里。” and the reading above in beat 3, the existing appreciation edit list would carry this object.
+> 柴门一直没开，叶绍翁怎么知道园子里满是春色？你听，轻轻一敲，门里久久没人应。他还替主人想了个缘故，兴许是心疼那一地青苔，怕人踩坏了。
+>
+> 等了这么久，他一抬头，看见一枝红杏探出墙头。再读这个“出”字。原先他等着有人从门里出来。门还关着，出来迎他的，倒是春天。
+
+The two paragraphs are beats 3 and 4 here. The shot key is illustrative.
 
 ```json
 {
   "appreciation_review": {
-    "opening": {"who": "叶绍翁", "when": "南宋", "why": "一次访园未遇"},
+    "focus": {
+      "tier": "light",
+      "emotion": "久候落空之后的意外欢喜",
+      "question": "连园门都没进去，怎么就看见了满园春色？",
+      "progression": "轻叩柴扉，等不到人，抬眼却等来一枝红杏。",
+      "phrase": "出",
+      "landing": "门还关着，出来迎他的，倒是春天。",
+      "keyframe": "apricot_over_wall"
+    },
+    "opening": {"scene": "柴门一直没开"},
     "passages": [
-      {"verse": "应怜屐齿印苍苔，小扣柴扉久不开。", "beat": 3, "reading": "怜惜青苔是他替人家想的理由"},
-      {"verse": "春色满园关不住，一枝红杏出墙来。", "beat": 3, "reading": "他还是没进园，却已经敢说里面春色满园了"}
+      {"verse": "应怜屐齿印苍苔，小扣柴扉久不开。", "beat": 3, "reading": "他还替主人想了个缘故"},
+      {"verse": "春色满园关不住，一枝红杏出墙来。", "beat": 4, "reading": "原先他等着有人从门里出来。门还关着，出来迎他的，倒是春天。"}
     ]
   }
 }
 ```
 
-Preprocessing `plan` and the production command below run the [same script check](../scripts/appreciation.py). It checks edition order, channel wording, quoted opening and reading evidence, and coverage against the recited text. The editor judges historical accuracy, depth and how the prose sounds. Word counts, shot counts and running time do not establish those qualities.
+For new scripts run the [shared check](../scripts/appreciation.py) before drawing. Omit `--require-focus` when importing an approved storyboard or checking a legacy script. The check verifies spoken order, source coverage, quoted evidence and channel wording. Judge literary quality by ear.
 
 ```text
-python poetry-video-production/scripts/check_consistency.py appreciation <appreciation-voice-plan.json> --manifest <appreciation-edit.json>
+python poetry-video-production/scripts/check_consistency.py appreciation <appreciation-voice-plan.json> --manifest <appreciation-edit.json> --require-focus
 ```
+
+The script check and preprocessing `plan` report `appreciation_timing` for focused scripts. The estimate applies the configured segment rates to Hanzi counts, including the credit and any narration pace overrides. It treats internal pauses as part of the rate, adds the voice offset and gaps between segments, then 0.55 s and the configured finale hold. `fit` is advisory. After synthesis use `--plan-clips` and its `total_dur_s` for timing. Report the encoded duration separately.
+
+## Carry the thread into the shots
+
+Make the [opening action](art-bible.md#opening-shot) visible in the first two seconds. By five seconds the audience should sense a specific situation even on mute. Save later discoveries for their own lines. Across the full reading, let each cut follow a change in action, gaze, space or sound. Mark the change in `cut_reason`. Replace consecutive lookalike vistas or gazes with a revealing detail, what caused it or the response.
+
+In the commentary, choose the shot where the focal reading becomes visible. Set `focus.keyframe` to that shot's key on the beat discussing `focus.phrase`. Pair a verbatim narration `storyboard.text_cue` with `storyboard.visual_evidence` describing the change we see. For the example, let the viewer wait facing the closed door during the poem. On the later commentary about “出”, a fresh side angle can show the tip of the branch reaching past the wall toward the visitor. A change in distance or light can carry the turn in a landscape without adding a person. After the turn let a reaction or the environment settle in living motion. When appropriate, echo the opener from a changed viewpoint before the full-text card.
+
+Check the shared reading muted, then the transition into commentary with sound. Does the focal shot add something the words leave for the eye? Does the closing image carry the last spoken words? Keep the discussed passage pinned during commentary.
 
 ## Using a confirmed storyboard
 
-Start the production voice plan from the approved voice plan in the local preprocessing workspace or transcribe the **赏析旁白** blocks of the delivered `分镜说明.md` by beat. Run the command above before recording, pointing the local production manifest's `preprocess_handoff` to the verified receipt when the package is elsewhere. The command and the master builder read the review excerpts from the delivered appreciation edit list and compare the current narration with the approved words in beat order. Breathing splits and pronunciation fields can be adjusted while preserving the spoken copy.
+Use the approved voice plan in the local preprocessing workspace or transcribe the **轻声报篇名和作者**, **朗诵** and **赏析旁白** blocks actually present in `分镜说明.md` by beat. Keep the approved opening in both edits. Run the command above without `--require-focus` before recording, pointing `preprocess_handoff` to the verified receipt when the package is elsewhere. The command and builder compare the current narration with the approved words in beat order. Breathing splits and pronunciation fields can be adjusted while preserving the spoken copy.
 
 For an earlier package, add any missing review excerpts to the local production manifest using its approved prose. If the prose meets the shared standard, use it as written. If there is a specific omission or factual correction, identify the affected verse, spoken passage and shots. Revise the local preprocessing sources and show the changed preview under the existing confirmation workflow.

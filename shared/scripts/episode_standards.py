@@ -14,6 +14,7 @@ BRAND = json.loads((Path(__file__).resolve().parents[1] / "config/brand-tokens.j
 MASTER_SIZE = (BRAND["video"]["width"], BRAND["video"]["height"])
 EDITIONS = tuple(BRAND["editions"]["required_editions"])
 EDITION_LABELS = {edition: BRAND["editions"][edition]["label_zh"] for edition in EDITIONS}
+RECITATION_ROLES = tuple(BRAND["editions"]["recitation"]["voice_roles"])
 _HANDOFF = BRAND["preprocessing_handoff"]
 HANDOFF_FORMAT = _HANDOFF["format"]
 LEGACY_HANDOFF_FORMAT = "poetry-preprocessing/1"
@@ -569,6 +570,12 @@ def verse_characters(text):
                    if not c.isspace() and not unicodedata.category(c).startswith("P"))
 
 
+def voice_offset_s(manifest):
+    """Keep the historical default for existing edits without a spoken title."""
+    default = BRAND["composition_laws"]["opening_breathing_lead_in_s"] if "opening_quote" in manifest else 3.50
+    return float(manifest.get("voice_offset_s", default))
+
+
 def plan_card(segments, layout, project):
     from screen_typography import check_type_overrides
 
@@ -623,14 +630,14 @@ def plan_card(segments, layout, project):
 def resolve_cadence(role, *, narration_hanzi=None, job=None, seg=None, brand=None):
     """Resolve (min_cps, max_cps, ideal_cps, tier) for poem or narration from brand-tokens.json.
 
-    Poetic recitation (`role == 'poem'`) always keeps its slow ceremonial cadence.
+    The credit and poem use the same recitation register.
     Appreciation narration (`role == 'narration'`) uses the standard [3.15, 3.50] (ideal 3.30) window
     for concise scripts and automatically steps up cleanly for longer commentary via
     `narration_dsp.long_narration_tiers`, or honors explicit job/segment overrides capped at `max_explicit_cps`.
     """
     tokens = brand if isinstance(brand, dict) else BRAND
     audio = tokens.get("audio_cctv1_locked") or {}
-    if role == "poem":
+    if role in RECITATION_ROLES:
         dsp = audio.get("poem_dsp") or {}
         lo, hi = dsp.get("target_cps", [1.45, 1.95])
         ideal = float(dsp.get("ideal_cps", (float(lo) + float(hi)) / 2.0))

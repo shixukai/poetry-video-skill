@@ -1,19 +1,19 @@
 {
   "schema_version": "2.4.2",
-  "opening_structure": "full_poem_first_then_appreciation",
+  "opening_structure": "title_and_author_then_full_text",
   "editions": {
     "required_editions": ["appreciation", "recitation"],
     "appreciation": {
       "label_zh": "赏析版",
       "master_suffix": "_赏析版_master.mp4",
-      "voice_roles": ["poem", "narration"],
-      "structure": "3.5s breathing intro -> uninterrupted full-poem recitation -> warm storytelling appreciation with pinned verse -> 5.5-7.5s full-poem finale"
+      "voice_roles": ["credit", "poem", "narration"],
+      "structure": "Soft title and author -> uninterrupted full text -> warm storytelling appreciation with pinned verse -> 5.5-7.5s full-poem finale"
     },
     "recitation": {
       "label_zh": "朗诵版",
       "master_suffix": "_朗诵版_master.mp4",
-      "voice_roles": ["poem"],
-      "structure": "3.5s breathing intro -> pure uninterrupted full-poem recitation across iconic zero-loop shots with blooming vertical calligraphy (no narration, no pinned-verse rail) -> 5.5-7.5s full-poem finale",
+      "voice_roles": ["credit", "poem"],
+      "structure": "Soft title and author -> uninterrupted full text across zero-loop shots with vertical calligraphy (no commentary or pinned-verse rail) -> 5.5-7.5s full-poem finale",
       "inter_beat_gap_s": [1.2, 1.9],
       "reuse_episode_clips": true
     }
@@ -300,7 +300,7 @@
     "calligraphy_shots": "integrated organically over living luminous sky/clouds with soft backlit halo, ZERO opaque rectangle",
     "eerie_or_horror_imagery_banned": true,
     "blank_white_paper_props_banned": true,
-    "opening_breathing_lead_in_s": 3.50,
+    "opening_breathing_lead_in_s": 0.0,
     "pinned_verse_during_appreciation": true,
     "seamless_causal_bridge_required": true,
     "full_poem_closing_showcase_required": true,
@@ -409,6 +409,7 @@
       "stereo_hall_reverb": { "wet": 0.20, "rt60_s": 1.55, "predelay_ms": 28.0 },
       "target_lufs": -18.5
     },
+    "credit_gain_db": -2.0,
     "narration_dsp": {
       "target_cps": [3.15, 3.50],
       "ideal_cps": 3.30,

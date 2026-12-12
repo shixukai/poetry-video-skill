@@ -35,14 +35,17 @@ from pathlib import Path
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_ROOT.parent / "shared" / "scripts"))
-from appreciation import check_production_appreciation, edition_segments
+from appreciation import (check_approved_opening, check_opening, check_production_appreciation,
+                          edition_segments, script_by_beat)
 from episode_standards import (
     MASTER_SIZE,
+    RECITATION_ROLES,
     find_preprocess_handoff,
     hash_file,
     plan_card,
     resolve_preprocess_shot_sources,
     verify_preprocess_frames,
+    voice_offset_s,
 )
 from finale_reference import inspect_reference, require_master
 from finale_template import check_handoff_finale, finale_css, finale_markup
@@ -457,7 +460,7 @@ def write_hyperframes_project(
             shutil.copy2(f, proj_dir / "assets" / "fonts" / f.name)
     shutil.copy2(GSAP_SRC, proj_dir / "assets" / "vendor" / "gsap.min.js")
 
-    voice_offset = float(manifest.get("voice_offset_s", 3.50))
+    voice_offset = voice_offset_s(manifest)
     voice_dur = float(manifest["voice_dur_s"])
     opening_veil_opacity = float(manifest.get("opening_veil_opacity", 0.65))
     if not 0.0 <= opening_veil_opacity <= 1.0:
@@ -612,8 +615,11 @@ def write_hyperframes_project(
         b_idx = int(ov["beat"]) - 1
         b_st, b_en = beat_ranges[b_idx]
         pin_only = bool(ov.get("pin_only", False))
-        # Find exact poem segment timestamps inside this beat
-        p_segs = [s for s in voice_segs if int(s["beat"]) == int(ov["beat"]) and s["role"] == "poem"]
+        # Credit and the first full-text line share a beat, with separate reveal times.
+        spoken = [s for s in voice_segs if int(s["beat"]) == int(ov["beat"])]
+        p_segs = [s for s in spoken if s["role"] == "poem"]
+        credit = next((s for s in spoken if s["role"] == "credit"), None)
+        credit_start = voice_offset + credit["start"] if credit else None
         v_st = (voice_offset + p_segs[0]["start"]) if p_segs else (b_st + 0.35)
         v_en = (voice_offset + p_segs[-1]["end"]) if p_segs else (b_en - 0.55)
         is_last_beat = (b_idx == len(beat_ranges) - 1)
@@ -669,6 +675,7 @@ def write_hyperframes_project(
         overlays_cfg.append({
             **ov, "title_columns": parts, "secondary_sizes": [column_title_px("opening_secondary", part) for part in parts], "seal": seal, "seal_style": seal_style,
             "pin_only": pin_only,
+            "credit_start": credit_start,
             "panel_in": round(max(0.0, b_st + (0.0 if b_idx == 0 else 0.15)), 3),
             "panel_out": round(p_out, 3),
             "voice_start": round(v_st, 3),
@@ -874,8 +881,8 @@ def write_hyperframes_project(
         p.appendChild(origGroup);
 
         // Animate panel in right as text/rule begins revealing (never flash an empty backdrop on frame 0 or pre-voice)
-        const isHeroOpen = (ov.panel_in <= 0.05 && titleChs.length > 0 && ov.voice_start >= 2.2);
-        const tBase = isHeroOpen ? 0.90 : (ov.panel_in + 0.16);
+        const isHeroOpen = (ov.credit_start === null && ov.panel_in <= 0.05 && titleChs.length > 0 && ov.voice_start >= 2.2);
+        const tBase = ov.credit_start ?? (isHeroOpen ? 0.90 : (ov.panel_in + 0.16));
         const tStep = isHeroOpen ? 0.24 : 0.16;
         const firstTextT = titleChs.length > 0 ? tBase : ov.voice_start;
         const panelInT = isHeroOpen ? 0.70 : Math.max(ov.panel_in, firstTextT - 0.18);
@@ -1073,7 +1080,7 @@ def write_hyperframes_project(
     # --- 4. compositions/captions.html ---
     cues = []
     for seg in voice_segs:
-        cues.extend(split_clean_captions(seg["text"], voice_offset + seg["start"], voice_offset + seg["end"], seg["role"] == "poem"))
+        cues.extend(split_clean_captions(seg["text"], voice_offset + seg["start"], voice_offset + seg["end"], seg["role"] in RECITATION_ROLES))
 
     scrim_end = round(min(finale_start - 0.15, cues[-1]["end"] + 0.25), 3) if cues else finale_start
     captions_html = f"""<template>
@@ -1136,8 +1143,12 @@ def main() -> int:
     manifest_dir = args.manifest.resolve().parent
     if "appreciation_review" in manifest or any(seg["role"] == "narration" for seg in plan_segs):
         check_production_appreciation(plan_segs, manifest, manifest_dir)
-        if [(s["role"], s["text"].strip()) for s in voice_segs] != [(s["role"], s["text"].strip()) for s in plan_segs]:
-            raise ValueError("The synthesized voice summary differs from the appreciation voice plan. Regenerate the audio.")
+    else:
+        script_by_beat(plan_segs, "recitation")
+        check_opening(plan_segs, manifest)
+        check_approved_opening(manifest, manifest_dir, "recitation")
+    if [(s["role"], s["text"].strip()) for s in voice_segs] != [(s["role"], s["text"].strip()) for s in plan_segs]:
+        raise ValueError("The synthesized voice summary differs from the voice plan. Regenerate the audio.")
     finale = plan_card(plan_segs, manifest.get("full_poem_finale"), manifest)
     assessment = check_handoff_finale(manifest, manifest_dir, finale, FONTS_SRC)
     handoff_receipt = find_preprocess_handoff(manifest, manifest_dir)
@@ -1173,11 +1184,10 @@ def main() -> int:
     if assessment.get("reference") is not None and "evidence" not in assessment and not args.plan_clips:
         assessment["evidence"] = inspect_reference(assessment["reference"], manifest_dir, FONTS_SRC)
     manifest["full_poem_finale"] = finale
-    assert len(voice_segs) == len(plan_segs), "voice_summary segment count mismatch with voice_plan"
     for vs, ps in zip(voice_segs, plan_segs):
         vs["beat"] = int(ps["beat"])
 
-    voice_offset = float(manifest.get("voice_offset_s", 3.50))
+    voice_offset = voice_offset_s(manifest)
     manifest["voice_dur_s"] = float(voice_rec["duration_s"])
     n_beats = max(int(s["beat"]) for s in voice_segs)
     shots = manifest["shots"]

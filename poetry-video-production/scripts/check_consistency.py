@@ -39,7 +39,7 @@ SHARED_ROOT = SKILL_ROOT.parent / "shared"
 TOKENS_PATH = SHARED_ROOT / "config" / "brand-tokens.json"
 
 sys.path.insert(0, str(SHARED_ROOT / "scripts"))
-from appreciation import check_production_appreciation, edition_segments
+from appreciation import appreciation_timing, checked_production_script, edition_segments
 from episode_standards import (BANNED_SCRIPT_GROUPS as BANNED_GROUPS, check_cover_copy, confirmed_cover_hashes,
                                is_os_metadata, screen_script_text, validate_production_frame,
                                verify_preprocess_frames)
@@ -75,12 +75,15 @@ def cmd_appreciation(args: argparse.Namespace) -> int:
     try:
         manifest = json.loads(args.manifest.read_text(encoding="utf-8-sig"))
         plan = json.loads(args.voice_plan.read_text(encoding="utf-8-sig"))
-        discussed = check_production_appreciation(edition_segments(plan), manifest, args.manifest.resolve().parent)
+        discussed, review = checked_production_script(edition_segments(plan), manifest, args.manifest.resolve().parent,
+                                                      require_focus=args.require_focus)
+        report = {"matched_passages": sum(map(len, discussed.values()))}
+        if "focus" in review:
+            report["appreciation_timing"] = appreciation_timing(plan["jobs"][0], manifest, review["focus"])
     except (OSError, KeyError, TypeError, ValueError) as exc:
         print(json.dumps({"status": "failed", "detail": str(exc)}, ensure_ascii=False))
         return 1
-    print(json.dumps({"status": "passed", "matched_passages": sum(map(len, discussed.values()))},
-                     ensure_ascii=False))
+    print(json.dumps({"status": "passed", **report}, ensure_ascii=False))
     return 0
 
 
@@ -1182,7 +1185,7 @@ def cmd_style_prompt(args: argparse.Namespace) -> int:
 def cmd_continuity_lint(args: argparse.Namespace) -> int:
     c = _cont()
     spec_path = Path(args.spec)
-    spec, bible, bible_path = c.load_spec_and_bible(spec_path, args.bible)
+    spec, bible, bible_path = c.load_checked_spec(spec_path, args.bible)
     report = c.lint(spec, bible, bible_path=bible_path, spec_path=spec_path, check_files=args.check_files)
     report["spec"] = str(args.spec)
     report["bible"] = str(bible_path) if bible_path else None
@@ -1194,7 +1197,7 @@ def cmd_continuity_sheet(args: argparse.Namespace) -> int:
     """Keyframe continuity board: one block per scene (master first), per recurring object (object sheet first)
     and per character (character sheet first), so drift between shots is visible side by side before I2V."""
     c = _cont()
-    spec, bible, bible_path = c.load_spec_and_bible(args.spec, args.bible)
+    spec, bible, bible_path = c.load_checked_spec(args.spec, args.bible)
     if bible is None:
         print(json.dumps({"status": "error", "message": "spec has no continuity_bible"}, ensure_ascii=False))
         return 2
@@ -1469,6 +1472,7 @@ def main() -> int:
     p_app = sub.add_parser("appreciation", help="Check the full appreciation script before drawing or recording")
     p_app.add_argument("voice_plan", type=Path)
     p_app.add_argument("--manifest", type=Path, required=True, help="Appreciation edit manifest")
+    p_app.add_argument("--require-focus", action="store_true", help="Require the editorial focus for a new script")
     p_app.set_defaults(func=cmd_appreciation)
 
     p_poly = sub.add_parser("polyphone", help="Audit & apply IndexTTS-2.5 <字|PINYIN> polyphone annotations")

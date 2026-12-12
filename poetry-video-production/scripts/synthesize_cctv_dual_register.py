@@ -2,7 +2,7 @@
 """CCTV-grade dual-register & dual-soundstage classical Chinese poetry voice synthesizer.
 
 Implements authentic broadcast separation between:
-  - `role == "poem"` (verse recitation): chest-resonant EQ, slower poetic cadence,
+  - `credit` and `poem` share the reciter's anchor, chest EQ, slower poetic cadence,
     and wide warm stereo hall reverb (28ms pre-delay, 1.55s silky damped decay) for immersive poetic space.
   - `role == "narration"` (literary commentary): intimate close-mic center soundstage (6% small-room air, no hall),
     clean intelligibility EQ, restrained natural storytelling cadence.
@@ -33,7 +33,7 @@ import soundfile as sf
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
-from episode_standards import resolve_cadence
+from episode_standards import BRAND, RECITATION_ROLES, resolve_cadence
 from music_ducking import render_ducked_music
 
 if TYPE_CHECKING:
@@ -114,7 +114,7 @@ def cadence_window(
     seg: dict | None = None,
 ) -> tuple[float, float, float]:
     """Return (min, max, target) chars/sec for a role from brand-tokens.json, adapting narration pace for long scripts."""
-    key = "poem" if role == "poem" else "narration"
+    key = "poem" if role in RECITATION_ROLES else "narration"
     try:
         brand = json.loads(TOKENS_PATH.read_text(encoding="utf-8"))
         cfg = resolve_cadence(key, narration_hanzi=narration_hanzi, job=job, seg=seg, brand=brand)
@@ -196,7 +196,7 @@ def process_segment_dsp(in_wav: Path, out_stereo_48k: Path, role: str) -> float:
     ff = str(FFMPEG) if FFMPEG.is_file() else "ffmpeg"
     tmp_mono = in_wav.with_name(in_wav.stem + "_eq48.wav")
 
-    if role == "poem":
+    if role in RECITATION_ROLES:
         # Chest resonance (+2.6dB @ 145Hz), smooth upper warmth, gentle dynamics, normalize segment to -18.5 LUFS
         af = (
             "highpass=f=60,"
@@ -224,8 +224,11 @@ def process_segment_dsp(in_wav: Path, out_stereo_48k: Path, role: str) -> float:
     mono, sr = sf.read(str(tmp_mono), dtype="float32")
     speech_dur = len(mono) / float(sr)
 
-    if role == "poem":
+    if role in RECITATION_ROLES:
         stereo = apply_warm_stereo_hall(mono, sr=sr, wet=0.20, rt60=1.55, predelay_ms=28.0)
+        if role == "credit":
+            # Apply after normalization so the title and name sit below the reading.
+            stereo *= 10 ** (BRAND["audio_cctv1_locked"]["credit_gain_db"] / 20.0)
     else:
         # Subtle 6% intimate warm studio-room presence (zero harsh clinical dryness, zero hall echo)
         stereo = apply_warm_stereo_hall(mono, sr=sr, wet=0.06, rt60=0.42, predelay_ms=12.0)
@@ -284,7 +287,7 @@ def assemble_overlapping_stereo(
     if bgm_wav and out_mix_wav and bgm_wav.is_file():
         ff = str(FFMPEG) if FFMPEG.is_file() else "ffmpeg"
         out_mix_wav.parent.mkdir(parents=True, exist_ok=True)
-        preview_voice_offset = 0.5
+        preview_voice_offset = 0.0
         fade_out_st = max(0.5, total_dur - 2.2)
         with tempfile.TemporaryDirectory(dir=out_mix_wav.parent) as temp:
             bed = Path(temp) / "bgm_ducked.wav"
@@ -388,7 +391,11 @@ def run_plan(plan_path: Path) -> None:
             td_p = seg_dir_opt if seg_dir_opt else Path(td)
             rendered_parts = []
             for idx, seg in enumerate(job["segments"]):
-                role = seg["role"]  # "poem" or "narration"
+                # Retain the editorial role in summaries and captions, but clone one reciter.
+                part = seg["role"]
+                if part not in (*RECITATION_ROLES, "narration"):
+                    raise ValueError(f"Unknown voice role {part!r}")
+                role = "poem" if part in RECITATION_ROLES else "narration"
                 txt = seg["text"]
                 tts_txt = seg.get("tts_text", txt)
                 inst = seg.get("instruct", "")
@@ -503,13 +510,13 @@ def run_plan(plan_path: Path) -> None:
                 raw_p = td_p / f"raw_{idx:02d}.wav"
                 dsp_p = td_p / f"dsp_{idx:02d}.wav"
                 sf.write(str(raw_p), arr, sr, subtype="PCM_16")
-                speech_dur = process_segment_dsp(raw_p, dsp_p, role=role)
+                speech_dur = process_segment_dsp(raw_p, dsp_p, role=part)
                 cps = n_hz / speech_dur if speech_dur > 0 else 0.0
                 if role == "narration" and not min_cps <= cps <= max_cps:
                     raise ValueError(f"Narration segment {idx + 1} measured {cps:.3f} chars/s after processing "
                                      f"(expected {min_cps:.2f}–{max_cps:.2f}). Check the take for: {txt}")
-                print(f"  [{idx+1}/{len(job['segments'])}] ({role:9s}) {speech_dur:.2f}s ({cps:.2f} Hanzi/s) | {txt}", flush=True)
-                rendered_parts.append((dsp_p, speech_dur, float(seg.get("gap_after", 0.55)), role, txt))
+                print(f"  [{idx+1}/{len(job['segments'])}] ({part:9s}) {speech_dur:.2f}s ({cps:.2f} Hanzi/s) | {txt}", flush=True)
+                rendered_parts.append((dsp_p, speech_dur, float(seg.get("gap_after", 0.55)), part, txt))
 
             total_dur, seg_records = assemble_overlapping_stereo(
                 rendered_parts, out_voice, bgm_wav, out_mix, bgm_volume=plan.get("bgm_volume"),

@@ -1,4 +1,6 @@
 {
+  "scene_context_required": true,
+  "scene_context_voice_plan": "script/recitation.json",
   "_notes": [
     "Input for poetry-video-production/scripts/gen_qwen21_keyframes.py --spec. List shots in PLAY ORDER (continuity states are checked in this order).",
     "Write model prompts and continuity directions in English by default. Use Chinese for storyboard text that appears in the creator's 分镜说明.md.",
@@ -9,6 +11,7 @@
     "Continuity shots: scene (bible scene id), use_char, optional characters/char_state/scene_state, items (bible item ids visible in frame), framing, action (what happens - never re-describe locked objects), seed. The script composes the prompt and attaches style anchor + character sheet + approved scene master + object sheet.",
     "derive=true (coverage of the same set): the approved scene master becomes image_1 and is re-framed - strongest background/set lock. ref_shots: extra approved keyframes to match (e.g. reverse angle).",
     "Use a reference_only wide master to lock the geography for recurring empty inserts. Begin each edit with a separate played opening shot that hooks viewers inside 0-2 s via visual awe, narrative suspense, or both (art-bible.md#opening-shot): declare opening_hook_type (visual_awe | suspense | both), Chinese storyboard.opening_hook, and an immediate visible storyboard.action. Use empty views as extra references on landscape inserts.",
+    "Choose the focal commentary shot after reading the narration. Put its key in appreciation_review.focus.keyframe in the appreciation edit. Match its text_cue and visible change to that beat (shared/references/appreciation-script.md).",
     "Optional entry_state and exit_state map stable fact keys to short visible English phrases. Track only the hand, object position, gaze or pose that matters across a cut, and give each shot a clear observable physical/emotional delta between entry and exit so I2V does not collapse into a breathing still. Copy the same phrase while a fact holds. entry_state supplies the keyframe's opening pose, and I2V also receives exit_state. An omitted fact stays on the scene ledger across inserts. Use a separate scene for a memory.",
     "Camera choreography & performance fields per playable shot: camera_move (slow_dolly_in | pull_back_reveal | lateral_track | pan_sweep | arc_orbit | follow_track | crane_rise | crane_descend | tilt_follow | rack_focus | locked_still; keep locked_still <= 50% of playable non-finale shots; see shared/references/camera-recipes.md), acting_span on occupied shots (wide_pose | subtle_micro | locomotion | deliberate_hold; see shared/references/acting-and-blocking.md — on wide_pose shots, keep camera/set perspective and grounded foot placement locked across first.png and last.png so LTX-2.3 devotes 100% of its motion budget to bold spine/limb/sleeve acting), endpoint_delta_type (same_frame_acting | camera_progression | deliberate_hold), and Chinese creator notes storyboard.blocking (机位角度、桌案/栏杆斜置与人物重心/姿态线设计，拒绝平拍正面坐姿与定妆站桩), storyboard.camera (运镜方式与情绪动机) and storyboard.acting_arc (蓄势起势 -> 重心转移/顿挫 -> 落态的可见身体物理动作，勿写抽象情绪词).",
     "continuity_break: give the reason for a change of char_state or scene_state. For a deliberate ellipsis in an action, also list the affected fact keys in reset_facts, e.g. [\"cup_pose\"]. A change of weather alone preserves the last known pose.",
@@ -108,6 +111,34 @@
       "entry_state": {"poet_gaze": "the poet looks toward the far ridge"},
       "action": "<the next physical action in this framing>",
       "seed": 108204
+    },
+    {
+      "key": "kf05_<scene>_valley",
+      "scene": "s1_<set>",
+      "scene_state": "<state_id e.g. clearing>",
+      "use_char": false,
+      "derive": true,
+      "framing": "the valley below the ridge in the direction of the poet's gaze",
+      "camera_move": "tilt_follow",
+      "endpoint_delta_type": "camera_progression",
+      "action": "<follow a detail from the first commentary passage into the valley>",
+      "seed": 108205
+    },
+    {
+      "key": "kf06_<scene>_turn",
+      "scene": "s1_<set>",
+      "scene_state": "<state_id e.g. clearing>",
+      "use_char": false,
+      "derive": true,
+      "framing": "view across the valley to the ridge below the open sky",
+      "camera_move": "pull_back_reveal",
+      "endpoint_delta_type": "camera_progression",
+      "action": "<reveal the detail discussed in the second passage before the finale>",
+      "storyboard": {
+        "text_cue": "<verbatim words from the focal narration beat>",
+        "visual_evidence": "<Chinese description of the change the viewer sees on those words>"
+      },
+      "seed": 108206
     },
     {
       "key": "kf_finale_horizon",

@@ -733,7 +733,7 @@ def cover_inputs(episode):
         if source.is_relative_to(episode / "frames"):
             if shot_cast is None:
                 project = read_json(episode / "preprocess.json")
-                shots, bible, _ = continuity.load_spec_and_bible(episode / project["keyframes_spec"])
+                shots, bible, _ = continuity.load_checked_spec(episode / project["keyframes_spec"], episode=episode)
                 shot_cast = {shot["key"]: continuity.shot_characters(shot, bible) for shot in shots["shots"]}
             parts = source.relative_to(episode / "frames").parts
             require(len(parts) == 2 and person in shot_cast.get(parts[0], ()),

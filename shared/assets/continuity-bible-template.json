@@ -1,5 +1,6 @@
 {
   "_notes": [
+    "Before designing any set, add scene_context from shared/references/scene-context.md. Verify it against the original recitation, then bind each setting to the exact visible phrase in its scene lock or spatial_map.",
     "Episode continuity bible for gen_qwen21_keyframes.py / gen_ltx2_i2v.py / check_consistency.py continuity-*. Lives in the EPISODE workspace, never in the skill. Guide: shared/references/continuity-bible.md.",
     "Write every lock ONCE, in English, as concrete visible facts: shape, material, color, size, wear marks, and which hand/side. Each lock is pasted verbatim into every shot that shows it, so never re-describe these things in a shot's action text.",
     "Locks also go into LTX I2V prompts: no 'text/calligraphy/title/seal/margin/camera/tripod/watermark' and no negations ('no X', 'without X').",
@@ -9,7 +10,7 @@
     "When the creator specifies the SAME person in an earlier work, set characters.<id>.identity_reference with source_episode, source_shots and local images. Optional carry_over and shift describe recognizable features and episode-specific changes. For aesthetic borrowing, describe the relevant qualities in design_note, lock or states. See Returning characters in shared/references/continuity-bible.md.",
     "For a character with age-related graying, put the base color, location and density of the gray into the active appearance state. See Natural graying in shared/references/art-bible.md for the early-gray prompt and visual check.",
     "Character states: default plus named variants; a state change between shots must carry continuity_break in the keyframe spec. removes/adds name item ids.",
-    "Scenes: one per physical set. master = the shot key of the approved wide establishing frame; every other shot of the scene references it. states override time_of_day/weather/light/palette and also need continuity_break.",
+    "Scenes: one per distinct physical zone/set (split distant zones such as village-bridge fork vs open post road vs mountain pass into separate scenes with linked master_image files so one eye-level master is never stretched across unrelated terrain or extreme aerial angles). Declare spatial_map (exact fixed landmark counts, L/C/R + near/far placement, and continuous entry-to-exit waterway/road flow) on multi-shot sets. master = the shot key of the approved wide establishing frame; every other shot of the scene references it. states override time_of_day/weather/light/palette and also need continuity_break.",
     "When the same set supplies several empty inserts, choose an unoccupied master. Describe landmarks and the physical source of light. Put character travel, gaze and changing prop positions in the relevant shot. Reuse an approved sheet for this poet at the depicted age; include a full-length rear view if back shots recur.",
     "item_sheet: one approved object turnaround sheet (all recurring props/vehicles on a neutral plate, generated from the style anchor). Paths are relative to this file. Keys starting with _ are ignored."
   ],
@@ -63,6 +64,7 @@
   "scenes": {
     "s1_<set>": {
       "lock": "<set geography: what is foreground / midground / background, landmark silhouettes, ground material, architecture, vegetation, water>",
+      "spatial_map": "<2D topology & fixed counts: e.g. left-bank solitary elm (1), continuous shallow creek entering upper-right and flowing unbroken beneath the single flat timber bridge (1) to exit lower-left, far-left stone-walled clay cottage compound (1), right-bank smooth ochre post road curving into distant slate-indigo mountains>",
       "time_of_day": "<e.g. late afternoon>",
       "weather": "<e.g. fine drizzle, low mist on the far ridges>",
       "light": "<e.g. soft overcast key light from screen-left, cool silver-jade ambient>",

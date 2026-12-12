@@ -1,20 +1,17 @@
 # Script Craft & CCTV-1 Dual-Register Voice Architecture
 
-## 1. Mandatory Dual Editions & Episode Structure
-Every episode MUST synthesize **two distinct voice tracks** using the latest `scripts/synthesize_cctv_dual_register.py` (with clause-level poetic breathing + formant-preserved `rubberband` cadence guard) and render **two corresponding 1080p videos**:
-1. **Recitation Edition (`朗诵版` — Pure Poetic Immersion):**
-   - **Voice (`role: poem` ONLY, ZERO narration):** Recite 100% of the complete original poem / ci cleanly across line-by-line or couplet-by-couplet poetic beats (`1.45–1.95 Hanzi/s`, target `1.72 Hanzi/s`), using clause-level breath pauses (`0.52–0.75 s`) and generous inter-beat musical breathing (`1.2–1.9 s`) so the Guqin/Xiao and stereo hall reverb linger naturally.
-   - **Structure:** `3.5 s` breathing title curtain-raiser → pure uninterrupted full-poem recitation with blooming vertical calligraphy over iconic zero-loop shots → `5.5–7.5 s` Full-Poem Closing Showcase Card (zero narration, zero `.pinned-verse` rail).
-2. **Appreciation Edition (`赏析版` — Full Poem First + Warm Human Storytelling):**
-   - **Opening music and picture (`0.0–3.5 s`).** Guqin or xiao and natural ambience accompany the [figure in the opening setting](../../shared/references/art-bible.md#opening-shot) from the first frame. The brush title, dynasty and author, and cinnabar seal settle into the space reserved for lettering. Start the first spoken verse at `voice_offset_s: 3.50` and size the opening clip with `build_episode_master.py --plan-clips`.
-   - **Act I — Uninterrupted Full-Poem Opening Recitation (starting at `3.5 s`):** Before ANY narration begins, the **Baritone (`role: poem`)** recites **100% of the complete original poem / ci from start to finish** across `2–4` consecutive zero-loop beats, with synced vertical calligraphy blooming gracefully over distinct cinema shots tracing the piece's visual arc.
-   - **Act II.** Allow a `1.3–1.6 s` Guqin breath after the last verse, then enter the narration. Use the [shared appreciation script and read-through](../../shared/references/appreciation-script.md) for the opening sentence, the interpretation of each passage and the return to the poem. During each discussion the upper-right `.pinned-verse` rail displays its exact source lines using `pin_only: true` in `verse_overlays`.
-- Recite every original character in order and display the complete poem on the closing card for `5.5–7.5 s`.
-- **Recitation-sync rule:** Any revision to a `role: poem` line, `tts_text`, clause pauses, `patch_wav`, or poem-beat structure must be applied to **both** `朗诵版` and `赏析版` voice plans and re-synthesized together (edits confined to `赏析版` Act II narration may stay single-edition).
+## 1. Shared spoken opening and full reading
+
+Synthesize two tracks with `scripts/synthesize_cctv_dual_register.py` using the [spoken title and author](../../shared/references/appreciation-script.md#spoken-opening) and [voice template](../../shared/assets/voice-plan-template.json). Keep the same credit, reciter, text, pauses, patches and shot timing in 朗诵版 and 赏析版 Act I.
+
+- **Opening.** Start speaking on frame zero. Read the title softly, pause briefly (try `0.38 s`), say the author and take one breath (try `1.05 s`) before the first line. Adjust the pauses by ear in both plans.
+- **Voice and timing.** The credit and poem share Register A. Choose a gentle, intelligible credit take. The mixer applies `audio_cctv1_locked.credit_gain_db` after normalization. Avoid a whispered name or an announcer delivery. The credit shares the first full-text beat, so title lettering starts on its voice and verse lettering waits for the first poem syllable. Time from the actual voice summary and check the first word, breathing, captions and music by ear.
+- **Full reading.** Record the complete original in order as `poem`. Keep `1.45–1.95 Hanzi/s` (target `1.72`), `0.52–0.75 s` internal clause breaths and `1.2–1.9 s` inter-beat gaps for the poem. Check each measured verse speed. Re-record outliers. The credit has its own pauses. Keep the entire reading uninterrupted.
+- **Ending.** 朗诵版 has no commentary or pinned verse. In 赏析版, leave `1.3–1.6 s` after the final verse, then start Register B with the approved narration. Pin each discussed passage via `pin_only: true`. End both editions with the complete original on the closing card for `5.5–7.5 s`. Rebuild both for opening or reading revisions. Edits confined to commentary can stay in 赏析版.
 
 ## 2. Locked CCTV-1 Dual-Register & Dual-Soundstage Voice
 - **NEVER use the same tone, cadence, or acoustics for poetic recitation and literary appreciation!**
-- **Register A — Poetic Recitation (`role: poem`):**
+- **Register A — Poetic Recitation (`credit`, `poem`):**
   - **Voice Anchor:** Frozen original synthetic deep warm baritone (`assets/voice-anchors/anchor_male_poem_cctv1_dry.wav`, sculpted via Apache-2.0 `Qwen3-TTS-1.7B-VoiceDesign`, locked across all episodes via `Qwen3-TTS-12Hz-1.7B-Base` `generate_voice_clone`).
   - **Cadence & Acting:** Unhurried, dignified, warm chest resonance (**`1.45–1.95 Hanzi/s`**, target **`1.72 Hanzi/s`**) — synthesized clause-by-clause with authentic **`0.52–0.75 s`** poetic breath pauses at `，`/`？`/`！` so hall reverb blooms organically between phrases, plus gentle formant-preserved `rubberband` cadence guard (`>= 0.84×`) if raw TTS takes run fast. ZERO rushed delivery or melodramatic stage shouting.
   - **Broadcast Soundstage:** Chest EQ (`+2.6 dB @ 145 Hz`), soft high-mid warmth (`-1.2 dB @ 2.9 kHz`), silky FFT-convolved **stereo studio hall reverb** (`28 ms` pre-delay, `1.55 s` RT60, `20%` wet) whose tail decays organically into the post-verse silence gap.
@@ -36,5 +33,5 @@ Every episode MUST synthesize **two distinct voice tracks** using the latest `sc
 
 ## 4. Polyphone & Clean Caption Hygiene
 - Always run `scripts/check_consistency.py polyphone <script.txt>` against `config/polyphone-glossary.json` before TTS. The annotated `<字|PINYIN>` output is for IndexTTS only; Qwen3-TTS receives clean text (use a segment's `tts_text` for homophone workarounds).
-- **Patch flow for a misread sentence:** render it with `scripts/synthesize_poetry_emo_voice.py` (IndexTTS-2.5, `spk_prompt` = the same dry anchor, job `"skip_polish": true`), set that file as the segment's `patch_wav` in the voice plan, and rerun `scripts/synthesize_cctv_dual_register.py` — the patch then receives the identical role DSP and timeline placement. When patching a `role: poem` segment, apply the identical `patch_wav` and re-synthesize **both** `朗诵版` and `赏析版` voice plans together.
+- **Patch flow for a misread sentence:** render it with `scripts/synthesize_poetry_emo_voice.py` (IndexTTS-2.5, `spk_prompt` = the same dry anchor, job `"skip_polish": true`), set that file as the segment's `patch_wav` in the voice plan, and rerun `scripts/synthesize_cctv_dual_register.py` — the patch then receives the identical role DSP and timeline placement. When patching the credit or a poem segment, apply the identical `patch_wav` and re-synthesize **both** `朗诵版` and `赏析版` voice plans together.
 - Screen captions and `.srt` files MUST contain 100% clean Hanzi (zero `<...|...>` tags).

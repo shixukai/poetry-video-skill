@@ -231,6 +231,77 @@ FACIAL_GEOMETRY_RE = re.compile(
     r"|\b(?:jawline|cheekbones?|brow[ -]?ridge|eyebrows?|brows?|round(?:ed)?[ -]?eyes?|open[ -]?round(?:ed)?[ -]?eyes?|almond[ -]?eyes?|aquiline|nose[ -]?bridge|clean[- ]shaven|goatee|mustache|moustache|beard|frost[- ]streaked)\b",
     re.IGNORECASE,
 )
+WATERWAY_RE = re.compile(
+    r"小溪|溪水|溪流|浅溪|河流|小河|长河|大江|江水|江面|河道|水道|沟渠|清泉|流泉|流水"
+    r"|\b(?:river|creek|stream|brook|canal|waterway|rivulet|estuary|tributary|riverbed)\b",
+    re.IGNORECASE,
+)
+WATERWAY_FLOW_RE = re.compile(
+    r"流向|流入|流出|穿[过越行]|流经|汇入|通向|贯通|连贯|从.{1,16}[向到至].{1,16}(?:流|出|延|伸)"
+    r"|自.{1,16}[向到至].{1,16}(?:流|出|延|伸)"
+    r"|\b(?:flows?|flowing|runs?|running|winds|winding|curves?|curving|enters?|entering|exits?|exiting"
+    r"|continues?|continuing|passes?|passing|stretches?|stretching|downstream|upstream"
+    r"|edge[- ]to[- ]edge|bank[- ]to[- ]bank|unbroken|continuous(?:ly)?)\b",
+    re.IGNORECASE,
+)
+BRIDGE_OR_WATER_RE = re.compile(
+    r"小桥|木桥|木板桥|石桥|拱桥|桥墩|小溪|溪水|溪流|浅溪|河流|小河|江水|河道|水道|流水"
+    r"|\b(?:bridge|footbridge|plank[- ]?bridge|river|creek|stream|brook|canal|waterway|rivulet)\b",
+    re.IGNORECASE,
+)
+SCENE_HYDROLOGY_CUE = (
+    "Physical geography and hydrology continuity: every river, creek or stream flows unbroken along a continuous "
+    "water channel from its upstream entry edge through the valley and exits cleanly past the opposite frame edge; "
+    "every bridge rests on grounded stone or timber piers spanning bank-to-bank directly over continuous flowing "
+    "water; every fixed landmark (trees, cottages, walls, road embankments and mountain skyline peaks) preserves "
+    "its exact relative left-right and near-far map placement and count."
+)
+
+
+def spatial_map_text(scene: dict) -> str:
+    """Flatten optional scene spatial_map (string or dict of topology clauses) into one clean string."""
+    raw = scene.get("spatial_map")
+    if isinstance(raw, str):
+        return raw.strip()
+    if isinstance(raw, dict):
+        parts = []
+        for k, v in raw.items():
+            if isinstance(v, str) and v.strip():
+                parts.append(f"{k}: {v.strip().rstrip('. ')}")
+            elif isinstance(v, list):
+                joined = ", ".join(str(x).strip() for x in v if str(x).strip())
+                if joined:
+                    parts.append(f"{k}: {joined}")
+        return "; ".join(parts)
+    return ""
+
+
+def scene_geography_block(shot: dict, bible: dict, *, extra_text: str = "") -> str:
+    """Authoritative set lock, spatial topology, active scene_state env, and hydrology cue for image jobs."""
+    sid = shot.get("scene")
+    scenes = bible.get("scenes") or {}
+    if not sid or sid not in scenes:
+        return ""
+    sc = scenes[sid]
+    state_id = shot.get("scene_state") or "default"
+    env = scene_env(bible, sid, state_id)
+    parts: list[str] = []
+    lock = str(sc.get("lock") or "").strip().rstrip(". ")
+    if lock:
+        parts.append(f"Set geography lock ({sid}): {lock}")
+    smap = spatial_map_text(sc).rstrip(". ")
+    if smap:
+        parts.append(f"Spatial map & fixed landmark topology: {smap}")
+    sdir = str(sc.get("screen_direction") or "").strip().rstrip(". ")
+    if sdir:
+        parts.append(f"Axis & environmental flow: {sdir}")
+    env_bits = [f"{k}={env[k].strip()}" for k in SCENE_STATE_FIELDS if str(env.get(k) or "").strip()]
+    if env_bits:
+        parts.append(f"Atmosphere & lighting ({state_id}): " + "; ".join(env_bits))
+    combined = " ".join([lock, smap, sdir, extra_text])
+    if BRIDGE_OR_WATER_RE.search(combined):
+        parts.append(SCENE_HYDROLOGY_CUE)
+    return ". ".join(p.rstrip(". ") for p in parts if p)
 
 
 def footwear_issues(where: str, positive_visual_text: str) -> list[str]:
@@ -355,6 +426,18 @@ def load_spec_and_bible(spec_path: str | Path, bible_override: str | Path | None
     return spec, load_json(bible_path), bible_path
 
 
+def load_checked_spec(spec_path, bible_override=None, *, episode=None):
+    """Check actual episode inputs before planning or generation, including --skip-lint."""
+    spec, bible, bible_path = load_spec_and_bible(spec_path, bible_override)
+    shared = str(Path(__file__).resolve().parents[2] / "shared" / "scripts")
+    if shared not in sys.path:
+        sys.path.insert(0, shared)
+    from scene_context import check_workspace
+
+    check_workspace(episode or Path(spec_path).parent, spec, bible)
+    return spec, bible, bible_path
+
+
 def bible_file(bible: dict, bible_path: Path | None, value: str | None) -> Path | None:
     """Resolve a path stored inside the bible (relative to the bible file)."""
     base = bible_path.parent if bible_path else Path(".")
@@ -453,6 +536,9 @@ def continuity_clause(shot: dict, bible: dict) -> str:
     setting = sc.get("lock", "").strip()
     env_txt = ", ".join(env[f].strip() for f in SCENE_ENV_FIELDS if env.get(f, "").strip())
     parts.append(f"setting: {setting}" + (f"; {env_txt}" if env_txt else ""))
+    smap = spatial_map_text(sc)
+    if smap:
+        parts.append(f"spatial map: {smap}")
     if sc.get("screen_direction"):
         parts.append(f"screen direction: {sc['screen_direction'].strip()}")
     for cid in shot_characters(shot, bible):
@@ -900,6 +986,17 @@ def lint(
             issues += _lock_problems(f"scene {sid}.{f}", str(sc.get(f, "")))
         if sc.get("palette"):
             issues += _lock_problems(f"scene {sid}.palette", str(sc.get("palette", "")))
+        smap_txt = spatial_map_text(sc)
+        if smap_txt:
+            issues += _lock_problems(f"scene {sid}.spatial_map", smap_txt)
+        if WATERWAY_RE.search(sc.get("lock", "")):
+            flow_ctx = " ".join([str(sc.get("screen_direction") or ""), smap_txt])
+            if not WATERWAY_FLOW_RE.search(flow_ctx):
+                warnings.append(
+                    f"scene {sid}: set lock includes a waterway without a continuous entry-to-exit flow path in "
+                    "screen_direction or spatial_map; declare where water enters, how it passes beneath any "
+                    "bridge/landmark, and where it exits off-frame so streams never dead-end under trees or vanish mid-field"
+                )
         for st_id, st in (sc.get("states") or {}).items():
             for f, v in st.items():
                 issues += _lock_problems(f"scene {sid} state {st_id}.{f}", str(v))
@@ -1036,9 +1133,10 @@ def lint(
                     f"multi-person suppression so crew/passengers are not erased"
                 )
         for rk in s.get("ref_shots", []):
-            if rk not in shot_by_key:
+            base_rk = str(rk).split("/", 1)[0]
+            if base_rk not in shot_by_key:
                 issues.append(f"{k}: ref_shots '{rk}' is not a shot key")
-            elif not s.get("use_char") and shot_by_key[rk].get("use_char"):
+            elif not s.get("use_char") and shot_by_key[base_rk].get("use_char"):
                 warnings.append(f"{k}: scenic shot references occupied view {rk}; check for a stray figure")
         if s.get("derive") and not scenes[sid].get("master"):
             issues.append(f"{k}: derive=true needs a master for scene {sid}")
@@ -1053,6 +1151,24 @@ def lint(
         if shot_by_key.get(m, {}).get("use_char") and any(not shot_by_key.get(k, {}).get("use_char") for k in ks):
             warnings.append(f"scene {sid}: scenic coverage references a master with a character. Consider an "
                             "approved empty wide of this set as master to keep landscape inserts unoccupied.")
+        active_shots = [
+            k for k in ks
+            if not shot_by_key.get(k, {}).get("reference_only")
+            and not shot_by_key.get(k, {}).get("background_plates")
+        ]
+        if len(active_shots) >= 5 and not spatial_map_text(scenes[sid]):
+            warnings.append(
+                f"scene {sid}: {len(active_shots)} active shots share this set without a spatial_map; "
+                "add spatial_map (exact fixed landmark counts, left/center/right and near/far placement, "
+                "and continuous waterway/road entry-to-exit path) so coverage angles stay topologically locked"
+            )
+        if len(active_shots) >= 8:
+            warnings.append(
+                f"scene {sid}: {len(active_shots)} active shots depend on a single scene master; split distinct "
+                "physical zones (e.g. bridge/village fork vs open road vs mountain pass, or eye-level vs high aerial "
+                "vista) into separate scenes with linked master_image files so distant angles never hallucinate "
+                "displaced landmarks, changed house counts, or severed waterways"
+            )
     for sid in scenes:
         if sid not in per_scene:
             warnings.append(f"scene {sid} is defined but unused")

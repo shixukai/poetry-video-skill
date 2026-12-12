@@ -5,13 +5,15 @@
     "When importing a verified storyboard, set preprocess_handoff to its qa/preprocess/handoff.json and preprocess_frames_dir to the local staged 1920x1080 PNG folder so build_episode_master.py re-verifies shot order, native canvas, frame bytes (no thumbnails), poem text and closing typography before building.",
     "delivery_slug: the shared episode name <author>_<poem_title>[_<subtitle>] (poem_index.episode_slug), identical to the preprocessing package folder.",
     "shots: unique clip files in play order; group by beat, optional weight splits a long beat; exactly one span=finale shot for the closing full-poem card.",
-    "voice_offset_s (keep 3.50) and finale_hold_s (keep within 5.5-7.5, default 6.80) are not range-checked by the builder; finale_start is computed automatically as last speech end + 0.55 s.",
+    "Set work_form to poem, ci or prose in both editions. Use opening_quote null and voice_offset_s 0. Follow shared/references/appreciation-script.md#spoken-opening.",
+    "Beat 1 pairs the spoken title and author with the first lines of text. Two unweighted shots for these two segments split in the pause after the name. Include just one beat 1 overlay.",
+    "Keep finale_hold_s within 5.5-7.5 (default 6.80). The builder sets finale_start to last speech end + 0.55 s.",
     "ambience: rain | midnight_river | frontier_wind | null; ambience_fade_out_beat fades it out at that beat.",
     "bgm_volume sets the music level under speech. The builder raises it automatically in each edition's pauses. A value of zero mutes the music throughout.",
     "verse_overlays: opening recitation beats show calligraphy panels (set dark_theme=true on nocturnal scenes); appreciation beats use pin_only=true for the pinned-verse rail.",
     "Long-text recitation side-translation (poems/prose >= 80 Hanzi or >= 4 poem beats, in both 朗诵版 and 赏析版 Act I): add optional `translation` (list of 18-26 Hanzi semantic clauses synced to the beat's poem voice segments, or `{text, seg_index}` objects) on non-pin_only recitation overlays. Default `translation_layout` is `side_horizontal` (32 px LXGW WenKai Medium, 408 px measure, automatic 2-clause rolling window above 60 chars); set `translation_layout: \"side_vertical\"` (28 px vertical) only on tight-margin shots. Omit on pin_only appreciation overlays and full_poem_finale.",
-    "For the appreciation edition, add appreciation_review from shared/references/appreciation-script.md after reading the complete voice plan aloud. Copy the approved appreciation edit list when importing storyboard frames.",
-    "full_poem_finale.columns: every original line, right-to-left; dark_theme=true for night poems.",
+    "In the appreciation edit only, start appreciation_review.focus before drafting per shared/references/appreciation-script.md. Complete opening and passages after reading aloud. Add focus.keyframe at storyboarding. Copy the approved review on import.",
+    "full_poem_finale.columns contains the original work in order, right to left. Count only poem segments. Set dark_theme=true for night poems.",
     "For a requested match to a specific film, set top-level finale_reference with its file, sha256, at_s and card, or inherit it from the approved handoff. Use --match-finale with its on-screen title. See the named-master comparison in shared/references/episode-standards.md.",
     "fps: 30 (default for Colab LTX-2.3) or 24 (native for Google Flow omni-1.2 episodes, optionally finished on Colab with --fps 24; set identically in both edition manifests). Clips must match the manifest fps and cover their span: run build_episode_master.py --manifest <m> --plan-clips after voice synthesis and use each shot's ltx_length or gflow_duration_s (cap at <= 10 s when passing --end-frame to Flow).",
     "Per-shot optional keys: stabilize = off (default) | tripod | smooth (smoothing/zoom apply only to smooth/tripod); trim_end; allow_camera_shake = true only on intentional dynamic tracking shots. Optional top-level opening_veil_opacity (default 0.65) tunes the opening fade if it hides the subject.",
@@ -36,7 +38,9 @@
   "bgm_wav": "<episode_dir>/audio/bgm.wav",
   "out_raw_mp4": "<episode_dir>/renders/<episode_slug>_<赏析版|朗诵版>_raw.mp4",
   "out_master_mp4": "<episode_dir>/renders/<episode_slug>_<赏析版|朗诵版>_master.mp4",
-  "voice_offset_s": 3.50,
+  "work_form": "poem",
+  "opening_quote": null,
+  "voice_offset_s": 0.0,
   "finale_hold_s": 6.80,
   "xfade_d": 0.80,
   "allow_fps_conversion": false,
@@ -47,39 +51,45 @@
   "shots": [
     {
       "beat": 1,
-      "file": "shot_01_opening.mp4",
+      "file": "shot_01_title.mp4",
       "scene": "s1_<set>",
       "keyframe": "kf01_<scene>_opening",
-      "seam_rgb": [224, 228, 224]
+      "cut_reason": "<Chinese visual or sound connection from the spoken title and author to the first line>"
     },
     {
-      "beat": 2,
+      "beat": 1,
       "file": "shot_02_poem_arc.mp4",
       "scene": "s1_<set>",
       "keyframe": "kf02_<scene>_medium",
       "seam_rgb": [224, 228, 224]
     },
     {
-      "beat": 3,
-      "file": "shot_03_appreciation_a.mp4",
+      "beat": 2,
+      "file": "shot_03_poem_second.mp4",
       "scene": "s1_<set>",
-      "keyframe": "kf03_<scene>_clearing",
-      "weight": 1.0,
-      "seam_rgb": [224, 228, 224]
+      "keyframe": "kf03_<scene>_clearing"
     },
     {
       "beat": 3,
-      "file": "shot_04_appreciation_b.mp4",
+      "file": "shot_04_appreciation_a.mp4",
       "scene": "s1_<set>",
       "keyframe": "kf04_<scene>_detail",
       "weight": 1.0,
       "seam_rgb": [224, 228, 224]
     },
     {
-      "beat": 4,
-      "file": "shot_05_appreciation_turn.mp4",
+      "beat": 3,
+      "file": "shot_05_appreciation_b.mp4",
       "scene": "s1_<set>",
-      "keyframe": "kf05_<scene>_turn"
+      "keyframe": "kf05_<scene>_valley",
+      "weight": 1.0,
+      "seam_rgb": [224, 228, 224]
+    },
+    {
+      "beat": 4,
+      "file": "shot_06_appreciation_turn.mp4",
+      "scene": "s1_<set>",
+      "keyframe": "kf06_<scene>_turn"
     },
     {
       "span": "finale",

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from html import escape
+from itertools import groupby
 from pathlib import Path
 from shutil import copyfileobj
 from string import Template
@@ -11,11 +12,13 @@ from urllib.parse import quote, urlsplit
 import continuity
 from episode_standards import COVER_LAYOUTS, FRAME_SIDES, cover_filename, frame_file, hash_file
 from finale_card import plate_path
+from scene_context import creator_notes
 from preprocess import QA_DIR, read_json, scene_master_file, write_text
 from storyboard import (
     EDITION_NAMES,
     GENERATED_MARK,
     ROLE_NAMES,
+    appreciation_notes,
     generated_path,
     shot_acting_arc,
     shot_blocking_note,
@@ -124,6 +127,8 @@ def shot_html(images, bible, shot, row, position):
     key = row["key"]
     notes = shot_notes(shot)
     title = notes.get("title") or key
+    if "focus" in row:
+        title = f"重点镜头 · {title}"
     scene = scene_label(bible, shot.get("scene"))
     pair = grid((images.figure(images.episode / frame_file(key, side), SIDES[side], alt=f"{title} · {SIDES[side]}")
                  for side in FRAME_SIDES), "pair")
@@ -149,9 +154,24 @@ def shot_html(images, bible, shot, row, position):
     if verse := row.get("discussed_verse"):
         passage.append(f'<p class="meta">赏析所据原句　{escape("　".join(verse))}</p>')
     opened = " open" if position == 1 else ""
-    return (f'<details class="shot"{opened}><summary><span class="ord">{position:02d}</span>'
+    anchor = ' id="focus-shot"' if "focus" in row else ""
+    return (f'<details class="shot"{anchor}{opened}><summary><span class="ord">{position:02d}</span>'
             f'<span>{escape(title)}</span><small>{escape(scene)}</small></summary>'
             f'<div class="expanded">{pair}{"".join(passage)}<dl>{details}</dl></div></details>')
+
+
+def preview_rows(rows, shots):
+    """Show one spoken segment per shot when their cues establish a one-to-one match."""
+    for _, group in groupby(rows, key=lambda row: row["beat"]):
+        beat = list(group)
+        lines = beat[0]["script"]
+        if len(beat) == len(lines) > 1:
+            cues = [shot_notes(shots[row["key"]]).get("text_cue") for row in beat]
+            if all(cue and cue in words for cue, (_, words) in zip(cues, lines)):
+                for row, line in zip(beat, lines):
+                    yield dict(row, script=[line])
+                continue
+        yield from beat
 
 
 def storyboard_section(images, project, shots, orders, bible, overview):
@@ -164,7 +184,8 @@ def storyboard_section(images, project, shots, orders, bible, overview):
     for edition, label in EDITION_NAMES.items():
         rows = orders[edition]
         buttons.append(f'<button type="button" aria-controls="{edition}">{label} · {len(rows)} 镜</button>')
-        cards = "".join(shot_html(images, bible, shots[row["key"]], row, i) for i, row in enumerate(rows, 1))
+        cards = "".join(shot_html(images, bible, shots[row["key"]], row, i)
+                        for i, row in enumerate(preview_rows(rows, shots), 1))
         editions.append(f'<div class="edition" id="{edition}"><h3>{label}<small>{len(rows)} 镜</small></h3>{cards}</div>')
     parts.append('<div class="switch" role="group" aria-label="选择版本" hidden>' + "".join(buttons) + "</div>")
     return "".join(parts + editions)
@@ -282,7 +303,11 @@ def write_storyboard_preview(episode, project, shots, orders, bible, storyboard,
     scene_paths = {sid: scene_master_file(episode, spec_path, spec, bible, bible_path, sid) for sid in scenes}
     sets = grid(images.figure(path, scene_label(bible, sid), description=scenes[sid].get("design_note"))
                 for sid, path in scene_paths.items())
+    design = "".join(f'<div class="shotline"><dt>{label}</dt><dd>{escape(value)}</dd></div>'
+                     for label, value in appreciation_notes(orders, shots))
     sections = [
+        ("setting", "创作背景与场景依据", "".join(f"<p>{escape(line)}</p>" for line in creator_notes(bible))),
+        ("focus", "赏析设计", f'<dl>{design}</dl><a href="#focus-shot">查看重点镜头</a>' if design else ""),
         ("cuts", "逐镜分镜", storyboard_section(images, project, shots, orders, bible, overview)),
         ("pilot", "人物试画", pilot_section(images, spec, shots, scene_paths)),
         ("cast", "人物定妆与服饰", cast_section(images, bible, bible_path, sheet)),

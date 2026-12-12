@@ -132,7 +132,7 @@ def character_anchor_for(cid, spec_path, spec, bible, bible_path, default_anchor
 
 
 def character_style(episode, spec_path, root, *, prepare=False, confirm_pilot=False, confirm_note="", wardrobe_project=None):
-    spec, bible, bible_path = continuity.load_spec_and_bible(spec_path)
+    spec, bible, bible_path = continuity.load_checked_spec(spec_path, episode=episode)
     if wardrobe_project is not None and bible:
         validate_wardrobe(episode, wardrobe_project, bible, {s["key"]: s for s in spec["shots"]})
     candidates = [shot for shot in spec["shots"] if continuity.uses_continuity(shot, bible) and shot.get("use_char")]

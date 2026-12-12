@@ -578,7 +578,7 @@ def main() -> int:
     c_shot = None
     c_bible = None
     if args.continuity_spec:
-        c_spec, c_bible, _ = cont.load_spec_and_bible(args.continuity_spec)
+        c_spec, c_bible, _ = cont.load_checked_spec(args.continuity_spec)
         key = args.shot or args.image.stem
         c_shot = next((s for s in c_spec.get("shots", []) if s.get("key") == key), None)
         if c_shot is None:

@@ -11,8 +11,8 @@ SHARED_SCRIPTS = Path(__file__).resolve().parents[2] / "shared" / "scripts"
 if str(SHARED_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SHARED_SCRIPTS))
 
-from appreciation import beat_number, edition_segments  # noqa: E402
-from episode_standards import EDIT_FILES, find_preprocess_handoff, hash_file  # noqa: E402
+from appreciation import beat_number, check_opening, edition_segments, opening_selection  # noqa: E402
+from episode_standards import EDIT_FILES, RECITATION_ROLES, find_preprocess_handoff, hash_file, voice_offset_s  # noqa: E402
 
 
 def _load_json(path: Path) -> Any:
@@ -33,15 +33,15 @@ def _resolve_ref(raw: str | None, *bases: Path) -> Path | None:
 
 
 def _split_appreciation_segments(segments: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Return (Act I poem segments, Act II narration segments) and reject out-of-order roles."""
+    """Return the full reciter track and commentary, rejecting out-of-order roles."""
     poem_segs: list[dict[str, Any]] = []
     narr_segs: list[dict[str, Any]] = []
     seen_narration = False
     for idx, seg in enumerate(segments, 1):
         role = seg.get("role")
-        if role == "poem":
+        if role in RECITATION_ROLES:
             if seen_narration:
-                raise ValueError(f"Appreciation voice plan has role='poem' after narration at segment {idx}")
+                raise ValueError(f"Appreciation voice plan has role={role!r} after narration at segment {idx}")
             poem_segs.append(seg)
         elif role == "narration":
             seen_narration = True
@@ -122,9 +122,8 @@ def check_dual_recitation(recitation_manifest_path: Path, appreciation_manifest_
     if rec_fps != app_fps:
         issues.append(f"fps mismatch: recitation={rec_fps} vs appreciation={app_fps}")
 
-    for key, default in (("voice_offset_s", 3.50), ("finale_hold_s", 6.80)):
-        rv = float(rec_m.get(key, default))
-        av = float(app_m.get(key, default))
+    for key, rv, av in (("voice_offset_s", voice_offset_s(rec_m), voice_offset_s(app_m)),
+                        ("finale_hold_s", float(rec_m.get("finale_hold_s", 6.80)), float(app_m.get("finale_hold_s", 6.80)))):
         if abs(rv - av) > 1e-3:
             issues.append(f"{key} mismatch: recitation={rv} vs appreciation={av}")
 
@@ -157,12 +156,19 @@ def check_dual_recitation(recitation_manifest_path: Path, appreciation_manifest_
         rec_plan_segs = edition_segments(rec_plan)
         app_plan_segs = edition_segments(app_plan)
 
-        non_poem = [i for i, s in enumerate(rec_plan_segs, 1) if s.get("role") != "poem"]
+        if opening_selection(rec_m) != opening_selection(app_m):
+            issues.append("Work form or spoken opening differs between recitation and appreciation")
+        for label, segments, manifest in (("recitation", rec_plan_segs, rec_m), ("appreciation", app_plan_segs, app_m)):
+            try:
+                check_opening(segments, manifest)
+            except ValueError as exc:
+                issues.append(f"{label}: {exc}")
+        non_poem = [i for i, s in enumerate(rec_plan_segs, 1) if s.get("role") not in RECITATION_ROLES]
         if non_poem:
             issues.append(f"recitation voice_plan_json contains non-poem segment(s) at index {non_poem}")
         if not rec_plan_segs:
             issues.append("recitation voice_plan_json has no segments")
-        rec_poem_segs = [s for s in rec_plan_segs if s.get("role") == "poem"]
+        rec_poem_segs = [s for s in rec_plan_segs if s.get("role") in RECITATION_ROLES]
 
         try:
             app_poem_segs, _ = _split_appreciation_segments(app_plan_segs)
@@ -178,6 +184,8 @@ def check_dual_recitation(recitation_manifest_path: Path, appreciation_manifest_
                 rec_plan_dir = rec_plan_p.resolve().parent
                 app_plan_dir = app_plan_p.resolve().parent
                 for idx, (rs, asg) in enumerate(zip(rec_poem_segs, app_poem_segs), 1):
+                    if rs["role"] != asg["role"]:
+                        issues.append(f"recitation segment {idx} role mismatch")
                     r_beat = beat_number(rs["beat"])
                     a_beat = beat_number(asg["beat"])
                     if r_beat != a_beat:
@@ -220,7 +228,8 @@ def check_dual_recitation(recitation_manifest_path: Path, appreciation_manifest_
                         r_gap = float(rs.get("gap_after", 0.55))
                         a_gap = float(asg.get("gap_after", 0.55))
                         if abs(r_gap - a_gap) > 0.05:
-                            warnings.append(
+                            target = issues if rs["role"] == "credit" else warnings
+                            target.append(
                                 f"poem segment {idx} (beat {r_beat}) inter-beat gap_after differs: "
                                 f"recitation={r_gap:.2f}s vs appreciation={a_gap:.2f}s"
                             )
@@ -245,7 +254,7 @@ def check_dual_recitation(recitation_manifest_path: Path, appreciation_manifest_
             (s.get("role"), str(s.get("text", "")).strip()) for s in app_plan_segs
         ]:
             issues.append("appreciation voice_summary_json is stale or differs from appreciation voice_plan_json")
-        app_sum_poem = [s for s in app_sum_segs if s.get("role") == "poem"]
+        app_sum_poem = [s for s in app_sum_segs if s.get("role") in RECITATION_ROLES]
         if len(rec_sum_segs) == len(app_sum_poem):
             for idx, (rs, asg) in enumerate(zip(rec_sum_segs, app_sum_poem), 1):
                 if str(rs.get("text", "")).strip() != str(asg.get("text", "")).strip():
@@ -314,8 +323,8 @@ def check_dual_recitation(recitation_manifest_path: Path, appreciation_manifest_
         "status": "passed" if not issues else "failed",
         "recitation_manifest": str(rec_path),
         "appreciation_manifest": str(app_path),
-        "poem_segment_count": len(rec_poem_segs),
-        "poem_beats": [beat_number(s["beat"]) for s in rec_poem_segs],
+        "poem_segment_count": sum(s["role"] == "poem" for s in rec_poem_segs),
+        "poem_beats": [beat_number(s["beat"]) for s in rec_poem_segs if s["role"] == "poem"],
         "issue_count": len(issues),
         "issues": issues,
         "warnings": warnings,

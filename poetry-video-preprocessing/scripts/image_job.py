@@ -19,6 +19,8 @@ from character_style import character_anchor_for, check_anchor_hygiene, characte
 from episode_standards import hash_file
 from frame_review import board_font
 from preprocess import now, read_json, require, scene_master_file, write_json, write_text
+from scene_masters import scene_masters
+from scene_context import check_visual_text
 from storyboard import shot_acting_span
 from wardrobe import shot_readings, validate_wardrobe, worn_readings
 
@@ -66,6 +68,23 @@ def _check_extra_refs(episode: Path, raw_refs: list[str], reject_hash: str | Non
     return out
 
 
+def _resolve_ref_shots(episode: Path, tokens: list[str], reject_hash: str | None) -> list[tuple[Path, str]]:
+    out: list[tuple[Path, str]] = []
+    for raw in tokens or ():
+        tok = str(raw).strip()
+        if not tok:
+            continue
+        if "/" in tok:
+            sk, side = tok.split("/", 1)
+            cand = episode / "frames" / sk / f"{side}.png"
+        else:
+            cand = episode / "frames" / tok / "first.png"
+        if cand.is_file():
+            check_anchor_hygiene(cand, f"ref_shot({tok})", require_min_width=False, reject_board_hash=reject_hash)
+            out.append((cand.resolve(), f"approved sibling shot {tok} of this sequence - preserve matching set geography, landmarks and lighting"))
+    return out
+
+
 def prepare_image_job(
     episode: Path,
     root: Path,
@@ -91,7 +110,7 @@ def prepare_image_job(
 
     project = read_json(episode / "preprocess.json")
     spec_path = episode / project["keyframes_spec"]
-    spec, bible, bible_path = continuity.load_spec_and_bible(spec_path)
+    spec, bible, bible_path = continuity.load_checked_spec(spec_path, episode=episode)
     require(bible is not None, "continuity_bible.json is required before preparing image jobs")
     by_key = {s["key"]: s for s in spec["shots"]}
     if not cover_only and (kind == "sheet" or continuity.shot_characters(by_key.get(shot_key, {}), bible)):
@@ -210,6 +229,26 @@ def prepare_image_job(
                     for cfg in project["editions"].values()
                 )
             )
+            scene_cfg = (bible.get("scenes") or {}).get(shot.get("scene")) or {}
+            is_scene_master_shot = scene_cfg.get("master") == shot_key and not scene_cfg.get("master_image")
+            if (
+                kind == "frame"
+                and not cover_only
+                and not is_finale
+                and not is_scene_master_shot
+                and project.get("scene_continuity_required") is True
+            ):
+                try:
+                    sm_lock = scene_masters(episode, spec_path, root, prepare=False)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Batch frame blocked before `scene-masters --check` passes: {exc}"
+                    ) from exc
+                require(
+                    sm_lock["status"] in ("passed", "not_required"),
+                    f"Batch frame blocked before `scene-masters --check` passes: {sm_lock.get('status')}",
+                )
+
             if side == "last":
                 first_path = (episode / "refs" / "plates" / shot_key / "first.png"
                               if is_finale else episode / "frames" / shot_key / "first.png")
@@ -224,21 +263,23 @@ def prepare_image_job(
                 if acting_span == "wide_pose":
                     first_role = (
                         "the approved opening frame of this exact shot - LOCK-THE-WORLD / FREE-THE-BODY (wide_pose): "
-                        "keep the exact same camera angle, framing scale, set/terrain perspective, lighting, grounded "
-                        "foot placement, characters, costumes and props while boldly advancing the character's torso "
-                        "line-of-action, spine elevation, weight transfer, arms, flowing sleeves, gaze and facial expression "
-                        "to the described ending pose"
+                        "keep the exact same camera angle, framing scale, set/terrain perspective, fixed landmark counts, "
+                        "continuous waterway path, grounded bridges, lighting, grounded foot placement, characters, "
+                        "costumes and props while boldly advancing the character's torso line-of-action, spine elevation, "
+                        "weight transfer, arms, flowing sleeves, gaze and facial expression to the described ending pose"
                     )
                 elif is_cam_prog:
                     first_role = (
-                        "the approved opening frame of this exact shot - preserve the exact same world, architecture, "
-                        "lighting, characters, costumes and props while smoothly advancing BOTH the described physical "
+                        "the approved opening frame of this exact shot - preserve the exact same world, mountain skyline, "
+                        "fixed landmark counts, continuous entry-to-exit waterway path, grounded bridge piers, lighting, "
+                        "characters, costumes and props while smoothly advancing BOTH the described physical "
                         f"action AND the planned framing/camera progression ({cam_move or 'camera_progression'}) to this ending composition"
                     )
                 else:
                     first_role = (
-                        "the approved opening frame of this exact shot - keep the same set, lighting, characters, "
-                        "costumes and props while advancing clearly to the described ending pose, gaze and expression"
+                        "the approved opening frame of this exact shot - keep the exact same set geography, landmark counts, "
+                        "continuous waterway path, lighting, characters, costumes and props while advancing clearly to the "
+                        "described ending pose, gaze and expression"
                     )
                 refs.append((first_path.resolve(), first_role))
             if prev_token:
@@ -247,7 +288,22 @@ def prepare_image_job(
 
             master_file = scene_master_file(episode, spec_path, spec, bible, bible_path, shot["scene"])
             if master_file and all(master_file.resolve() != p for p, _ in refs):
-                refs.append((master_file.resolve(), "the approved scene master - preserve set geography, architecture, landmarks and light direction"))
+                if side == "first" and bool(shot.get("derive")):
+                    master_role = (
+                        "the approved scene master (PRIMARY LAYOUT CANVAS - derive=true): strictly preserve its exact "
+                        "camera-space landmark placement and counts, continuous entry-to-exit waterway path, grounded "
+                        "bridge piers, architecture, mountain skyline and lighting direction while applying only the "
+                        "described framing scale, time shift or character staging"
+                    )
+                else:
+                    master_role = (
+                        "the approved scene master of this exact physical set - strictly preserve its identical landform, "
+                        "mountain skyline, architecture, fixed landmark counts, continuous entry-to-exit waterway path, "
+                        "grounded bridges, materials and lighting direction"
+                    )
+                refs.append((master_file.resolve(), master_role))
+            ref_shot_pairs = _resolve_ref_shots(episode, shot.get("ref_shots") or [], reject_hash)
+            ref_shot_pairs = [(p, r) for p, r in ref_shot_pairs if all(p != ep for ep, _ in refs)]
 
             if is_character_job:
                 check_anchor_hygiene(char_anchor, "char_style_anchor", require_min_width=True, reject_board_hash=reject_hash)
@@ -286,7 +342,7 @@ def prepare_image_job(
                     for p in continuity.item_sheets_for(shot, bible, bible_path)
                     if p.is_file()
                 ]
-                extra_pairs = [(p, "supplementary approved visual reference") for p in extras]
+                extra_pairs = [*ref_shot_pairs, *((p, "supplementary approved visual reference") for p in extras)]
                 scenic_pair = (scenic.resolve(), "the channel's 3D Guofeng animation lighting and color harmony reference")
 
                 # Always keep every depicted cast sheet FIRST, followed by char_style_anchor(s) as shader-only guard.
@@ -332,7 +388,7 @@ def prepare_image_job(
                         "3D animation shading, grouped hair sculpting and matte porcelain-clay skin finish)",
                     ))
                     for candidate in [*item_refs, *extra_pairs, scenic_pair]:
-                        if len(refs) < max(2, max_refs):
+                        if len(refs) < max(2, max_refs) and all(candidate[0] != ep for ep, _ in refs):
                             refs.append(candidate)
                 if scene_slots and any(bible["characters"][cid].get("identity_reference") for cid in characters):
                     # The current cast sheet carries age and costume into the scene.
@@ -342,10 +398,14 @@ def prepare_image_job(
             else:
                 refs.append((scenic.resolve(), "the channel's character-free 3D Guofeng animation scenic style and lighting reference"))
                 for item_sheet in continuity.item_sheets_for(shot, bible, bible_path):
-                    if item_sheet.is_file():
+                    if item_sheet.is_file() and all(item_sheet.resolve() != ep for ep, _ in refs):
                         refs.append((item_sheet.resolve(), "the approved recurring object sheet"))
+                for p, role in ref_shot_pairs:
+                    if len(refs) < max(2, max_refs) and all(p != ep for ep, _ in refs):
+                        refs.append((p, role))
                 for p in extras:
-                    refs.append((p, "supplementary approved scenic reference"))
+                    if all(p != ep for ep, _ in refs):
+                        refs.append((p, "supplementary approved scenic reference"))
 
             default_dest = (episode / "refs" / "plates" / shot_key / f"{side}.png"
                             if is_finale else episode / "frames" / shot_key / f"{side}.png")
@@ -447,6 +507,28 @@ def prepare_image_job(
                 paper_context_parts.append(str(items_map[iid].get("lock") or ""))
     if continuity.needs_diegetic_ink_cue(" ".join(paper_context_parts)) and continuity.DIEGETIC_PAPER_INK_CUE not in body:
         body = f"{body.rstrip('. ')}. {continuity.DIEGETIC_PAPER_INK_CUE}"
+    if kind in ("scene-master", "pilot", "frame") and shot_key and shot_key in by_key:
+        cur_shot = by_key[shot_key]
+        sid = cur_shot.get("scene")
+        if sid and sid in (bible.get("scenes") or {}):
+            is_closing_plate = kind == "frame" and not cur_shot.get("reference_only") and (
+                bool(cur_shot.get("background_plates")) or any(
+                    read_json(episode / cfg["manifest"])["shots"][-1]["keyframe"] == shot_key
+                    for cfg in project["editions"].values()
+                )
+            )
+            if is_closing_plate:
+                st_id = cur_shot.get("scene_state") or "default"
+                env = continuity.scene_env(bible, sid, st_id)
+                env_bits = [f"{k}={env[k].strip()}" for k in continuity.SCENE_STATE_FIELDS if str(env.get(k) or "").strip()]
+                if env_bits:
+                    env_note = f"Atmosphere & lighting ({st_id}): " + "; ".join(env_bits)
+                    if env_note not in body:
+                        body = f"{body.rstrip('. ')}. {env_note}"
+            else:
+                geo_block = continuity.scene_geography_block(cur_shot, bible, extra_text=body)
+                if geo_block and geo_block not in body:
+                    body = f"{body.rstrip('. ')}. {geo_block}"
     if is_character_job and auto_prefix:
         body = continuity.animated_character_prompt(body)
     final_prompt = f"{body.rstrip('. ')}. {continuity.roles_sentence([role for _, role in refs])}"
@@ -463,6 +545,7 @@ def prepare_image_job(
         if moment:
             final_prompt += f" Apply the visible state at this {side} endpoint to the referenced design: {moment}."
 
+    check_visual_text(bible, by_key.get(shot_key, {}).get("scene"), job_name, final_prompt)
     issues = (
         continuity.footwear_issues(job_name, final_prompt)
         + continuity.character_style_issues(job_name, final_prompt, character=is_character_job)
