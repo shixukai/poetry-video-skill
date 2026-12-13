@@ -122,7 +122,7 @@ colab download -s <name> <remote_path> <local_path>
 
 ## 7. Mandatory Teardown & Verification
 
-Idle Colab VMs continuously burn compute units. Stop every session created for this episode and confirm shutdown promptly after download, allowing only [Gate 3’s immediate first-view clip checks and retries](../../shared/references/quality-and-consistency-gate.md#first-view-check) when applicable. Never keep workers idle. Stop and verify immediately on user abort, fatal error, download failure or failed integrity check:
+Idle Colab VMs continuously burn compute units. Stop every session created for this episode and confirm shutdown promptly after download, allowing only [Gate 3’s immediate clip checks and failed-clip retries](../../shared/references/quality-and-consistency-gate.md), including those for [first-view clips](../../shared/references/quality-and-consistency-gate.md#first-view-check). Never keep workers idle. Stop and verify immediately on user abort, fatal error, download failure or failed integrity check:
 
 ```bash
 colab stop -s <session_name>
