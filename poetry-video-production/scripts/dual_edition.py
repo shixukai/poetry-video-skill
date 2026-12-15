@@ -11,25 +11,13 @@ SHARED_SCRIPTS = Path(__file__).resolve().parents[2] / "shared" / "scripts"
 if str(SHARED_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SHARED_SCRIPTS))
 
+from verse_timing import resolve_ref as _resolve_ref, verify_clause_track  # noqa: E402
 from appreciation import beat_number, check_opening, edition_segments, opening_selection  # noqa: E402
 from episode_standards import EDIT_FILES, RECITATION_ROLES, find_preprocess_handoff, hash_file, voice_offset_s  # noqa: E402
 
 
 def _load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8-sig"))
-
-
-def _resolve_ref(raw: str | None, *bases: Path) -> Path | None:
-    if not raw or not isinstance(raw, str):
-        return None
-    p = Path(raw)
-    if p.is_absolute():
-        return p
-    for base in bases:
-        cand = base / p
-        if cand.exists():
-            return cand
-    return (bases[0] / p) if bases else p
 
 
 def _split_appreciation_segments(segments: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -205,6 +193,8 @@ def check_dual_recitation(recitation_manifest_path: Path, appreciation_manifest_
                             f"poem segment {idx} (beat {r_beat}) clause_pauses mismatch: "
                             f"{rs.get('clause_pauses')!r} vs {asg.get('clause_pauses')!r}"
                         )
+                    if rs.get("manual_clause_spans_s") != asg.get("manual_clause_spans_s"):
+                        issues.append(f"poem segment {idx} (beat {r_beat}) manual_clause_spans_s mismatch")
                     r_patch = rs.get("patch_wav")
                     a_patch = asg.get("patch_wav")
                     if bool(r_patch) != bool(a_patch):
@@ -243,9 +233,25 @@ def check_dual_recitation(recitation_manifest_path: Path, appreciation_manifest_
         issues.append(
             f"voice_summary_json presence mismatch: recitation_exists={rec_sum_exists} vs appreciation_exists={app_sum_exists}"
         )
-    elif rec_sum_exists and app_sum_exists and rec_plan_segs and app_plan_segs:
-        rec_sum_segs = _load_json(rec_sum_p)[0]["segments"]
-        app_sum_segs = _load_json(app_sum_p)[0]["segments"]
+    summaries = []
+    for label, manifest_dir, summary_p, exists, plan_p, plan_segs in (
+        ("recitation", rec_dir, rec_sum_p, rec_sum_exists, rec_plan_p, rec_plan_segs),
+        ("appreciation", app_dir, app_sum_p, app_sum_exists, app_plan_p, app_plan_segs),
+    ):
+        if not exists:
+            if any("manual_clause_spans_s" in seg for seg in plan_segs):
+                issues.append(f"{label} manual clause timing requires its synthesized voice summary")
+            continue
+        if plan_segs:
+            try:
+                record = _load_json(summary_p)[0]
+                verify_clause_track(record, plan_segs, summary_p.parent, manifest_dir, plan_p.parent)
+                summaries.append(record["segments"])
+            except (OSError, IndexError, KeyError, TypeError, ValueError) as exc:
+                issues.append(f"{label} voice_summary_json: {exc}")
+
+    if len(summaries) == 2:
+        rec_sum_segs, app_sum_segs = summaries
         if [(s.get("role"), str(s.get("text", "")).strip()) for s in rec_sum_segs] != [
             (s.get("role"), str(s.get("text", "")).strip()) for s in rec_plan_segs
         ]:
@@ -259,6 +265,8 @@ def check_dual_recitation(recitation_manifest_path: Path, appreciation_manifest_
             for idx, (rs, asg) in enumerate(zip(rec_sum_segs, app_sum_poem), 1):
                 if str(rs.get("text", "")).strip() != str(asg.get("text", "")).strip():
                     issues.append(f"voice_summary poem segment {idx} text mismatch")
+                if any(rs.get(key) != asg.get(key) for key in ("clause_source", "clause_spans_s")):
+                    issues.append(f"voice_summary poem segment {idx} clause timing mismatch")
                 if "speech_dur_s" in rs and "speech_dur_s" in asg:
                     diff = abs(float(rs["speech_dur_s"]) - float(asg["speech_dur_s"]))
                     if diff > 0.35:

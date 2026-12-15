@@ -34,6 +34,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
 from episode_standards import BRAND, RECITATION_ROLES, resolve_cadence
+from verse_timing import clause_binding, poem_clauses, record_timing, verse_events
 from music_ducking import render_ducked_music
 
 if TYPE_CHECKING:
@@ -244,6 +245,7 @@ def assemble_overlapping_stereo(
     out_mix_wav: Path | None,
     *,
     bgm_volume: float | None = None,
+    clause_tracks: dict | None = None,
 ) -> tuple[float, list[dict]]:
     """Place stereo segments on a single timeline so poetic hall reverb tails decay organically into gaps!"""
     sr = 48000
@@ -275,6 +277,10 @@ def assemble_overlapping_stereo(
             "speech_dur_s": round(dur, 3),
             "chars_per_sec": round(n_hz / dur, 2) if dur > 0 else 0.0,
         })
+
+        timing = (clause_tracks or {}).get(len(seg_records) - 1)
+        if timing:
+            record_timing(seg_records[-1], *timing, origin=st_idx / sr)
 
     # Gentle safety ceiling on assembled voice master
     peak = np.max(np.abs(canvas)) + 1e-8
@@ -390,6 +396,7 @@ def run_plan(plan_path: Path) -> None:
         with tempfile.TemporaryDirectory(prefix=f"cctv_{name}_") as td:
             td_p = seg_dir_opt if seg_dir_opt else Path(td)
             rendered_parts = []
+            clause_tracks = {}
             for idx, seg in enumerate(job["segments"]):
                 # Retain the editorial role in summaries and captions, but clone one reciter.
                 part = seg["role"]
@@ -477,6 +484,7 @@ def run_plan(plan_path: Path) -> None:
                         b_arr = apply_gentle_tempo(b_arr, b_sr, tempo, td_p, tag)
                     return b_arr, b_sr
 
+                spans = []
                 if seg.get("patch_wav"):
                     # Pre-rendered patch (e.g. IndexTTS-2.5 polyphone fix) gets identical role DSP + timeline placement
                     patch_data, patch_sr = sf.read(str(seg["patch_wav"]), dtype="float32")
@@ -488,15 +496,23 @@ def run_plan(plan_path: Path) -> None:
                     # Synthesize each poetic clause separately with authentic CCTV-1 breath pauses (0.52-0.75s)
                     clauses = split_poem_clauses(tts_txt, seg.get("clause_pauses"))
                     parts_mono: list[np.ndarray] = []
+                    cursor = 0
+                    clause_sr = None
                     for c_i, (c_txt, c_pause) in enumerate(clauses):
                         c_hz = max(1, len(HANZI_RE.findall(c_txt)))
                         c_min = 1.25 if c_hz <= 3 else 1.55
                         c_max = 1.90 if c_hz <= 3 else 2.15
                         c_tgt = 1.55 if c_hz <= 3 else 1.85
                         c_arr, best_sr = _synth_one(c_txt, base_seg_seed + c_i * 31, c_min, c_max, c_tgt, 0.84, f"s{idx:02d}_c{c_i}")
+                        if clause_sr is not None and best_sr != clause_sr:
+                            raise ValueError("Cannot mix different sample rates in one poem segment")
+                        clause_sr = best_sr
+                        spans.append([cursor / best_sr, (cursor + len(c_arr)) / best_sr])
                         parts_mono.append(c_arr)
+                        cursor += len(c_arr)
                         if c_pause > 0:
                             parts_mono.append(np.zeros(int(round(c_pause * best_sr)), dtype=np.float32))
+                            cursor += len(parts_mono[-1])
                     best_arr = np.concatenate(parts_mono)
                 else:
                     best_arr, best_sr = _synth_one(tts_txt, base_seg_seed, min_cps, max_cps, target_cps, 0.88, f"s{idx:02d}")
@@ -511,6 +527,18 @@ def run_plan(plan_path: Path) -> None:
                 dsp_p = td_p / f"dsp_{idx:02d}.wav"
                 sf.write(str(raw_p), arr, sr, subtype="PCM_16")
                 speech_dur = process_segment_dsp(raw_p, dsp_p, role=part)
+                if "manual_clause_spans_s" in seg:
+                    if part != "poem" or (not seg.get("patch_wav") and seg.get("split_clauses", True)):
+                        raise ValueError("Manual clause timing is only for patched or unsplit poem takes")
+                    clause_tracks[idx] = ("manual", seg["manual_clause_spans_s"])
+                elif part == "poem" and spans:
+                    # The cue text always comes from the approved original, not a pronunciation hint.
+                    spoken = [len(HANZI_RE.findall(t)) for t, _ in clauses]
+                    displayed = [len(HANZI_RE.findall(t)) for t in poem_clauses(txt)]
+                    if (spoken == displayed
+                            and abs(len(arr) / sr - speech_dur) <= 0.001):
+                        spans[-1][1] = speech_dur
+                        clause_tracks[idx] = ("split_pcm", spans)
                 cps = n_hz / speech_dur if speech_dur > 0 else 0.0
                 if role == "narration" and not min_cps <= cps <= max_cps:
                     raise ValueError(f"Narration segment {idx + 1} measured {cps:.3f} chars/s after processing "
@@ -519,13 +547,13 @@ def run_plan(plan_path: Path) -> None:
                 rendered_parts.append((dsp_p, speech_dur, float(seg.get("gap_after", 0.55)), part, txt))
 
             total_dur, seg_records = assemble_overlapping_stereo(
-                rendered_parts, out_voice, bgm_wav, out_mix, bgm_volume=plan.get("bgm_volume"),
+                rendered_parts, out_voice, bgm_wav, out_mix, bgm_volume=plan.get("bgm_volume"), clause_tracks=clause_tracks,
             )
             if out_srt:
                 out_srt.parent.mkdir(parents=True, exist_ok=True)
                 lines = [
                     f"{i}\n{format_srt_ts(s['start'])} --> {format_srt_ts(s['end'])}\n{s['text']}\n"
-                    for i, s in enumerate(seg_records, start=1)
+                    for i, s in enumerate((e for seg in seg_records for e in verse_events(seg)), start=1)
                 ]
                 out_srt.write_text("\n".join(lines), encoding="utf-8")
 
@@ -537,6 +565,8 @@ def run_plan(plan_path: Path) -> None:
                 "duration_s": round(total_dur, 3),
                 "segments": seg_records,
             }
+            if clause_tracks:
+                rec["clause_binding"] = clause_binding(rec, job["segments"])
             if job_narr_cadence:
                 rec["narration_hanzi"] = job_narration_hanzi
                 rec["narration_cadence"] = job_narr_cadence

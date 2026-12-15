@@ -14,6 +14,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageOps
 
 import continuity
+from acting_plan import acting_design_issues, direct_still_pose, edition_shot_keys, shot_acting_span
 from character_reference import read_identity_reference
 from character_style import character_anchor_for, check_anchor_hygiene, character_style, is_female_character, resolve_reject_board
 from episode_standards import hash_file
@@ -21,8 +22,7 @@ from frame_review import board_font
 from preprocess import now, read_json, require, scene_master_file, write_json, write_text
 from scene_masters import scene_masters
 from scene_context import check_visual_text
-from storyboard import shot_acting_span
-from wardrobe import shot_readings, validate_wardrobe, worn_readings
+from wardrobe import validate_wardrobe, worn_readings
 
 
 def _labeled_cast_board(entries: list[tuple[Path, str]], out: Path, root: Path) -> Path:
@@ -125,6 +125,7 @@ def prepare_image_job(
 
     refs: list[tuple[Path, str]] = []
     is_character_job = False
+    is_finale = False
     char_anchor_included = False
     cast_states: list[tuple[str, str]] = []
     identity = None
@@ -186,16 +187,33 @@ def prepare_image_job(
         require(shot_key and shot_key in shots, f"Unknown --shot key {shot_key!r}")
         shot = shots[shot_key]
         characters = continuity.shot_characters(shot, bible)
+        sid = shot.get("scene")
+        scene_cfg = (bible.get("scenes") or {}).get(sid) or {}
+        needs_scenes = not cover_only and project.get("scene_continuity_required") is True
+        # An establishing first frame can itself supply a missing master, never its last frame.
+        initial = (episode / "frames" / shot_key / "first.png").resolve()
+        declared = continuity.bible_file(bible, bible_path, scene_cfg.get("master_image"))
+        own_first = (declared.resolve() == initial if declared else scene_cfg.get("master") == shot_key)
+        creates_master = (kind == "scene-master" or
+                          (side == "first" and own_first and (not target or (episode / target).resolve() == initial)))
+        if needs_scenes and sid and creates_master:
+            sources = scene_masters(episode, spec_path, root, sources_for=sid).get("inputs", [])
+            require(not extras or extras == sources,
+                    f"{shot_key}: --extra-ref must match the reviewed comparison masters in order. "
+                    "Check scenes.<id>.compare_to and the resolved master files, or omit --extra-ref.")
+            extras = []
+            for src in sources:
+                check_anchor_hygiene(src, f"{sid} comparison master", reject_board_hash=reject_hash)
+                refs.append((src, "the approved comparison zone - match its skyline, terrain and light"))
 
         if kind == "scene-master":
             require(not characters, f"{shot_key}: scene-master must be unoccupied (use_char=false)")
-            refs.append((scenic.resolve(), "the channel's character-free 3D Guofeng animation scenic style and lighting reference"))
+            refs.insert(0, (scenic.resolve(), "the channel's character-free 3D Guofeng animation scenic style and lighting reference"))
             for item_sheet in continuity.item_sheets_for(shot, bible, bible_path):
                 if item_sheet.is_file():
                     refs.append((item_sheet.resolve(), "the approved recurring object sheet"))
             for p in extras:
                 refs.append((p, "supplementary approved set reference"))
-            scene_cfg = (bible.get("scenes") or {}).get(shot.get("scene")) or {}
             default_master = (continuity.bible_file(bible, bible_path, scene_cfg["master_image"])
                               if scene_cfg.get("master_image") else (episode / "refs" / f"{shot_key}.png"))
             resolved_target = Path(target) if target else default_master
@@ -223,31 +241,20 @@ def prepare_image_job(
                 )
 
             is_character_job = bool(characters)
-            is_finale = not shot.get("reference_only") and (
-                bool(shot.get("background_plates")) or any(
-                    read_json(episode / cfg["manifest"])["shots"][-1]["keyframe"] == shot_key
-                    for cfg in project["editions"].values()
+            body_keys = set()
+            if not cover_only and not shot.get("reference_only"):
+                body_keys, closing_keys = edition_shot_keys(
+                    read_json(episode / cfg["manifest"]) for cfg in project["editions"].values()
                 )
-            )
-            scene_cfg = (bible.get("scenes") or {}).get(shot.get("scene")) or {}
-            is_scene_master_shot = scene_cfg.get("master") == shot_key and not scene_cfg.get("master_image")
-            if (
-                kind == "frame"
-                and not cover_only
-                and not is_finale
-                and not is_scene_master_shot
-                and project.get("scene_continuity_required") is True
-            ):
+                is_finale = bool(shot.get("background_plates")) or shot_key in closing_keys
+                if shot_key in body_keys or not is_finale:
+                    issues = acting_design_issues(shot)
+                    require(not issues, " | ".join(issues))
+            if needs_scenes and not creates_master and (kind == "pilot" or shot_key in body_keys or not is_finale):
                 try:
-                    sm_lock = scene_masters(episode, spec_path, root, prepare=False)
+                    scene_masters(episode, spec_path, root)
                 except ValueError as exc:
-                    raise ValueError(
-                        f"Batch frame blocked before `scene-masters --check` passes: {exc}"
-                    ) from exc
-                require(
-                    sm_lock["status"] in ("passed", "not_required"),
-                    f"Batch frame blocked before `scene-masters --check` passes: {sm_lock.get('status')}",
-                )
+                    raise ValueError(f"{kind} blocked before `scene-masters --check` passes: {exc}") from exc
 
             if side == "last":
                 first_path = (episode / "refs" / "plates" / shot_key / "first.png"
@@ -265,8 +272,18 @@ def prepare_image_job(
                         "the approved opening frame of this exact shot - LOCK-THE-WORLD / FREE-THE-BODY (wide_pose): "
                         "keep the exact same camera angle, framing scale, set/terrain perspective, fixed landmark counts, "
                         "continuous waterway path, grounded bridges, lighting, grounded foot placement, characters, "
-                        "costumes and props while boldly advancing the character's torso line-of-action, spine elevation, "
-                        "weight transfer, arms, flowing sleeves, gaze and facial expression to the described ending pose"
+                        "costumes and props while advancing the character to the specified ending pose"
+                    )
+                elif (acting_span == "deliberate_hold" or delta_type == "deliberate_hold"
+                      or shot.get("hold_reason")):
+                    camera_direction = (
+                        f"Advance only the planned camera progression ({cam_move or 'camera_progression'})."
+                        if is_cam_prog else "Keep the framing and perspective fixed."
+                    )
+                    first_role = (
+                        "the approved opening frame of this exact shot - preserve the same world and the character's "
+                        "deliberately held pose, support, gaze and prop contact. "
+                        f"{camera_direction} Apply only the described environmental changes."
                     )
                 elif is_cam_prog:
                     first_role = (
@@ -287,7 +304,7 @@ def prepare_image_job(
                 refs.append((prev_path.resolve(), f"the preceding approved frame ({prev_token}) - continue pose, props and screen direction"))
 
             master_file = scene_master_file(episode, spec_path, spec, bible, bible_path, shot["scene"])
-            if master_file and all(master_file.resolve() != p for p, _ in refs):
+            if master_file and not (needs_scenes and creates_master) and all(master_file.resolve() != p for p, _ in refs):
                 if side == "first" and bool(shot.get("derive")):
                     master_role = (
                         "the approved scene master (PRIMARY LAYOUT CANVAS - derive=true): strictly preserve its exact "
@@ -355,8 +372,7 @@ def prepare_image_job(
                             f"{title} - PRIMARY IDENTITY & COSTUME REFERENCE ONLY (NEVER copy its neutral standing "
                             "turnaround pose or symmetrical frontal stance): match 100% of this person's exact face, "
                             "bone structure, eyes, brows, nose, jaw, age, hairstyle, headwear, footwear, costume cut "
-                            "and colors while posing them strictly in the dynamic oblique blocking, weight transfer, "
-                            "and line-of-action described for this shot",
+                            "and colors while following the staging described for this frame",
                         ))
                     for bench_path, bench_title in style_benchmarks:
                         refs.append((
@@ -382,7 +398,7 @@ def prepare_image_job(
                         "FIRST on the left, each depicted character's EXACT identity and costume sheet (PRIMARY IDENTITY "
                         "& COSTUME ONLY - NEVER copy its neutral standing turnaround pose or frontal symmetry; match 100% "
                         "of their unique face, bone structure, age, hairstyle, headwear and costume while staging the "
-                        "dynamic oblique pose and line-of-action requested for this frame); "
+                        "pose requested for this frame); "
                         "followed on the right by the channel's 3D shader-style benchmark (RENDERING SHADER ONLY - "
                         "UNRELATED PERSON, NEVER COPY THIS BENCHMARK'S FACE, JAW, EYES OR BEARD; match only its stylized "
                         "3D animation shading, grouped hair sculpting and matte porcelain-clay skin finish)",
@@ -472,15 +488,10 @@ def prepare_image_job(
                 not continuity.allows_plain_attire((bible.get("characters") or {}).get(cid), st, bible, cid=cid)
                 for cid, st in cast_states
             )
-            pose_cue = (
-                "Pose the character with natural asymmetric weight transfer, expressive spine line-of-action, and clean "
-                "arm/sleeve silhouette separation - never copy the cast sheet's neutral standing turnaround pose or "
-                "symmetrical frontal news-desk symmetry. "
-            )
             lead = (
                 "Keep large open clearly rounded expressive animated eyes (preserving rounded eye anatomy, never narrow "
                 "or shifty) while letting gaze direction, brow inclination and subtle facial expression faithfully "
-                "enact this shot's emotion and action, " + pose_cue +
+                "enact this shot's emotion and action, "
                 "and preserve full theatrical period costume richness (layered "
                 "collars and cuffs, luminous silk/damask weave, embroidered or brocade borders, waist sash/pendants "
                 "and coordinated headwear/ornaments) wherever visible in the requested framing. "
@@ -488,7 +499,7 @@ def prepare_image_job(
                 else (
                     "Keep large open clearly rounded expressive animated eyes (preserving rounded eye anatomy, never "
                     "narrow or shifty) while letting gaze direction, brow inclination and subtle facial expression "
-                    "faithfully enact this shot's emotion and action, " + pose_cue +
+                    "faithfully enact this shot's emotion and action, "
                     "and follow these wardrobe details wherever "
                     "visible in the requested framing. "
                 )
@@ -511,13 +522,7 @@ def prepare_image_job(
         cur_shot = by_key[shot_key]
         sid = cur_shot.get("scene")
         if sid and sid in (bible.get("scenes") or {}):
-            is_closing_plate = kind == "frame" and not cur_shot.get("reference_only") and (
-                bool(cur_shot.get("background_plates")) or any(
-                    read_json(episode / cfg["manifest"])["shots"][-1]["keyframe"] == shot_key
-                    for cfg in project["editions"].values()
-                )
-            )
-            if is_closing_plate:
+            if kind == "frame" and is_finale:
                 st_id = cur_shot.get("scene_state") or "default"
                 env = continuity.scene_env(bible, sid, st_id)
                 env_bits = [f"{k}={env[k].strip()}" for k in continuity.SCENE_STATE_FIELDS if str(env.get(k) or "").strip()]
@@ -534,13 +539,7 @@ def prepare_image_job(
     final_prompt = f"{body.rstrip('. ')}. {continuity.roles_sentence([role for _, role in refs])}"
     if is_character_job and kind in ("pilot", "frame"):
         shot = by_key[shot_key]
-        blocking = str((shot.get("storyboard") or {}).get("blocking") or "").strip()
-        if blocking and blocking not in final_prompt:
-            final_prompt += f" Staging and blocking geometry: {blocking}."
-        if shot_readings(bible, shot_key):
-            endpoint = shot.get("storyboard", {}).get(side)
-            if endpoint:
-                final_prompt += f" Depict this {side} endpoint of the clothing action: {endpoint}."
+        final_prompt = direct_still_pose(final_prompt, shot, side)
         moment = continuity.state_description(shot, "entry_state" if side == "first" else "exit_state")
         if moment:
             final_prompt += f" Apply the visible state at this {side} endpoint to the referenced design: {moment}."
@@ -566,6 +565,7 @@ def prepare_image_job(
         "shot": shot_key,
         "side": side if kind in ("pilot", "frame") else None,
         "acting_span": shot_acting_span(by_key[shot_key]) if (shot_key and shot_key in by_key and kind in ("pilot", "frame")) else None,
+        "acting_arc": (by_key[shot_key].get("storyboard") or {}).get("acting_arc") if is_character_job and kind in ("pilot", "frame") else None,
         "character": character if kind == "sheet" else None,
         "char_state": char_state if kind == "sheet" else None,
         "is_character_job": is_character_job,

@@ -1,13 +1,16 @@
 """Editorial focus, script evidence and whole-cut timing, without voice or artwork."""
 import copy
+import json
+import re
 import sys
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "shared/scripts"))
 
-from appreciation import appreciation_timing, check_appreciation, script_by_beat
+from appreciation import appreciation_timing, check_appreciation, checked_production_script, script_by_beat
 
 
 class FocusTests(unittest.TestCase):
@@ -26,6 +29,23 @@ class FocusTests(unittest.TestCase):
             "passages": [{"verse": self.segments[1]["text"], "beat": 3, "reading": "屋里亮得像铺了层霜"},
                          {"verse": self.segments[2]["text"], "beat": 4, "reading": "一低头，心就回了家"}],
         }
+
+    def test_worked_reading_matches_its_spoken_evidence_before_storyboarding(self):
+        """Exercise the guide's actual narration and review, not its literary merit."""
+        guide = (ROOT / "shared/references/appreciation-script.md").read_text(encoding="utf-8")
+        example = re.search(r"((?:^>[^\n]*\n)+).*?^```json\n(.*?)\n```", guide, re.M | re.S)
+        self.assertIsNotNone(example)
+        lines = ["应怜屐齿印苍苔，小扣柴扉久不开。", "春色满园关不住，一枝红杏出墙来。"]
+        segments = [dict(beat=1, role="credit", text="《游园不值》，叶绍翁。")]
+        segments.extend(dict(beat=i, role="poem", text=line) for i, line in enumerate(lines, 1))
+        segments.extend(dict(beat=i, role="narration", text=line)
+                        for i, line in enumerate(re.findall(r"^> (.+)", example[1], re.M), 3))
+        manifest = json.loads(example[2])
+        manifest.update(opening_quote=None, voice_offset_s=0,
+                        full_poem_finale=dict(title="游园不值", author="宋·叶绍翁", columns=lines))
+        with TemporaryDirectory() as folder:
+            discussed, _ = checked_production_script(segments, manifest, Path(folder), require_focus=True)
+        self.assertEqual(set(discussed), {3, 4})
 
     def test_scene_led_opening_still_needs_credit_source_coverage_and_closing_words(self):
         script = script_by_beat(self.segments, "appreciation")

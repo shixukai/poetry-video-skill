@@ -17,7 +17,7 @@ from episode_standards import fingerprint, hash_file as file_hash
 from finale_card import cached_layer, plate_path
 from finale_template import template_digest
 from preprocess import read_json, require, scene_master_file, write_json
-from scene_masters import require_scene_continuity_observation
+from scene_masters import job_path, require_scene_continuity_observation
 from storyboard import OPENING_HOOK_PLACEHOLDERS, STORYBOARD_NAME, opening_hook_type, shot_acting_arc, shot_acting_span
 
 
@@ -209,9 +209,68 @@ def make_overview(target, project, shots, orders, root, *, max_images_per_row=OV
     return target.name
 
 
+def _scene_dependencies(episode, shots, refs, scene_lock):
+    """Scope known master files only; keep unclassified or dual-purpose assets global."""
+    common, scene_refs = refs
+    common = set(common)
+    consumers = {key: {shot["scene"]} for key, shot in shots.items()}
+    endpoints = defaultdict(set)
+    masters = defaultdict(set)
+    for sid, path in scene_refs.items():
+        if (scene_lock or {}).get("scenes", {}).get(sid) == str(path.resolve()):
+            masters[path.resolve()].add(sid)
+        else:
+            common.add(path)
+    if not masters:
+        return common, consumers, endpoints
+
+    frames = {(episode / "frames" / key / f"{side}.png").resolve(): (key, side)
+              for key in shots for side in ("first", "last")}
+    for key, shot in shots.items():
+        for token in shot.get("ref_shots", []):
+            source, _, side = str(token).strip().partition("/")
+            if source in shots and (side or "first") in ("first", "last"):
+                endpoints[key].add((source, side or "first"))
+
+    # A prepared job isn't proof of a render. Include possible consumers even for
+    # earlier takes; never open arbitrary paths from a job record.
+    for log in (episode / "prompts").glob("*.json"):
+        try:
+            job = read_json(log)
+        except (OSError, ValueError):
+            common.update(masters)
+            break
+        if not isinstance(job, dict) or ("refs" not in job and job.get("kind") not in ("frame", "pilot")):
+            continue
+        paths = job.get("refs")
+        if not isinstance(paths, list) or not all(isinstance(x, str) for x in paths):
+            common.update(masters)
+            break
+        key = job.get("shot")
+        for raw in paths:
+            path = job_path(episode, raw)
+            if job.get("kind") in ("frame", "pilot") and isinstance(key, str) and key in shots:
+                if path in frames:
+                    endpoints[key].add(frames[path])
+                consumers[key].update(masters.get(path, ()))
+            elif job.get("kind") != "scene-master" and path in masters:
+                common.add(path)
+    return common, consumers, endpoints
+
+
 def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, *, storyboard_name=STORYBOARD_NAME,
                   character_lock, scene_lock=None):
-    reference_signature = fingerprint(bible, sorted(file_hash(path) for path in refs))
+    # Local scene decisions travel with their shot (and thus both adjoining cuts).
+    refs, dependencies, endpoints = _scene_dependencies(episode, shots, refs, scene_lock)
+    scene_signatures = (scene_lock or {}).get("signatures", {})
+    shared = dict(bible)
+    if scene_signatures:
+        shared["scenes"] = {sid: sc for sid, sc in bible["scenes"].items() if sid not in scene_signatures}
+        context = bible.get("scene_context")
+        if context:
+            other = {sid: setting for sid, setting in context["settings"].items() if sid not in scene_signatures}
+            shared["scene_context"] = {**context, "settings": other}
+    reference_signature = fingerprint(shared, sorted(file_hash(path) for path in refs))
     project = read_json(episode / "preprocess.json")
     spec_path = episode / project["keyframes_spec"]
     spec = read_json(spec_path)
@@ -246,8 +305,11 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
         cast = continuity.shot_characters(shot, bible)
         if cast:
             shot_signatures[key] = fingerprint(shot_signatures[key], character_lock["signature"])
-        if scene_lock and scene_lock.get("status") == "passed" and key not in cards:
-            shot_signatures[key] = fingerprint(shot_signatures[key], scene_lock["signature"])
+        scoped = {sid: scene_signatures[sid] for sid in dependencies[key] if sid in scene_signatures}
+        if scoped or endpoints.get(key):
+            inputs = [(other, side, file_hash(episode / "frames" / other / f"{side}.png"))
+                      for other, side in sorted(endpoints[key])]
+            shot_signatures[key] = fingerprint(shot_signatures[key], scoped, inputs)
         card_context = {}
         if key in cards:
             recipe = template_digest(cards[key], size, root.parent / "shared/assets/fonts")
@@ -323,7 +385,12 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
             "camera_only_fake_motion": camera_only_fake_motion,
         }
         notes_list = []
-        if low_motion_warn:
+        if low_motion_warn and cast:
+            notes_list.append(
+                "Small endpoint difference (MAD < 6.0). Check the actor against the support or eyeline at phone "
+                "width; restage an unreadable cue rather than adding a zoom or converting the shot to a hold."
+            )
+        elif low_motion_warn:
             notes_list.append(
                 "Opening shot endpoint delta is very subtle (MAD < 6.0); widen the 0-2 s visual awe or "
                 "suspense pose/gaze/framing delta on last.png so viewers do not swipe away."

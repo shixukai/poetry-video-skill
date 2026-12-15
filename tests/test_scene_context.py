@@ -74,7 +74,12 @@ class SettingTests(unittest.TestCase):
         _require_scene_row(row, "west")
         with self.assertRaisesRegex(ValueError, "setting_observation"):
             _require_scene_row(row, "west", check_setting=True)
-        row["setting_observation"] = "一钩月越过墙头，只见内院。"
+        row["setting_observation"] = "只见一段墙头，无法判断院子有多深。"
+        for reading in ("pending", "mismatch", "unclear", None):
+            row["setting_read"] = reading
+            with self.assertRaisesRegex(ValueError, "setting_read"):
+                _require_scene_row(row, "west", check_setting=True)
+        row.update(setting_read="supported", setting_observation="墙线围住三面，非临街门楼；楼栏俯看院中整株梧桐。")
         _require_scene_row(row, "west", check_setting=True)
 
     def test_direct_production_and_preprocessing_share_the_gate(self):

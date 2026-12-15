@@ -58,9 +58,13 @@ ACTING_STRENGTH_PRESETS: dict[str, tuple[float, float]] = {
 }
 COMPACT_CONTINUITY_SPANS = frozenset(("wide_pose", "subtle_micro", "locomotion"))
 
+# Direction at the start of a sentence, not the motion of a figure in the scene.
+_DIRECTION_LEAD = r"(?:^|[.;!?]\s*)(?:(?:smooth|steady|gentle|slow|leftward|rightward)\s+){0,3}"
+_FORWARD_GLIDE = _DIRECTION_LEAD + r"forward glide\b"
+
 CAMERA_MOVE_FAMILY_PATTERNS: dict[str, re.Pattern[str]] = {
     "push_in": re.compile(
-        r"\b(?:dolly[- ]?in|push[- ]?in|pushing\s+in|glid(?:e|es|ing)\s+forward)\b",
+        r"\b(?:dolly[- ]?in|push[- ]?in|pushing\s+in|glid(?:e|es|ing)\s+forward)\b|" + _FORWARD_GLIDE,
         re.IGNORECASE,
     ),
     "pull_back": re.compile(
@@ -106,9 +110,45 @@ CAMERA_MOVE_PROMPT_RE = re.compile(
     r"tilt(?:s|ing)?[- ]?(?:up|down|upward|downward)?|(?:upward|downward)\s+tilt|"
     r"rack[- ]?focus|panning|pans?\s+(?:left|right|across|sweep)|(?:leftward|rightward|horizontal)\s+(?:pan|sweep)|"
     r"arc(?:ing)?[- ]?(?:orbit|around|glide|move)|orbit(?:s|ing)?|(?:curved|semi[- ]?circular)\s+arc|"
-    r"(?:rising|descending)\s+(?:crane\s+)?glide|glid(?:e|es|ing)\s+(?:forward|backward|leftward|rightward|upward|downward))\b",
+    r"(?:rising|descending)\s+(?:crane\s+)?glide|glid(?:e|es|ing)\s+(?:forward|backward|leftward|rightward|upward|downward))\b|"
+    + _FORWARD_GLIDE,
     re.IGNORECASE,
 )
+# This detector recognizes instructions to the camera, not every motion word.
+# In a locked shot "her chin tilts upward" and "a crane glides upward" are still valid directions.
+_EXPLICIT_CAMERA_MOTION = re.compile(
+    r"\b(?:camera|lens|framing|viewpoint|shot)\b\s*(?::\s*)?"
+    r"(?:(?:is|will|be|should|must|then|now|still|slow|smooth|gentle|subtle|gradual|slight|"
+    r"[a-z]+ly|begins? to|starts? to|continues? to)\s+)*"
+    r"(?:(?:does|makes?|executes?|performs?)\s+(?:an?\s+)?(?:(?:gentle|subtle|gradual)\s+)?)?"
+    r"(?:doll(?:y|ies|ying)|zoom(?:s|ing)?|pan(?:s|ning)?|tilt(?:s|ing)?|orbit(?:s|ing)?|"
+    r"track(?:s|ing)?|cran(?:e|es|ing)|glid(?:e|es|ing)|follow(?:s|ing)?|"
+    r"mov(?:e|es|ing)|shift(?:s|ing)?|rotat(?:e|es|ing)|refocus(?:es|ing)?|"
+    r"pull(?:s|ing)?[- ]+(?:in|back)|push(?:es|ing)?[- ]+in|rack(?:s|ing)?[- ]+focus)\b"
+    r"|\b(?:dolly[- ]+(?:in|out|back)|rack(?:s|ing)?[- ]+focus|zoom(?:s|ing)?[- ]+(?:in|out)|"
+    r"push-in|pull-back|(?:tracking|panning|orbiting)[- ]+shot|lateral[- ]+tracking[- ]+glide|arc[- ]+orbit)\b"
+    r"|\b(?:(?:front|rear|side)[- ]follow(?:ing)?[- ](?:glide|track(?:ing)?|shot|move)|close[- ]up pushing in)\b"
+    rf"|{_DIRECTION_LEAD}(?:pan (?:left|right|across)|tilt (?:up|down)|crane (?:up|down|rise|descend)|"
+    r"push in|pull back|orbit around|(?:upward|downward) tilt|horizontal sweep|curved arc gliding|"
+    r"(?:rising|descending)(?: crane)? glide|forward glide)\b"
+    r"|(?:镜头|机位|相机|摄影机|摄像机)\s*[:：]?\s*"
+    r"(?:缓缓|缓慢|平稳|稍微|慢慢|逐渐|(?:向|往)[左右前后上下])*"
+    r"(?:推进|推近|推远|拉远|环绕|跟拍|平移|摇移|移动|变焦|转向|"
+    r"围?绕着?[^，。；,.;]{1,10}(?:移动|旋转|滑动))",
+    re.IGNORECASE,
+)
+_NEGATED_CAMERA_MOTION = re.compile(
+    r"(?:\b(?:no|not|never|without|avoid|instead of|rather than|don['’]t|doesn['’]t)"
+    r"(?:\s+(?:a|the|any|camera|lens|slow|smooth|gradual|slight|intentional))*|"
+    r"不|不要|不让|无|禁止|避免)\s*$", re.IGNORECASE,
+)
+_NEGATED_MOVE_LIST = re.compile(
+    r"\b(?:no|not|without|avoid)\s+(?:(?:pann?ing|pan|tilting|tilt|zoom(?:ing)?(?: in| out)?|"
+    r"dolly(?:ing)?(?:[- ]in|[- ]out|[- ]back)?|orbit(?:ing)?)(?:,\s*|\s+)(?:(?:or|and)\s+)?)+$",
+    re.IGNORECASE,
+)
+_WIDE_POSE_LOCK = "The camera holds the opening viewpoint, framing and focus for the full take."
+
 DAMPENING_ADVERB_RE = re.compile(
     r"\b(?:locked|steady|steadily|gentl\w*|soft\w*|calm\w*|slow\w*|subtle\w*|faint\w*|unhurried\w*|lazily|quietly|serene\w*)\b",
     re.IGNORECASE,
@@ -147,10 +187,22 @@ def has_camera_move_intent(prompt: str) -> bool:
     return bool(CAMERA_MOVE_PROMPT_RE.search(prompt or ""))
 
 
+def explicit_camera_motion(prompt: str) -> str | None:
+    for match in _EXPLICIT_CAMERA_MOTION.finditer(prompt):
+        prior = prompt[:match.start()]
+        cue = match.group().strip()
+        if _NEGATED_CAMERA_MOTION.search(prior):
+            continue
+        if _NEGATED_MOVE_LIST.search(prior) and not re.match(r"(?:camera|lens|shot|viewpoint|framing)\b", cue, re.I):
+            continue
+        return cue
+    return None
+
+
 def analyze_motion_prompt(
     prompt: str,
     *,
-    camera_move: bool = False,
+    camera_move: bool | None = None,
     end_image: bool = False,
     acting_span: str | None = None,
     end_strength: float | None = None,
@@ -164,12 +216,13 @@ def analyze_motion_prompt(
             f"over_dampened_prompt: {len(damp)} slow/soft/locked adverbs ({', '.join(damp[:6])}) "
             "may collapse LTX-2.3 into a near-static breathing still; keep <= 2 dampening adverbs and describe crisp physical beats"
         )
-    if (camera_move or has_camera_move_intent(text)) and LOCKED_FRAME_RE.search(text):
+    effective_move = has_camera_move_intent(text) if camera_move is None else camera_move
+    if effective_move and LOCKED_FRAME_RE.search(text):
         warnings.append(
             "conflicting_camera_prompt: prompt combines 'Static locked frame'/'Locked steady' with camera movement; "
             "remove the locked prefix so the planned camera move can execute"
         )
-    families = detect_camera_move_families(text)
+    families = detect_camera_move_families(text) if effective_move else []
     if len(families) >= 2 and not (len(families) == 2 and frozenset(families) in ALLOWED_COMPOUND_CAMERA_PAIRS):
         warnings.append(
             f"multi_camera_move_conflict: prompt stacks multiple primary camera moves ({', '.join(families)}) in one clip; "
@@ -243,7 +296,7 @@ def build_ltx2_i2v_graph(
     strength: float = 0.95,
     end_image_ref: str | None = None,
     end_strength: float = 0.75,
-    camera_move: bool = False,
+    camera_move: bool | None = None,
     img_compression: int = 18,
     temporal_size: int = 0,
     temporal_overlap: int = 24,
@@ -255,7 +308,8 @@ def build_ltx2_i2v_graph(
     upscaler = models["upscaler"]
     eff_cond_fps = float(cond_fps) if cond_fps and float(cond_fps) > 0 else float(fps)
     eff_sampler = sampler_name if sampler_name and sampler_name != "auto" else "euler"
-    eff_camera_move = bool(camera_move) or has_camera_move_intent(prompt)
+    # Callers may supply a resolved lock; never infer movement again from the prompt in that case.
+    eff_camera_move = has_camera_move_intent(prompt) if camera_move is None else camera_move
     eff_negative = negative if negative is not None else (CAMERA_MOVE_NEGATIVE if eff_camera_move else DEFAULT_NEGATIVE)
     graph: dict[str, Any] = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt}},
@@ -424,7 +478,7 @@ def resolve_ltx_i2v(
     upscale: bool,
     end_image_ref: str | None = None,
     end_strength: float = 0.75,
-    camera_move: bool = False,
+    camera_move: bool | None = None,
 ) -> tuple[str, dict[str, Any], compute.ResolvedNode]:
     models_cfg = cfg.get("models") or {}
     candidates: list[tuple[str, str]] = []
@@ -583,13 +637,10 @@ def main() -> int:
         c_shot = next((s for s in c_spec.get("shots", []) if s.get("key") == key), None)
         if c_shot is None:
             ap.error(f"shot '{key}' not found in {args.continuity_spec}")
+    from acting_plan import shot_acting_span
+    planned_span = shot_acting_span(c_shot) if c_shot else None
     if args.acting_span == "auto":
-        raw_span = (
-            (c_shot.get("acting_span") or (c_shot.get("storyboard") or {}).get("acting_span"))
-            if isinstance(c_shot, dict)
-            else None
-        )
-        eff_acting_span = str(raw_span).strip().lower() if isinstance(raw_span, str) and raw_span.strip() else None
+        eff_acting_span = planned_span
         if eff_acting_span not in ACTING_STRENGTH_PRESETS:
             eff_acting_span = None
     elif args.acting_span == "none":
@@ -613,6 +664,14 @@ def main() -> int:
             args.prompt = f"{args.prompt.rstrip('. ')}. {clause}"
         else:
             print(f"[ltx-i2v] WARNING: shot '{key}' has no continuity bible entry; prompt left unchanged", file=sys.stderr)
+    locked_pose = "wide_pose" in (planned_span, eff_acting_span)
+    if locked_pose:
+        requested_move = "--camera-move" if args.camera_move else explicit_camera_motion(args.prompt)
+        if requested_move:
+            ap.error(f"wide_pose requires a locked camera; remove {requested_move!r} or put the move in another shot")
+        if not args.prompt.startswith(_WIDE_POSE_LOCK):
+            args.prompt = f"{_WIDE_POSE_LOCK} {args.prompt}"
+    camera_move = not locked_pose and (args.camera_move or has_camera_move_intent(args.prompt))
     label = args.shot or args.image.stem
     issues = (
         cont.footwear_issues(label, args.prompt)
@@ -624,7 +683,7 @@ def main() -> int:
         ap.error(issues[0])
     prompt_warnings = analyze_motion_prompt(
         args.prompt,
-        camera_move=args.camera_move,
+        camera_move=camera_move,
         end_image=(args.end_image is not None),
         acting_span=eff_acting_span,
         end_strength=args.end_strength,
@@ -731,7 +790,7 @@ def main() -> int:
             upscale=not args.no_upscale,
             end_image_ref=("<uploaded_end>" if args.end_image is not None else None),
             end_strength=args.end_strength,
-            camera_move=args.camera_move,
+            camera_move=camera_move,
         )
 
     # Auto native-1080p base resolution on high-VRAM Colab GPUs (96GB G4 / 80GB H100 / A100)
@@ -781,7 +840,7 @@ def main() -> int:
         strength=args.strength,
         end_image_ref=end_ref,
         end_strength=args.end_strength,
-        camera_move=args.camera_move,
+        camera_move=camera_move,
         img_compression=args.img_compression,
         temporal_size=eff_temporal_size,
         temporal_overlap=args.temporal_overlap,
@@ -836,7 +895,7 @@ def main() -> int:
         "end_image": str(args.end_image) if args.end_image is not None else None,
         "end_strength": args.end_strength if args.end_image is not None else None,
         "compact_continuity": use_compact_cont,
-        "camera_move": bool(args.camera_move) or has_camera_move_intent(args.prompt),
+        "camera_move": camera_move,
         "local_draft": bool(args.local_draft),
         "prompt_warnings": prompt_warnings,
         "vram_warnings": vram_warnings,

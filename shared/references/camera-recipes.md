@@ -2,9 +2,20 @@
 
 Single shared reference for `poetry-video-preprocessing` (first-frame staging & storyboard `camera_move` selection) and `poetry-video-production` (pure-positive `CFG = 1.0` I2V motion prompting for Colab `LTX-2.3` and Google Flow `omni-1.2`). Pair with [acting-and-blocking.md](acting-and-blocking.md) for character blocking geometry, dynamic `first.png -> last.png` pose arcs (`wide_pose` / `subtle_micro` / `locomotion`), the Lock-the-World / Free-the-Body rule, and LTX-2.3 single-take biomechanical phrasing. All recipes obey the channel's [shared visual invariants](episode-standards.md#shared-visual-invariants) (Light Chaser theatrical 3D Guofeng, zero hardware/overlay nouns, zero eerie triggers, warm Xuan paper with dark-ink brushwork).
 
+## Direct attention across shots
+
+Read each edition in play order. At each beat, ask **what should the eye find first, what leads it elsewhere, and what becomes clear there?** Write the answer in Chinese in `storyboard.camera`, not just a move name. Put the link from the preceding view in the incoming shot’s `cut_reason` in that edition. If staying put conveys more, say what we would lose by cutting. Translate that choice into `framing`, both endpoint prompts and the animation direction. The note alone does not direct the models.
+
+- **Enter the moment.** At the [opening](art-bible.md#opening-shot), show a readable subject in its setting from frame zero. If the verse starts in motion, catch the action already underway, leave room ahead and keep a landmark in sight. Let the path open beside the subject in one follow, or pick up the motion in a wider view. A quiet opening can draw the eye with a change of light, distance or expectation. Stay with the first thought through the [spoken opening](appreciation-script.md#spoken-opening); never borrow a later climax.
+- **Stay, move or cut.** Hold when distance, hesitation or contact is the point. Follow only as far as the action takes us. If a look, sound or opening in the landscape changes what matters, let the cue register before revealing its source or effect. Move within the [verified view](scene-context.md#from-the-brief-to-the-actual-image) if the route itself matters. Otherwise cut to approved coverage. When absence matters, show the response without inventing a source.
+- **Land the change.** Let the new relationship read before leaving it. Across a continuous action, match its phase and screen direction. Carry a landmark or eyeline through a change of height or scale. Show a turn or re-establish the axis before reversing direction. Give a new place or memory its own scene, not an invented extension of the set. Plan cuts between clips, not inside an I2V prompt.
+- **Check the sequence.** If every line gets the same push or unveiling, try removing one. Keep a repeated move when it continues a journey or changes the meaning of a familiar view. In commentary let the [focal words](appreciation-script.md#carry-the-thread-into-the-shots) decide what to notice afresh. Leave room for the last image to settle before the closing card.
+
 ## 1. Camera move taxonomy, first-frame preconditions & failure guardrails
 
-Keep **at most ONE dominant camera move per `4–10 s` clip** (`gen_ltx2_i2v.py` warns on `multi_camera_move_conflict` when competing camera families are stacked). Keep `locked_still <= 50%` of playable non-finale shots (`storyboard.py`).
+Keep **at most ONE dominant camera move per `4–10 s` clip** (`gen_ltx2_i2v.py` warns on `multi_camera_move_conflict` when competing camera families are stacked). Match the approved endpoints. Use `camera_progression` for a change of framing or focus. A held **actor** can still have a moving view: use `acting_span: deliberate_hold` with a concrete `hold_reason` and `endpoint_delta_type: camera_progression`. A `wide_pose` always locks the view.
+
+`plan` flags three consecutive uses of a moving camera label or more than 50% `locked_still` among at least three declared non-finale shots **per edit**. Check for dead time or repetition, not a target mix. Never move a camera to clear a warning. Judge the result in [playback](quality-and-consistency-gate.md#first-view-check).
 
 | `camera_move` | Chinese label | Poetic / dramatic job | First-frame precondition (`first.png` setup) | When NOT to use (I2V failure guard) |
 | --- | --- | --- | --- | --- |
@@ -22,10 +33,10 @@ Keep **at most ONE dominant camera move per `4–10 s` clip** (`gen_ltx2_i2v.py`
 
 ## 2. Pre-animation staging & acting preconditions
 
-Design `first.png` and `last.png` in preprocessing so I2V animates **expressive, physically grounded acting** rather than stiff mannequins or distorted limbs (see [acting-and-blocking.md](acting-and-blocking.md) for blocking geometry, Line of Action, and `wide_pose` archetypes):
+Design `first.png` and `last.png` in preprocessing so I2V animates **expressive, physically grounded acting** rather than stiff mannequins or distorted limbs (see [acting-and-blocking.md](acting-and-blocking.md) for staging, movement and continuity across cuts):
 
 1. **Lock-the-World / Free-the-Body on `wide_pose` acting shots:** For bold full/upper-body posture arcs (pushing off a table corner to toast, straightening from a bowed cliff lean into the wind, collapsing back into an armchair), keep camera framing, set perspective, and grounded foot placement **identical** across `first.png` and `last.png` (`camera_move: locked_still`, `acting_span: wide_pose`, `endpoint_delta_type: same_frame_acting`) so 100% of LTX-2.3's motion budget goes into spine, arm, sleeve, and facial choreography rather than fighting a simultaneous zoom. Reserve big camera moves (`pull_back_reveal`, `crane_rise`, `lateral_track`, `pan_sweep`, `arc_orbit`) for scenic vistas, `locomotion`, or `subtle_micro` beats.
-2. **Dynamic hand & prop staging (never frozen turnaround arms):** On knocking, pouring, cup-lifting, page-turning, or letter-holding beats, pose the body with clear asymmetric weight transfer and silhouette separation outside the torso; for delicate finger contact (`subtle_micro`), start fingers close to the prop surface along a clean single-axis path to avoid extra-finger fusion, while for bold `wide_pose` hoists/sweeps let the arm sweep clearly across open negative space inside `4.0–5.5 s`.
+2. **Dynamic hand & prop staging (never frozen turnaround arms):** On knocking, pouring, cup-lifting, page-turning, or letter-holding beats, frame the contact against a clear background; for delicate finger contact (`subtle_micro`), start fingers close to the prop surface along a clean single-axis path to avoid extra-finger fusion, while for bold `wide_pose` hoists/sweeps let the arm sweep clearly across open negative space inside `4.0–5.5 s`.
 3. **Portrait turn ceiling (`<= 90°`):** For head turns, glances back (`回眸`), or profile-to-three-quarter turns, keep rotation `<= 90°` and preserve rounded eye anatomy so facial identity stays locked to the cast sheet.
 4. **Two-person staggered blocking & gesture hygiene:** Stagger depth and torso angles along the shared eyeline; assign the active gesture to one primary actor while the listener shows an asymmetrical grounded reaction (head incline, lowered sleeve, torso shift) — never script simultaneous competing arm swings for both characters in one clip.
 5. **Static vessel during fluid physics:** When pouring tea/wine or showing ripples, droplets, or rising steam, keep the receiving cup/pot grounded and avoid moving the container and camera simultaneously.
@@ -61,7 +72,7 @@ Adapt these reusable patterns to the episode's dynasty, palette, and `continuity
    - *Guard:* Keep pedestrians at medium-wide scale (never close-up random background faces).
 6. **Desert / Frontier Lone Horizon (`大漠孤影拉远`)** — `pull_back_reveal` · `camera_progression`
    - *First frame:* Small cloaked rider or traveler standing along a sunlit dune crest with sharp wind-carved sand ridges.
-   - *I2V pattern:* `"Wide pull-back widening and lifting from the lone traveler on the dune ridge; fine sand streams low across the golden crests under warm late light."`
+   - *I2V pattern:* `"Wide pull-back widening from the lone traveler on the dune ridge; fine sand streams low across the golden crests under warm late light."`
    - *Guard:* Keep the figure genuinely small relative to the terrain for scale.
 7. **Forest Tyndall Light Glide (`林间光柱穿行`)** — `slow_dolly_in` · `camera_progression`
    - *First frame:* Mossy cedar/bamboo path with angled morning sunbeams piercing the canopy along an open central corridor.
@@ -74,11 +85,11 @@ Adapt these reusable patterns to the episode's dynasty, palette, and `continuity
 
 ### B. Character emotion, gaze & human presence
 
-9. **Profile Turn & Gentle Recognition (`人物回眸`)** — `slow_dolly_in` · `same_frame_acting` (or `camera_progression`)
+9. **Profile Turn & Gentle Recognition (`人物回眸`)** — `slow_dolly_in` · `camera_progression`
    - *First frame:* Medium close-up in warm sidelight or golden backlight, figure standing in three-quarter profile with readable cheek/eye brightness.
    - *I2V pattern:* `"Smooth push-in toward her face as she pauses, turns her head from profile to a three-quarter glance toward the foreground, hair strands lifting in the breeze while a faint warm smile settles at the corners of her mouth."`
    - *Guard:* Keep turn `<= 90°`; preserve facial illumination against backlight.
-10. **Intimate Gaze Shift (`眼神微动流露心绪`)** — `locked_still` or `slow_dolly_in` · `same_frame_acting`
+10. **Intimate Gaze Shift (`眼神微动流露心绪`)** — `locked_still` · `same_frame_acting`
     - *First frame:* Natural window-lit close-up showing rounded animated eyes, clear eyelids, and grounded cheek/nose lighting.
     - *I2V pattern:* `"Intimate still framing holding on his eyes; he blinks once, his brow eases, his gaze lifts from the tabletop toward the bright doorway as dappled leaf shadows drift across his cheek."`
     - *Guard:* Avoid extreme crying/screaming facial distortions; convey emotion through blinks, gaze direction, breath, and shoulder drop.
@@ -109,7 +120,7 @@ Adapt these reusable patterns to the episode's dynasty, palette, and `continuity
     - *First frame:* Warm timber study desk with a porcelain teacup, inkstone, glowing oil lamp, and rain-beaded lattice window overlooking soft night foliage.
     - *I2V pattern:* `"Composed still framing across the study desk; fine curls of white steam rise from the teacup, the oil-lamp flame sways once in a draft, and clear raindrops slide down the wooden lattice."`
     - *Guard:* Keep tabletop scrolls/books rendered as warm Xuan paper with vertical ink brushwork (never blank white paper).
-17. **Hand Turning a Page / Wind-Settled Scroll (`翻书/风翻定页特写`)** — `locked_still` or `slow_dolly_in` · `same_frame_acting`
+17. **Hand Turning a Page / Wind-Settled Scroll (`翻书/风翻定页特写`)** — `slow_dolly_in` · `camera_progression`
     - *First frame:* Angled close-up of an open thread-bound classic on warm Xuan paper filled with vertical dark-ink brush columns, fingers already resting on the page edge (or open pages exposed to a window breeze).
     - *I2V pattern:* `"Warm angled close-up pushing in as slender fingers lift and turn one cream Xuan paper page with vertical dark-ink brushwork smoothly to rest, while fine sunlit dust drifts through the window beam."`
     - *Guard:* Keep hand action single-axis and unhurried; never request specific legible tiny characters on every flipping page.

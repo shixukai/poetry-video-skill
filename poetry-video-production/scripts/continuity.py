@@ -685,6 +685,11 @@ def compose_keyframe_prompt(shot: dict, bible: dict, roles: list[str]) -> str:
     if not body:
         prefix = CHAR_STYLE_PREFIX if characters else STYLE_PREFIX
         lead = ", ".join(x for x in (prefix, shot.get("framing", "").strip()) if x)
+        # The broad action can include the ending. Prefer the authored opening pose.
+        notes = shot.get("storyboard")
+        first = notes.get("first") if characters and isinstance(notes, dict) else None
+        if not entry and isinstance(first, str) and first.strip():
+            entry = first.strip()
         body = lead if entry else f"{lead}, {shot['action'].strip()}"
     elif characters:
         body = animated_character_prompt(body)

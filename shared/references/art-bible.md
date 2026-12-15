@@ -61,7 +61,7 @@ Inspect the temple under the headwear in front and profile, then under the scene
 
 ## Opening shot
 
-**The first played shot (`镜头 01`) of each edition must hook and retain viewers inside the first 2 seconds from frame 0 alongside the [spoken opening](appreciation-script.md#spoken-opening) by being visually stunning (`visual_awe` · 视觉惊艳), suspenseful (`suspense` · 悬疑留白), or both (`both` · 惊艳兼悬疑).** Never open with a flat, evenly lit, mid-distance standing or walking warm-up shot.
+**The first played shot (`镜头 01`) of each edition must give viewers a clear visual reason to stay within the first 2 seconds from frame 0 alongside the [spoken opening](appreciation-script.md#spoken-opening): visual awe (`visual_awe` · 视觉惊艳), poetic suspense (`suspense` · 悬疑留白), or both (`both` · 惊艳兼悬疑).** Never open with a flat, evenly lit, mid-distance standing or walking warm-up shot.
 
 Choose one of three opening-hook strategies grounded in the words heard first, frame the figure and surroundings together where people appear, and leave a breathable zone for the opening title:
 
@@ -74,13 +74,14 @@ Choose one of three opening-hook strategies grounded in the words heard first, f
     - *Unfinished action:* In 《游园不值》, the visitor's knuckles pause mid-knock on the closed timber wicket gate while mossy silence holds — the closed gate and suspended hand make the viewer wait with him before his gaze discovers the apricot blossom above the wall.
     - *Intimate detail & tension:* A night reader sits beside a rain-beaded window; warm lamplight carves half the face and a warm Xuan paper letter bearing vertical dark-ink handwriting while a sudden draft lifts the page corner and the reader's hand reaches to press it down — inviting curiosity about the letter and the night outside.
     - *Delayed reveal or counterpoint:* Frame a figure partly glimpsed through rain-streaked lattice, gauze, or swaying lanterns; pull focus (`rack_focus`) from a foreground token (steaming second cup, fallen hairpin, rippling ink reflection) to a guarded gaze; or hold one motionless poet centered while a blurred lantern crowd rushes past.
-  - **Humane suspense boundary:** Poetic suspense means intrigue, emotional tension, and visual curiosity — NEVER eerie, spooky, sinister, or horror-styled imagery ([No eerie or horror imagery](#no-eerie-or-horror-imagery)) and never commercial gimmicks excluded by [camera-recipes.md](camera-recipes.md#4-explicitly-excluded-moves--motifs) (whip-pan, FPV dive, Hitchcock dolly-zoom).
-- **Combined (`both` · 惊艳兼悬疑) — strongest viewer retention:**
+  - **Humane suspense boundary:** Poetic suspense means intrigue, emotional tension, and visual curiosity — NEVER eerie, spooky, sinister, or horror-styled imagery ([No eerie or horror imagery](#no-eerie-or-horror-imagery)) and never commercial gimmicks excluded by [camera-recipes.md](camera-recipes.md#4-explicitly-excluded-moves--motifs-do-not-adopt-into-classical-poetry) (whip-pan, FPV dive, Hitchcock dolly-zoom).
+- **Combined (`both` · 惊艳兼悬疑) — one unresolved beat inside a striking image:**
   - Anchor theatrical visual spectacle with an immediate unresolved human beat (for example, a blazing lantern-lit river night where one lone figure stops mid-step and turns back toward a single fading lantern in the crowd, or a dramatic sunset cliff above rolling clouds where a rider reins in at the sheer drop).
 
 **Authoring & phone-feed gate (reject flat openers):**
+- Pick the strategy that makes the poem's first action, change of light or shift of attention legible without lettering. Carry that beat through the opening into the first line of the work; unrelated spectacle and piling on effects do not make a stronger opening.
 - Declare `opening_hook_type` (`visual_awe` | `suspense` | `both`), a visible `storyboard.action` within `0–2 s`, and Chinese `storyboard.opening_hook` (stating the concrete visual spectacle or unanswered question that stops the viewer) on each edition's first shot in `keyframes_spec.json`.
-- Avoid starting an episode on a lifeless `locked_still` or `deliberate_hold` unless deliberate stillness is itself a razor-sharp suspense freeze with unmistakable internal living motion (widening water gap, trembling flame, fluttering page corner, drifting snow/sparks) and clear visual tension.
+- A fixed viewpoint is not a frozen image. Require visible action, light or spatial change even when the figure waits. Follow the [camera decision](camera-recipes.md#direct-attention-across-shots) rather than forcing a move or inventing suspense.
 - Hide all text and inspect the generated `first.png` and `last.png` at phone-feed width during visual review (`opening_hook_observation`). If the focal hook or gesture fails to pop immediately — or reads like a routine establishing warm-up — tighten scale, sharpen light/color contrast, strengthen foreground depth, or stage a sharper suspense beat and redraw before approving.
 
 ## High-Spec Cloud Compute Profile (`Colab Pro+ 96GB G4 / 80GB H100 / A100` — Primary Engine)

@@ -2,6 +2,8 @@
   "_notes": [
     "Save as publish_covers.json in the local episode workspace and run preprocess.py covers <episode>.",
     "Replace the angle-bracketed text fields with finished Chinese cover copy before rendering.",
+    "Both cuts share these JPEGs. Use imagery from the poem; leave edition labels and commentary promises to the matching release title.",
+    "Set episode_label once if numbered. Optional badge (A, B, 4:3) and subtitle (vertical) override the channel defaults. Leave tagline empty or add a line that fits both cuts.",
     "Each keyframe must depict a person. Set character to their cast ID for a storyboard frame, or their name or role for separate approved cover artwork. Check the person remains recognizable in each final crop.",
     "Paths resolve from the local episode workspace. Dedicated cover artwork can live under refs/.",
     "SourceHanSerifSC-Heavy.ttf lines (verse_col_1/2, hook_line_1/2, bottom_line_1/2) must be pure Hanzi (no spaces, middots, digits, or Latin) to prevent subset tofu boxes.",
@@ -10,7 +12,7 @@
   ],
   "schema_version": "3.0.0",
   "output_dir": "covers",
-  "episode_label": "EP0X",
+  "episode_label": "",
   "title": "<poem_title>",
   "author": "<dynasty>·<author>",
   "seal": "<two-character pen name>",
@@ -22,7 +24,6 @@
     "dark_theme": false,
     "crop_cx": 0.35,
     "crop_cy": 0.50,
-    "badge": "古诗词赏析 · EP0X",
     "verse_col_1": "<five- or seven-character verse line in Hanzi>",
     "verse_col_2": "<second verse line in Hanzi>",
     "accent_indices_1": [2, 3],
@@ -35,11 +36,10 @@
     "text_side": "left",
     "crop_cx": 0.60,
     "crop_cy": 0.45,
-    "badge": "国风动画 · 古诗词赏析 EP0X",
     "meta_line": "<dynasty>·<author>  |  <year CE>·<place name>",
     "hook_line_1": "<short hook in Hanzi>",
     "hook_line_2": "<key verse line in Hanzi>",
-    "tagline": "全诗朗诵 + 娓娓细讲 · <one understated subtitle>"
+    "tagline": ""
   },
   "cover_4x3": {
     "style": "emotional",
@@ -49,11 +49,10 @@
     "text_side": "left",
     "crop_cx": 0.58,
     "crop_cy": 0.45,
-    "badge": "古诗词赏析 · EP0X",
     "meta_line": "<dynasty>·<author>  |  <year CE>·<place name>",
     "hook_line_1": "<short hook in Hanzi>",
     "hook_line_2": "<key verse line in Hanzi>",
-    "tagline": "全诗朗诵 + 娓娓细讲 · <one understated subtitle>"
+    "tagline": ""
   },
   "cover_vertical": {
     "keyframe": "frames/<character_shot_with_headroom>/first.png",
@@ -62,7 +61,6 @@
     "top_dark": false,
     "crop_cx": 0.50,
     "crop_cy": 0.52,
-    "subtitle": "<dynasty>·<author>  |  古诗词赏析 EP0X",
     "bottom_line_1": "<first featured verse line in Hanzi>",
     "bottom_line_2": "<second featured verse line in Hanzi>",
     "bottom_quote": "<complete opening or featured couplet, with a Chinese comma if needed>"

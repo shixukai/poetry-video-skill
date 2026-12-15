@@ -143,4 +143,4 @@ python -X utf8 "<skill_dir>/scripts/archive_episode.py" verify --slug "<episode_
 
 ## 5. Post-publish data retrospective (on demand)
 
-When the creator commissions a platform performance review or supplies exported backend analytics, load [platform-retrospective.md](references/platform-retrospective.md) (and optionally run `scripts/platform_evidence.py` for exact-time curve alignment and comment deduplication). Close with a concise `next_production_brief` to feed back into `poetry-video-production`.
+When the creator commissions a platform performance review or supplies exported backend analytics, load [platform-retrospective.md](references/platform-retrospective.md) (and optionally run `scripts/platform_evidence.py` for exact-time curve alignment and comment deduplication). Close with one [`next_production_brief`](references/platform-retrospective.md#4-output-a-compact-next_production_brief) for the owning next-episode stage.

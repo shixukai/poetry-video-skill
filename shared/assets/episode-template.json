@@ -4,7 +4,7 @@
     "Use the actual Chinese title, attribution, seal text and verse in on-screen fields before rendering.",
     "When importing a verified storyboard, set preprocess_handoff to its qa/preprocess/handoff.json and preprocess_frames_dir to the local staged 1920x1080 PNG folder so build_episode_master.py re-verifies shot order, native canvas, frame bytes (no thumbnails), poem text and closing typography before building.",
     "delivery_slug: the shared episode name <author>_<poem_title>[_<subtitle>] (poem_index.episode_slug), identical to the preprocessing package folder.",
-    "shots: unique clip files in play order; group by beat, optional weight splits a long beat; exactly one span=finale shot for the closing full-poem card.",
+    "shots: unique clip files in play order; group by beat, optional weight splits a long beat; exactly one span=finale shot for the closing full-poem card. Adapt each incoming cut_reason to the preceding view in that edition.",
     "Set work_form to poem, ci or prose in both editions. Use opening_quote null and voice_offset_s 0. Follow shared/references/appreciation-script.md#spoken-opening.",
     "Beat 1 pairs the spoken title and author with the first lines of text. Two unweighted shots for these two segments split in the pause after the name. Include just one beat 1 overlay.",
     "Keep finale_hold_s within 5.5-7.5 (default 6.80). The builder sets finale_start to last speech end + 0.55 s.",
@@ -53,27 +53,29 @@
       "beat": 1,
       "file": "shot_01_title.mp4",
       "scene": "s1_<set>",
-      "keyframe": "kf01_<scene>_opening",
-      "cut_reason": "<Chinese visual or sound connection from the spoken title and author to the first line>"
+      "keyframe": "kf01_<scene>_opening"
     },
     {
       "beat": 1,
       "file": "shot_02_poem_arc.mp4",
       "scene": "s1_<set>",
       "keyframe": "kf02_<scene>_medium",
+      "cut_reason": "报完篇名和作者，接住旅人向下的视线，切近看他为什么迟迟不落脚。",
       "seam_rgb": [224, 228, 224]
     },
     {
       "beat": 2,
       "file": "shot_03_poem_second.mp4",
       "scene": "s1_<set>",
-      "keyframe": "kf03_<scene>_clearing"
+      "keyframe": "kf03_<scene>_clearing",
+      "cut_reason": "他站直望向山脊，切回稍宽的画面，看见光从他等待的方向照到脚下。"
     },
     {
       "beat": 3,
       "file": "shot_04_appreciation_a.mp4",
       "scene": "s1_<set>",
       "keyframe": "kf04_<scene>_detail",
+      "cut_reason": "朗诵结束，切近看他一直望向远山的眼睛，等目光落下来。",
       "weight": 1.0,
       "seam_rgb": [224, 228, 224]
     },
@@ -82,6 +84,7 @@
       "file": "shot_05_appreciation_b.mp4",
       "scene": "s1_<set>",
       "keyframe": "kf05_<scene>_valley",
+      "cut_reason": "循着他望向右下方的目光，看雾里重新露出的路。",
       "weight": 1.0,
       "seam_rgb": [224, 228, 224]
     },
@@ -89,13 +92,15 @@
       "beat": 4,
       "file": "shot_06_appreciation_turn.mp4",
       "scene": "s1_<set>",
-      "keyframe": "kf06_<scene>_turn"
+      "keyframe": "kf06_<scene>_turn",
+      "cut_reason": "接住刚露出的石阶，把路和远山放回同一个画面。"
     },
     {
       "span": "finale",
       "file": "shot_finale_horizon.mp4",
       "scene": "s1_<set>",
       "keyframe": "kf_finale_horizon",
+      "cut_reason": "沿远山的轮廓停在天际，让最后一句留下的画面陪着全诗。",
       "seam_rgb": [232, 226, 214]
     }
   ],

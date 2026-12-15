@@ -474,11 +474,9 @@ def load_plan(episode, check_files, *, config=None, legacy_clues=True):
         for w in report.get("warnings") or []:
             if w not in continuity_warnings:
                 continuity_warnings.append(w)
-    from storyboard import acting_choreography_warnings, camera_diversity_warnings, opening_hook_warnings
+    from storyboard import camera_diversity_warnings, opening_hook_warnings
     used_shots = {k: shots[k] for k in used}
-    acting_warns = acting_choreography_warnings(used_shots, orders, bible=bible)
-    schema_acting_warns = [w for w in acting_warns if "unknown acting_span" in w or "combines acting_span='wide_pose'" in w]
-    for w in [*camera_diversity_warnings(used_shots, orders), *opening_hook_warnings(config, used_shots, orders), *schema_acting_warns]:
+    for w in [*camera_diversity_warnings(used_shots, orders), *opening_hook_warnings(config, used_shots, orders)]:
         if w not in continuity_warnings:
             continuity_warnings.append(w)
     width, height = config.get("size", MASTER_SIZE)
@@ -496,21 +494,19 @@ def load_plan(episode, check_files, *, config=None, legacy_clues=True):
             refs.add(bible_path.parent / entity["sheet"])
     if bible.get("item_sheet"):
         refs.add(bible_path.parent / bible["item_sheet"])
-    for scene in bible.get("scenes", {}).values():
+    # Preserve the role of each master. An image that also serves as cast, item
+    # or channel reference remains in refs independently of its scene use.
+    scene_refs = {}
+    for sid, scene in bible.get("scenes", {}).items():
         master = scene.get("master")
-        if scene.get("master_image"):
-            refs.add(bible_path.parent / scene["master_image"])
-        elif master in used:
-            refs.add(episode / "frames" / master / "first.png")
+        current = scene_master_file(episode, spec_path, spec, bible, bible_path, sid)
+        if current:
+            scene_refs[sid] = current
+        elif scene.get("master_image"):
+            scene_refs[sid] = bible_path.parent / scene["master_image"]
         elif master:
-            candidates = [
-                episode / "refs" / f"{master}.png",
-                episode / "refs" / f"{master}.jpg",
-                spec_path.parent / spec.get("out_dir", "keyframes") / f"{master}.png",
-                spec_path.parent / spec.get("out_dir", "keyframes") / f"{master}.jpg",
-            ]
-            refs.add(next((p for p in candidates if p.is_file()), candidates[0]))
-    return {k: shot for k, shot in shots.items() if k in used}, orders, (width, height), bible, refs, continuity_warnings
+            scene_refs[sid] = episode / "refs" / f"{master}.png"
+    return {k: shot for k, shot in shots.items() if k in used}, orders, (width, height), bible, (refs, scene_refs), continuity_warnings
 
 
 def process_project(command, episode, root, *, read_only=False, requested_master=None):
@@ -559,7 +555,8 @@ def process_project(command, episode, root, *, read_only=False, requested_master
 
             overview = episode / OVERVIEW_NAME
             make_overview(overview, project, shots, orders, root)
-        from storyboard import acting_choreography_warnings
+        from storyboard import acting_blockers, acting_choreography_warnings
+        blockers = acting_blockers(shots, orders)
         page = write_storyboard_preview(episode, project, shots, orders, bible, storyboard, overview=overview)
         timing = next((r["appreciation_timing"] for r in orders["appreciation"] if "focus" in r), None)
         return {"status": "planned" if command == "plan" else "preview_ready", "preview_html": page,
@@ -568,8 +565,9 @@ def process_project(command, episode, root, *, read_only=False, requested_master
                 "orders": {e: [{"key": r["key"], "beat": r["beat"]} for r in rows] for e, rows in orders.items()},
                 "storyboard": storyboard.name, "nonstandard_inputs": nonstandard_inputs(project),
                 "finale_typography": assessment,
-                "continuity_warnings": continuity_warnings,
-                "acting_warnings": acting_choreography_warnings(shots, orders, bible=bible),
+                "continuity_warnings": continuity_warnings + [w for group in blockers.values() for w in group],
+                "acting_blockers": list(blockers),
+                "acting_warnings": acting_choreography_warnings(shots, orders, bible=bible, blockers=blockers),
                 "missing_storyboard_fields": missing_fields}
     from frame_review import make_overview, review_frames
 

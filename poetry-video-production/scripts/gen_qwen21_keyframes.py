@@ -50,6 +50,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
 import channel_storage  # noqa: E402
 import continuity as cont  # noqa: E402
+from acting_plan import acting_design_issues, direct_still_pose, edition_shot_keys  # noqa: E402
 from episode_standards import BRAND, hash_file as sha256_file  # noqa: E402
 
 
@@ -313,6 +314,17 @@ def main() -> int:
         coverage = [s for s in rest if s["key"] not in masters]
         shots = coverage if args.coverage_only else boot + [s for s in rest if s["key"] in masters] + coverage
 
+    # Check the selected work only, before writing a board or submitting any part of the batch.
+    blocked = {s["key"]: issues for s in shots if (issues := acting_design_issues(s))}
+    if episode and any(s.get("use_char") or s["key"] in blocked for s in shots):
+        edits = cont.load_json(episode / "preprocess.json").get("editions", {})
+        body, closing = edition_shot_keys(cont.load_json(episode / cfg["manifest"]) for cfg in edits.values())
+        finales = closing - body
+    else:
+        finales = {s["key"] for s in shots if s.get("background_plates")}
+    acting_issues = [issue for key, issues in blocked.items() if key not in finales for issue in issues]
+    if acting_issues:
+        ap.error(" | ".join(acting_issues))
     character_shots = [s for s in shots if s.get("use_char") or s.get("use_char_style_anchor")]
     if character_shots and (not char_style_anchor or (not args.dry_run and not char_style_anchor.is_file())):
         ap.error("Character images require char_style_anchor from an approved Guofeng animation character reference.")
@@ -436,6 +448,9 @@ def main() -> int:
         t0 = time.time()
         seed = int(s.get("seed", 108200 + orig_index[s["key"]])) + args.seed_offset
         prompt, refs = plan(s)
+        if (s.get("use_char") and s.get("continuity") is not False
+                and not s.get("reference_only") and s["key"] not in finales):
+            prompt = direct_still_pose(prompt, s, "first")
         issues = (
             cont.footwear_issues(s["key"], prompt)
             + cont.character_style_issues(s["key"], prompt, character=bool(s.get("use_char") or s.get("use_char_style_anchor")))

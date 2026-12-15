@@ -383,7 +383,10 @@ class StoryboardTests(unittest.TestCase):
                     character_style_sample="look up", character_style_face_box=[14, 18, 65, 82],
                     out_dir=str(e / "generated"))
         for shot in spec["shots"][1:3]:
-            shot.update(use_char=True, characters=["poet", "friend"])
+            shot.update(use_char=True, characters=["poet", "friend"], acting_span="subtle_micro",
+                        camera_move="locked_still", endpoint_delta_type="same_frame_acting")
+            shot.setdefault("storyboard", {}).update(blocking="两人侧身错开，近处的人昂首。",
+                                                     acting_arc="目光离开柴门，下颌抬起，望向墙头。")
         put(e / "spec.json", spec)
         return spec
 
@@ -2297,6 +2300,145 @@ class StoryboardTests(unittest.TestCase):
                 put(path, manifest)
                 self.assertIn("Channel typography", self.cli("plan", expected=2)["detail"])
 
+    def test_camera_repeat_coaches_only_the_longer_edit_without_blocking(self):
+        spec = json.loads((self.episode / "spec.json").read_text("utf-8"))
+        for shot in spec["shots"]:
+            shot.update(camera_move="pull_back_reveal", endpoint_delta_type="camera_progression")
+        put(self.episode / "spec.json", spec)
+        result = self.cli("plan")
+        self.assertEqual(result["acting_blockers"], [])
+        repeats = [w for w in result["continuity_warnings"] if w.startswith("camera_repeat:")]
+        self.assertEqual(len(repeats), 1)
+        self.assertIn("appreciation path -> look up -> detail repeat pull_back_reveal", repeats[0])
+
+    def test_repeated_action_is_coached_in_the_edit_that_repeats_it(self):
+        spec = self.add_cast()
+        # Same actor and arc, different framing and punctuation, only paired in appreciation.
+        spec["shots"][2].update(camera_move="slow_dolly_in", endpoint_delta_type="camera_progression")
+        spec["shots"][2]["storyboard"]["acting_arc"] = "目光离开柴门，下颌抬起； 望向墙头！"
+        put(self.episode / "spec.json", spec)
+        for command in ("plan", "preview"):
+            report = self.cli(command)
+            self.assertEqual(report["acting_blockers"], [])
+            repeated = [w for w in report["acting_warnings"] if "acting_repeat:" in w]
+            self.assertEqual(len(repeated), 1)
+            self.assertIn("appreciation look up -> detail", repeated[0])
+            self.assertIn("poet", repeated[0])
+        # A continued response with the same acting span is fine.
+        spec["shots"][2]["storyboard"]["acting_arc"] = "目光仍在墙头，叩门的手松开垂下。"
+        put(self.episode / "spec.json", spec)
+        self.assertEqual(self.cli("plan")["acting_warnings"], [])
+
+    def test_acting_plan_is_readable_but_invalid_performers_cannot_start_new_art(self):
+        spec = self.add_cast()
+        path = self.episode / "spec.json"
+        pilot, detail = spec["shots"][1:3]
+        args = ("--kind", "pilot", "--shot", "look up", "--prompt", "旅人立在门边。")
+        del pilot["acting_span"]
+        detail["acting_span"] = "wide_pose"
+        detail["camera_move"] = "arc_orbit"
+        put(path, spec)
+        plan = self.cli("plan")
+        self.assertEqual(plan["acting_blockers"], ["look up", "detail"])
+        self.assertIn("missing acting_span", self.cli("image-job", expected=2, extra=args)["detail"])
+        self.assertFalse((self.episode / "prompts").exists())
+
+        # The direct Qwen path checks the selected shots, even with --skip-lint.
+        cmd = [sys.executable, "-B", str(CHECK.parent / "gen_qwen21_keyframes.py"), "--spec", str(path),
+               "--dry-run", "--skip-lint", "--only"]
+        result = subprocess.run([*cmd, "detail"], cwd=self.episode, env=self.env, capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("wide_pose requires locked_still", result.stderr)
+
+        # A bad later shot does not prevent correcting this one. Keep the full arc off the still.
+        pilot["storyboard"]["acting_span"] = "subtle_micro"
+        pilot.pop("entry_state")
+        pilot["action"] = "他抬头，" + pilot["storyboard"]["last"]
+        put(path, spec)
+        job = self.cli("image-job", extra=args)
+        self.assertEqual(job["acting_span"], "subtle_micro")
+        self.assertEqual(job["acting_arc"], pilot["storyboard"]["acting_arc"])
+        self.assertIn(pilot["storyboard"]["first"], job["prompt"])
+        self.assertNotIn(pilot["storyboard"]["last"], job["prompt"])
+        self.assertNotIn(job["acting_arc"], job["prompt"])
+        result = subprocess.run([*cmd, "look up"], cwd=self.episode, env=self.env, capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for prompt in (job["prompt"], result.stdout):
+            self.assertIn("small cue", prompt)
+            self.assertNotIn("weight transfer", prompt)
+            self.assertIn(pilot["storyboard"]["blocking"], prompt)
+            self.assertIn(pilot["storyboard"]["first"], prompt)
+            self.assertNotIn(pilot["storyboard"]["last"], prompt)
+            self.assertNotIn(job["acting_arc"], prompt)
+
+        self.prepare_cast_for_frame_test()
+        frame = ("--kind", "frame", "--shot", "detail", "--side", "last", "--prompt", "诗人起身。")
+        for move in ("arc_orbit", "lateral_track", "pull_back_reveal"):
+            with self.subTest(move=move):
+                detail["camera_move"] = move
+                put(path, spec)
+                self.assertIn("wide_pose requires locked_still", self.cli("image-job", 2, extra=frame)["detail"])
+
+    def test_mixed_finale_keeps_clean_plate_routing_and_body_design_gate(self):
+        spec = self.add_cast()
+        detail = spec["shots"][2]
+        recite_path = self.episode / "recitation.json"
+        recite = json.loads(recite_path.read_text("utf-8"))
+        recite["shots"][-1]["keyframe"] = detail["key"]
+        put(recite_path, recite)
+        detail["background_plates"] = {"first": "refs/plates/detail/first.png",
+                                       "last": "refs/plates/detail/last.png"}
+        del detail["acting_span"]
+        path = self.episode / "spec.json"
+        put(path, spec)
+        self.assertEqual(self.cli("plan")["acting_blockers"], ["detail"])
+        self.prepare_cast_for_frame_test()
+        args = ("--kind", "frame", "--shot", "detail", "--prompt", "门边的旅人。")
+        self.assertIn("missing acting_span", self.cli("image-job", expected=2, extra=args)["detail"])
+        detail["acting_span"] = "subtle_micro"
+        put(path, spec)
+        first = Path(self.cli("image-job", extra=args)["target"])
+        self.assertEqual(first, self.episode / "refs/plates/detail/first.png")
+        first.parent.mkdir(parents=True)
+        Image.new("RGB", (640, 360), "navy").save(first)
+        last = self.cli("image-job", extra=(*args, "--side", "last"))
+        self.assertIn(str(first), last["refs"])
+        self.assertEqual(Path(last["target"]), first.with_name("last.png"))
+        # Mixed use retains the body direction even with a fully valid design.
+        cmd = [sys.executable, "-B", str(CHECK.parent / "gen_qwen21_keyframes.py"),
+               "--spec", str(path), "--dry-run", "--skip-lint", "--only", detail["key"]]
+        result = subprocess.run(cmd, cwd=self.episode, env=self.env, capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("small cue", result.stdout)
+
+    def test_deliberate_hold_with_camera_progression_does_not_require_a_body_move(self):
+        spec = self.add_cast()
+        path = self.episode / "spec.json"
+        shot = spec["shots"][2]
+        shot.update(acting_span="deliberate_hold", camera_move="slow_dolly_in",
+                    endpoint_delta_type="camera_progression", hold_reason="等门里回声，人物停步不动。")
+        shot["storyboard"].pop("acting_arc")
+        put(path, spec)
+        self.prepare_cast_for_frame_test()
+        sample = self.episode / "frames/detail/first.png"
+        sample.parent.mkdir(parents=True)
+        Image.new("RGB", (640, 360), "navy").save(sample)
+        job = self.cli("image-job", extra=(
+            "--kind", "frame", "--shot", "detail", "--side", "last", "--prompt", "门边的旅人站定。"))
+        self.assertIn("deliberately held pose", job["prompt"])
+        self.assertIn("Advance only the planned camera progression (slow_dolly_in)", job["prompt"])
+        self.assertNotIn("advancing BOTH", job["prompt"])
+        self.assertNotIn("weight transfer", job["prompt"])
+        self.assertNotIn("dynamic oblique", job["prompt"])
+        self.assertIn("held pose, gaze and contacts unchanged", job["prompt"])
+
+    def prepare_cast_for_frame_test(self):
+        sample = self.episode / "frames/look up/first.png"
+        sample.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (128, 96), "seagreen").save(sample)
+        self.prepare_cast_readings()
+        self.cli("character-style", extra=("--confirm-pilot",))
+
     def test_acting_choreography_blocking_image_job_and_fake_camera_motion_review(self):
         spec = self.add_cast()
         spec_path = self.episode / "spec.json"
@@ -2578,6 +2720,166 @@ class StoryboardTests(unittest.TestCase):
         verified = self.cli("verify")
         self.assertEqual(verified["status"], "verified_local")
         self.assertEqual(verified["visual"]["scene_masters"]["status"], "passed")
+
+
+    def scene_zones(self):
+        ep = self.episode
+        self.project.update(scene_continuity_required=True, scene_context_required=True)
+        put(ep / "preprocess.json", self.project)
+        spec = json.loads((ep / "spec.json").read_text("utf-8"))
+        scenes = {}
+        settings = {}
+        for shot, sid in zip(spec["shots"], "ABC"):
+            shot.update(scene=sid, continuity_break="Change of viewpoint.")
+            scenes[sid] = dict(master=shot["key"], master_image=sid + ".png", lock="A stone path crosses the moss and reaches the single closed timber wicket in the garden wall.",
+                               time_of_day="morning", weather="clear", light="warm daylight")
+            settings[sid] = dict(quote="小扣柴扉", plane="present", place="门外小径", view=sid + "侧看藤蔓。",
+                                 exclude="院中事物在画外", anchor="stone path")
+        spec["shots"][-1]["scene"] = "C"
+        put(ep / "spec.json", spec)
+        context = dict(perspective="访客望向门楣", background="访园未遇", uncertainty="不知园主何在",
+                       reading="取门外实景", settings=settings,
+                       sources=[dict(kind=k, source=k, scope="门外", locator="第二句") for k in ("text", "context")])
+        bible = dict(scenes=scenes, scene_context=context)
+        put(ep / "bible.json", bible)
+        return bible
+
+    def reviewed_zones(self):
+        report = self.cli("scene-masters")
+        path = Path(report["record"])
+        doc = json.loads(path.read_text("utf-8"))
+        for key, row in doc["rows"].items():
+            row.update(result="pass", setting_read="supported",
+                       setting_observation="访客侧身可过窄门，藤墙紧贴石径，不是开阔的街口。",
+                       landmark_topology="一段矮墙立在石径尽头", waterway_continuity="石径两侧均为旱地",
+                       cross_zone_harmony="薄雾中日光从左边落下")
+        put(path, doc)
+        return report
+
+    def test_scene_first_read_before_deriving_or_piloting(self):
+        self.scene_zones()
+        ep = self.episode
+        draw = ("--kind", "scene-master", "--shot", "look up", "--prompt", "A walled garden.")
+        self.cli("image-job", expected=2, extra=draw)
+        Image.new("RGB", (128, 72), "orange").save(ep / "A.png")
+        self.assertEqual(self.cli("scene-masters")["missing"], ["B", "C"])
+        self.assertIn("Missing scene master", self.cli("scene-masters", 2, extra=("--check",))["detail"])
+        self.cli("image-job", expected=2, extra=draw)
+        self.reviewed_zones()
+        job = self.cli("image-job", extra=(*draw, "--extra-ref", "A.png"))
+        self.assertEqual(job["refs"], [str((ep / p).resolve()) for p in ("anchor.png", "A.png")])
+        Image.new("RGB", (128, 72), "blue").save(ep / "B.png")
+        Image.new("RGB", (128, 72), "red").save(ep / "C.png")
+        self.assertIn("compare_to", self.cli("image-job", 2, extra=(*draw, "--extra-ref", "C.png"))["detail"])
+        self.add_cast()
+        self.reviewed_zones()
+        pilot = ("--kind", "pilot", "--shot", "look up", "--prompt", "The visitors exchange a glance.")
+        path = self.qa / "scene_masters.json"
+        doc = json.loads(path.read_text("utf-8"))
+        doc["rows"]["scene/B"]["setting_read"] = "unclear"
+        put(path, doc)
+        self.assertIn("setting_read", self.cli("image-job", 2, extra=pilot)["detail"])
+        self.reviewed_zones()
+        self.assertEqual(self.cli("image-job", extra=pilot)["status"], "ready")
+        # If the pilot is itself the master it must be possible to produce that first frame.
+        bible = json.loads((ep / "bible.json").read_text("utf-8"))
+        del bible["scenes"]["B"]["master_image"]
+        put(ep / "bible.json", bible)
+        self.assertIn(str((ep / "A.png").resolve()), self.cli("image-job", extra=pilot)["refs"])
+        self.cli("scene-masters", 2, extra=("--check",))
+
+    def test_master_signatures_follow_actual_comparisons_and_local_settings(self):
+        ep = self.episode
+        bible = self.scene_zones()
+        for sid in "ABC":
+            Image.new("RGB", (128, 72), (ord(sid), 60, 10)).save(ep / (sid + ".png"))
+        def pending():
+            self.cli("scene-masters", 2, extra=("--check",))
+            path = Path(self.cli("scene-masters")["record"])
+            rows = json.loads(path.read_text("utf-8"))["rows"]
+            return [k[-1] for k, r in rows.items() if r["result"] == "pending"]
+        self.reviewed_zones()
+        self.assertEqual(self.cli("scene-masters", extra=("--check",))["status"], "passed")
+        Image.new("RGB", (128, 72), "orange").save(ep / "A.png")
+        self.assertEqual(pending(), list("ABC"))
+        self.reviewed_zones()
+        Image.new("RGB", (128, 72), "red").save(ep / "anchor.png")
+        self.assertEqual(pending(), list("ABC"))
+        self.reviewed_zones()
+        bible["scene_context"]["settings"]["B"]["view"] = "从门外望向墙头。"
+        put(ep / "bible.json", bible)
+        self.assertEqual(pending(), ["B"])
+        bible["scenes"]["B"]["compare_to"] = []
+        bible["scenes"]["C"]["compare_to"] = ["B"]
+        put(ep / "bible.json", bible)
+        self.reviewed_zones()
+        Image.new("RGB", (128, 72), "green").save(ep / "A.png")
+        self.assertEqual(pending(), ["A"])
+        Image.new("RGB", (128, 72), "purple").save(ep / "B.png")
+        self.reviewed_zones()
+        (ep / "frames").mkdir(exist_ok=True)
+        bible["scenes"]["C"].update(compare_to=["A", "B"], master_image="frames/../C.png")
+        put(ep / "bible.json", bible)
+        self.assertEqual(pending(), ["C"])
+        draw = ("--kind", "scene-master", "--shot", "detail", "--prompt", "A walled path.")
+        self.assertEqual(self.cli("image-job", extra=draw)["refs"][1:],
+                         [str((ep / p).resolve()) for p in ("A.png", "B.png")])
+        self.reviewed_zones()
+        Image.new("RGB", (128, 72), "yellow").save(ep / "B.png")
+        self.assertEqual(pending(), list("BC"))
+        # A historical job is not proof of usage. Do not silently ignore a conflicting input.
+        bible["scenes"]["C"]["compare_to"] = ["A"]
+        put(ep / "bible.json", bible)
+        self.assertIn("outside compare_to", self.cli("scene-masters", expected=2)["detail"])
+        for invalid in (["C"], ["A", "A"], ["missing"], "A"):
+            bible["scenes"]["C"]["compare_to"] = invalid
+            put(ep / "bible.json", bible)
+            self.assertIn("compare_to", self.cli("scene-masters", expected=2)["detail"])
+
+    def test_scene_change_reopens_actual_pairs_and_both_edits_adjacent_cuts(self):
+        ep = self.episode
+        bible = self.scene_zones()
+        for sid in "ABC":
+            Image.new("RGB", (128, 72), (ord(sid), 60, 10)).save(ep / (sid + ".png"))
+        self.reviewed_zones()
+        # Review-stage fixture: no browser lettering or verified delivery is needed.
+        for key in self.keys:
+            for side, colour in (("first", "green"), ("last", "yellow")):
+                image = Image.new("RGB", self.project["size"], colour)
+                frame = ep / "frames" / key / f"{side}.png"
+                frame.parent.mkdir(parents=True, exist_ok=True)
+                image.save(frame)
+                if key == "end":
+                    plate = ep / "refs/plates/end" / frame.name
+                    plate.parent.mkdir(parents=True, exist_ok=True)
+                    image.save(plate)
+        self.render_fixture_covers()
+        self.approve_fixture_review()
+        def pending():
+            self.reviewed_zones()
+            self.cli("review")
+            rows = json.loads((self.qa / "review.json").read_text("utf-8"))["rows"]
+            return {r["id"] for r in rows if r["result"] == "pending"}
+        affected = {"shot/look up", "recitation/path/look up", "recitation/look up/end",
+                    "appreciation/path/look up", "appreciation/look up/detail"}
+        bible["scene_context"]["settings"]["B"]["view"] = "从门外望向墙头。"
+        put(ep / "bible.json", bible)
+        self.assertEqual(pending(), affected)
+        self.approve_fixture_review()
+        Image.new("RGB", (128, 72), "orange").save(ep / "B.png")
+        self.assertEqual(pending(), affected)
+        # A real extra reference can make a different shot a consumer too.
+        self.cli("image-job", extra=("--kind", "frame", "--shot", "path", "--extra-ref", "B.png",
+                                     "--prompt", "The path leads to the low garden wall."))
+        self.approve_fixture_review()
+        Image.new("RGB", (128, 72), "purple").save(ep / "B.png")
+        self.assertEqual(pending(), affected | {"shot/path"})
+        # The same file serving as an item sheet stays global.
+        bible["item_sheet"] = "B.png"
+        put(ep / "bible.json", bible)
+        self.approve_fixture_review()
+        Image.new("RGB", (128, 72), "blue").save(ep / "B.png")
+        self.assertIn("shot/detail", pending())
 
 
 class ScreenTypeTests(unittest.TestCase):

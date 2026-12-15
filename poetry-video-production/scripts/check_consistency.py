@@ -1266,7 +1266,7 @@ def cmd_continuity_sheet(args: argparse.Namespace) -> int:
         "missing_keyframes": missing,
         "next": "Inspect every block left to right: set geography, background landmarks, time of day, light "
                 "direction, every object's shape/color/material/hand, costume pieces. Regenerate any outlier "
-                "(prefer derive=true from the scene master) before I2V.",
+                "(check the framing against the scene master) before I2V.",
     }, ensure_ascii=False, indent=2))
     return 0 if not missing else 1
 

@@ -1,5 +1,6 @@
 """Tests for stylized 3D character anti-realism guards, char_style_anchor planning, and LTX-2.3 anti-pulldown graph options."""
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -13,6 +14,8 @@ CHECK_CLI = SCRIPTS / "check_consistency.py"
 GEN_KF_CLI = SCRIPTS / "gen_qwen21_keyframes.py"
 
 sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(REPO / "shared/scripts"))
+from acting_plan import acting_design_issues, edition_shot_keys  # noqa: E402
 import continuity as cont  # noqa: E402
 import gen_ltx2_i2v as ltx  # noqa: E402
 
@@ -26,6 +29,12 @@ class StyleAndMotionGuardTests(unittest.TestCase):
         manifest = json.loads((assets / "episode-template.json").read_text(encoding="utf-8"))
         play_order = [shot["keyframe"] for shot in manifest["shots"]]
         shots = {shot["key"]: shot for shot in spec["shots"]}
+        self.assertEqual([issue for key in play_order[:-1] for issue in acting_design_issues(shots[key])], [])
+        self.assertFalse(any(cont.action_state_issues([shots[key] for key in play_order])))
+        self.assertNotIn("cut_reason", manifest["shots"][0])
+        self.assertTrue(all(row.get("cut_reason") for row in manifest["shots"][1:]))
+        for key in play_order[:-1]:
+            self.assertTrue(shots[key]["storyboard"]["camera"])
         opening = shots[play_order[0]]
         self.assertTrue(cont.shot_characters(opening, bible))
         self.assertFalse(opening.get("reference_only"))
@@ -547,6 +556,8 @@ class StyleAndMotionGuardTests(unittest.TestCase):
                         "use_char": True,
                         "characters": ["lady"],
                         "framing": "medium shot",
+                        "acting_span": "deliberate_hold",
+                        "endpoint_delta_type": "deliberate_hold",
                         "action": "she pauses by the railing",
                     },
                 ],
@@ -845,6 +856,27 @@ class StyleAndMotionGuardTests(unittest.TestCase):
             self.assertEqual(rc2, 0, rep2)
             self.assertFalse(any("Bilibili" in w for w in rep2["warnings"]), rep2["warnings"])
 
+    def test_camera_feedback_follows_each_edit_not_the_union_of_shots(self):
+        sys.path.insert(0, str(REPO / "poetry-video-preprocessing/scripts"))
+        import storyboard as sb
+
+        # The closing shot of one cut can be a body shot in the other.
+        shots = {k: {"key": k, "camera_move": "locked_still", "acting_span": "wide_pose"}
+                 for k in ("a", "b", "c")}
+        shots.update({k: {"key": k, "camera_move": "follow_track"} for k in ("x", "y", "z")})
+        shots["insert"] = {"key": "insert"}
+        shots["end"] = {"key": "end", "camera_move": "follow_track"}
+        orders = {"recitation": [{"key": k} for k in ("a", "b", "c", "end")],
+                  "appreciation": [{"key": k} for k in ("x", "y", "z", "c")]}
+        warnings = sb.camera_diversity_warnings(shots, orders)
+        self.assertEqual(len(warnings), 2)
+        self.assertIn("camera_diversity: recitation 3/3", warnings[0])
+        self.assertIn("camera_repeat: appreciation x -> y -> z", warnings[1])
+        # An undeclared insert breaks a run, and exactly half locked is not over the limit.
+        orders["appreciation"].insert(1, {"key": "insert"})
+        orders["recitation"] = [{"key": k} for k in ("a", "b", "x", "y", "end")]
+        self.assertEqual(sb.camera_diversity_warnings(shots, orders), [])
+
     def test_ltx2_end_image_and_camera_move_graph_and_prompt_lint(self):
         from PIL import Image
 
@@ -1021,6 +1053,9 @@ class StyleAndMotionGuardTests(unittest.TestCase):
         self.assertNotIn("Everything stays exactly as in the first frame", clause)
         self.assertIn("framing progression", clause)
 
+        self.assertTrue(ltx.has_camera_move_intent("Smooth forward glide toward the gate."))
+        self.assertEqual(ltx.detect_camera_move_families("Smooth forward glide toward the gate."), ["push_in"])
+
         # 3. Preprocessing storyboard camera diversity warnings + rendering
         sys.path.insert(0, str(REPO / "shared/scripts"))
         sys.path.insert(0, str(REPO / "poetry-video-preprocessing/scripts"))
@@ -1066,6 +1101,176 @@ class StyleAndMotionGuardTests(unittest.TestCase):
             Image.new("RGB", (320, 180), (140, 120, 100)).save(b_diff, format="PNG")
             self.assertLess(fr._endpoint_mad(a, b_same), 6.0)
             self.assertGreater(fr._endpoint_mad(a, b_diff), 20.0)
+
+    def test_acting_echo_follows_the_lead_across_inserts_but_not_between_edits(self):
+        sys.path.insert(0, str(REPO / "poetry-video-preprocessing/scripts"))
+        import storyboard
+
+        lead = {"scene": "gate", "use_char": True, "characters": ["poet", "friend"],
+                "acting_span": "subtle_micro", "camera_move": "locked_still",
+                "endpoint_delta_type": "same_frame_acting",
+                "storyboard": {"blocking": "左手倚门。", "acting_arc": "右手抬起。"}}
+        shots = {"a": dict(lead, key="a"), "b": dict(lead, key="b"),
+                 "wall": {"key": "wall", "scene": "gate", "use_char": False},
+                 "reply": dict(lead, key="reply", characters=["friend", "poet"]),
+                 "end": {"key": "end"}}
+        orders = {"recitation": [{"key": k} for k in ("a", "b")],  # b only closes this cut
+                  "appreciation": [{"key": k} for k in ("b", "wall", "reply", "a", "end")]}
+        warnings = storyboard.acting_choreography_warnings(shots, orders)
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn("acting_repeat: appreciation b -> a", warnings[0])
+        for change in ({"scene": "river"}, {"continuity_break": "次日重逢。"},
+                       {"reference_only": True}, {"continuity": False},
+                       {"acting_span": "deliberate_hold", "endpoint_delta_type": "deliberate_hold"}):
+            with self.subTest(change=change):
+                edited = {**shots, "a": {**shots["a"], **change}}
+                self.assertEqual(storyboard.acting_choreography_warnings(edited, orders), [])
+
+    def test_acting_checks_only_design_not_inferred_character_motion(self):
+        actor = {"key": "a", "use_char": True}
+        for changes in ({"reference_only": True}, {"continuity": False}, {"use_char": False},
+                        {"acting_span": "deliberate_hold", "hold_reason": "他等雨停。"}):
+            self.assertEqual(acting_design_issues({**actor, **changes}), [])
+        beat = {**actor, "acting_span": "wide_pose", "camera_move": "locked_still",
+                "endpoint_delta_type": "same_frame_acting",
+                "storyboard": {"blocking": "侧身撑案。", "acting_arc": "手掌压案，转身直起。"}}
+        self.assertEqual(acting_design_issues(beat), [])
+        for changes in ({"hold_reason": "等候。"}, {"hold_reason": "待补"}, {"camera_move": "tilt_follow"},
+                        {"endpoint_delta_type": "camera_progression"}, {"acting_span": "unknown"},
+                        {"acting_span": "deliberate_hold"}, {"storyboard": {"acting_arc": []}},
+                        {"storyboard": {**beat["storyboard"], "acting_span": "subtle_micro"}},
+                        {"storyboard": {**beat["storyboard"], "acting_arc": "   "}},
+                        {"storyboard": {**beat["storyboard"], "blocking": "待补"}}):
+            with self.subTest(changes=changes):
+                self.assertTrue(acting_design_issues({**beat, **changes}))
+
+        edits = [{"shots": [{"keyframe": "a", "span": "finale"}]},
+                 {"shots": [{"keyframe": "a"}, {"keyframe": "b", "span": "finale"}]}]
+        self.assertEqual(edition_shot_keys(edits), ({"a"}, {"a", "b"}))
+
+    def test_wide_pose_ltx_rejects_camera_directions_but_keeps_actor_motion(self):
+        cli = [sys.executable, "-B", "-X", "utf8", str(SCRIPTS / "gen_ltx2_i2v.py"), "--print-prompt",
+               "--image", "__test_missing_first.png", "--output", "__test_no_render.mp4", "--acting-span", "wide_pose"]
+        for prompt, extra in (
+            ("He rises.", ("--camera-move",)),
+            ("Camera dolly-in as the poet rises.", ()),
+            ("The camera orbits around her as she stands.", ()),
+            ("Camera: slow pan left.", ()),
+            ("The camera is panning across the hall.", ()),
+            ("他起身时，镜头向前缓慢推进。", ()),
+            ("Lens zooms toward the scholar as she stands.", ()),
+            ("Smooth dolly-in toward her eyes.", ()),
+            ("Smooth forward glide through the open casement.", ()),
+            ("Smooth side-following glide beside the traveler.", ()),
+            ("Smooth rising glide lifting above the timber eaves.", ()),
+            ("Smooth leftward horizontal sweep gliding toward the bridge.", ()),
+            ("Smooth curved arc gliding around the scholar.", ()),
+            ("Warm angled close-up pushing in as fingers turn the page.", ()),
+            ("The camera executes a slight push-in.", ()),
+            ("The camera racks focus from her to the ridge.", ()),
+            ("No panning, the camera then zooms.", ()),
+            ("The poet rises. Tilt down to his footing.", ()),
+            ("他起身时，镜头缓缓环绕。", ()),
+            ("相机绕着旅人旋转。", ()),
+        ):
+            with self.subTest(prompt=prompt, extra=extra):
+                res = subprocess.run([*cli, "--prompt", prompt, *extra], capture_output=True, encoding="utf-8")
+                self.assertEqual(res.returncode, 2, res.stderr)
+                self.assertIn("wide_pose requires a locked camera", res.stderr)
+        for prompt in (
+            "She stands, raises her hand and tilts upward to the sky as a crane glides upward.",
+            "The bird settles into a smooth forward glide as the reader rises.",
+            "He draws a curved arc gliding his brush across the paper.",
+            "He rises without a dolly-in or a zoom.",
+            "Hold the camera on the scholar without panning, zooming in or orbiting.",
+            "镜头不动，诗人抬手望向山崖。",
+            "不让镜头环绕，诗人抬手望向山崖。",
+            "The camera is locked; he rises and his chin tilts upward.",
+        ):
+            with self.subTest(prompt=prompt):
+                res = subprocess.run([*cli, "--prompt", prompt], capture_output=True, encoding="utf-8")
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(res.stdout.strip(), f"{ltx._WIDE_POSE_LOCK} {prompt}")
+                self.assertNotIn("conflicting_camera_prompt", res.stderr)
+        with TemporaryDirectory() as tmp:
+            spec = Path(tmp) / "spec.json"
+            spec.write_text(json.dumps({"shots": [{"key": "hero", "acting_span": "wide_pose"}]}), encoding="utf-8")
+            # The conditioning preset may be overridden without throwing away the storyboard's camera lock.
+            res = subprocess.run([*cli, "--acting-span", "none", "--continuity-spec", str(spec), "--shot", "hero",
+                                  "--prompt", "Camera dolly-in as he stands."], capture_output=True, encoding="utf-8")
+            self.assertEqual(res.returncode, 2, res.stderr)
+            self.assertIn("wide_pose requires a locked camera", res.stderr)
+
+    def test_ltx_probe_submit_and_receipt_use_the_same_camera_mode(self):
+        import contextlib
+        import io
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from PIL import Image
+
+        models = {"ckpt": "c", "text_encoder": "t", "upscaler": "u"}
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first, output = root / "first.png", root / "clip.mp4"
+            Image.new("RGB", (1920, 1080), "navy").save(first)
+            for span, motion, moving in (
+                ("wide_pose", "She rises and tilts upward as a crane glides upward.", False),
+                ("subtle_micro", "Camera dolly-in as she raises her chin.", True),
+            ):
+                with self.subTest(span=span):
+                    self.assertTrue(ltx.has_camera_move_intent(motion), "exercise the broad legacy detector")
+                    comfy = Mock()
+                    comfy.upload.return_value = {"name": first.name}
+                    comfy.submit.return_value = "fake-id"
+                    observed = {}
+                    resolved = SimpleNamespace(info={}, is_remote=True, vram_total_gb=80.0, comfy=comfy,
+                                               meta=lambda: {"selected": "fake"})
+                    def select_comfy(cfg, *, heavy, node, probe_graph_builder):
+                        observed["probe"] = probe_graph_builder(resolved.info)
+                        return resolved
+                    def download(entry, tmpdir, **kwargs):
+                        p = Path(tmpdir) / "clip.mp4"
+                        p.write_bytes(b"fake video")
+                        return [p]
+                    comfy.download.side_effect = download
+                    args = [str(ltx.__file__), "--image", str(first), "--output", str(output),
+                            "--acting-span", span, "--prompt", motion]
+                    capture = io.StringIO()
+                    compute = SimpleNamespace(select_comfy=select_comfy, adapt_graph_for_info=lambda graph, info: graph)
+                    with patch.object(sys, "argv", args), patch.object(ltx, "compute", compute), \
+                         patch.object(ltx, "aipipe_config", SimpleNamespace(load=lambda: {"models": {"ltx2_3": models}})), \
+                         patch.object(ltx, "normalize_1080p"), contextlib.redirect_stdout(capture):
+                        self.assertEqual(ltx.main(), 0)
+                    receipt = json.loads(capture.getvalue())
+                    submitted = comfy.submit.call_args.args[0]
+                    self.assertIs(receipt["camera_move"], moving)
+                    for graph in (observed["probe"], submitted):
+                        self.assertEqual(graph["3"]["inputs"]["text"], receipt["prompt"])
+                        self.assertEqual("camera drift" in graph["4"]["inputs"]["text"], not moving)
+                    self.assertEqual(receipt["prompt"], motion if moving else f"{ltx._WIDE_POSE_LOCK} {motion}")
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg required for the dissolve fixture")
+    def test_contact_inside_both_trims_can_disappear_in_the_shorter_dissolve(self):
+        """A white contact marker stands in for the result, not an acting score."""
+        from build_episode_master import shot_target_durs
+        fps, contact, fade = 30, 131, 0.8
+
+        def samples(cut):
+            need = shot_target_durs({"xfade_d": fade}, [(0, cut), (cut, cut + 1.6)])[0]
+            self.assertLess(contact / fps, need)
+            graph = (f"[0:v]drawbox=x=20:y=20:w=24:h=24:color=white:t=fill:enable='gte(n,{contact})',"
+                     f"trim=end={need}[a];[a][1:v]xfade=transition=fade:duration={fade:.2f}:"
+                     f"offset={need - fade:.4f},crop=8:8:28:28,format=gray")
+            pixels = subprocess.check_output([
+                "ffmpeg", "-v", "error", "-filter_complex_threads", "1",
+                "-f", "lavfi", "-i", f"color=black:s=64x64:r={fps}:d=6",
+                "-f", "lavfi", "-i", f"color=black:s=64x64:r={fps}:d=2",
+                "-filter_complex", graph, "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+            return pixels[::64]
+
+        short, long = samples(4.0), samples(5.2)
+        self.assertLess(max(short), 20)
+        self.assertGreater(min(long[contact:contact + 10]), 240)
 
     def test_acting_blocking_ltx_presets_prompt_guards_and_compact_continuity(self):
         from PIL import Image

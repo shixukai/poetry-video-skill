@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import math
 import os
 import re
 import shutil
@@ -38,6 +39,7 @@ sys.path.insert(0, str(SKILL_ROOT.parent / "shared" / "scripts"))
 from appreciation import (check_approved_opening, check_opening, check_production_appreciation,
                           edition_segments, script_by_beat)
 from episode_standards import (
+    BRAND,
     MASTER_SIZE,
     RECITATION_ROLES,
     find_preprocess_handoff,
@@ -45,6 +47,7 @@ from episode_standards import (
     plan_card,
     resolve_preprocess_shot_sources,
     verify_preprocess_frames,
+    verse_characters,
     voice_offset_s,
 )
 from finale_reference import inspect_reference, require_master
@@ -66,6 +69,8 @@ from screen_typography import (  # noqa: E402
 )
 sys.path.insert(0, str(SKILL_ROOT / "scripts"))
 from music_ducking import render_ducked_music  # noqa: E402
+from verse_timing import (character_starts, clause_review, resolve_ref, translation_anchors,  # noqa: E402
+                          verify_clause_track, verse_events)
 from stabilize_and_conform import stabilize_and_conform, probe_dur, probe_fps, ltx_frames_for  # noqa: E402
 
 HYPERFRAMES_CMD = os.environ.get("HYPERFRAMES_CMD") or shutil.which("hyperframes") or "hyperframes"
@@ -196,6 +201,28 @@ def shot_target_durs(manifest: dict, shot_spans: list[tuple[float, float]]) -> l
         right_pad = xfade_d * 0.5 if idx < n - 1 else 0.0
         out.append((en_t - st_t) + left_pad + right_pad)
     return out
+
+
+def plan_finale_timing(card: dict, start_s: float, hold_s: float, fps: int) -> dict:
+    """Budget the complete card inside the existing tail, on the emitted millisecond clock."""
+    lo, hi = BRAND["composition_laws"]["full_poem_closing_hold_s"]
+    if not lo <= hold_s <= hi:
+        raise ValueError(f"Keep finale_hold_s within {lo}–{hi} s, including reveal and fade")
+    start_ms, span_ms = round(start_s * 1000), round(hold_s * 1000)
+    end_ms = start_ms + span_ms
+    # Keep four seconds of WHOLE master frames even when the reveal ends between frames.
+    budget_ms = span_ms - 4000 - (1000 + fps - 1) // fps
+    target_ms = 1000 + min(800, 180 * (len(card["columns"]) - 1))
+    reveal_ms = min(target_ms, budget_ms - 500)  # retain at least a half-second ink fade
+    fade_ms = min(1500, budget_ms - reveal_ms)
+    full_ms, fade_at_ms = start_ms + reveal_ms, end_ms - fade_ms
+    first, stop = (full_ms * fps + 999) // 1000, fade_at_ms * fps // 1000
+    return {
+        "start_s": start_ms / 1000, "end_s": end_ms / 1000,
+        "entry_scale": round(reveal_ms / target_ms, 3), "reveal_s": reveal_ms / 1000,
+        "fully_visible_s": full_ms / 1000, "fade_start_s": fade_at_ms / 1000, "fade_s": fade_ms / 1000,
+        "readable_frame_range": [first, stop], "readable_s": round((stop - first) / fps, 3),
+    }
 
 
 def _resolve_master_fps(manifest: dict) -> int:
@@ -341,7 +368,8 @@ def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], tota
     return cut_centers
 
 
-def write_cut_review(master: Path, qa_dir: Path, shots: list[dict], centers: list[float], *, fps: int = 30, finale_typography=None) -> Path | None:
+def write_cut_review(master: Path, qa_dir: Path, shots: list[dict], centers: list[float], *, fps: int = 30,
+                     finale_typography=None, finale_timing=None) -> Path | None:
     """Make one silent, normal-speed reel per edition from the encoded master, including its dissolves."""
     if len(centers) != len(shots) - 1:
         raise ValueError("Cut centers must correspond to the adjacent shots in this edition")
@@ -352,6 +380,8 @@ def write_cut_review(master: Path, qa_dir: Path, shots: list[dict], centers: lis
              "-show_entries", "stream=nb_frames", "-of", "csv=p=0"]
     total = int(subprocess.check_output(probe + [str(master)]))
     fps = int(fps)  # Matches the master's verified native fps (30 or 24).
+    if finale_timing and finale_timing["readable_frame_range"][1] > total:
+        raise ValueError(f"{master.name} ends before the planned full-poem hold is complete")
     windows = []
     reel_frame = 0
     for i, seconds in enumerate(centers):
@@ -392,6 +422,8 @@ def write_cut_review(master: Path, qa_dir: Path, shots: list[dict], centers: lis
                   "frame_ranges": "zero-based, end exclusive", "cuts": windows}
         if finale_typography is not None:
             report["finale_typography"] = finale_typography
+        if finale_timing is not None:
+            report["finale_timing"] = finale_timing
         payload = scratch / "index.json"
         payload.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         payload.replace(index)
@@ -409,6 +441,16 @@ def _plan_translation_clauses(
     """Anchor each side-translation clause to its recited poem segment (or proportional char timing)."""
     if not raw_clauses:
         return []
+    if any("clause_spans_s" in s for s in p_segs):
+        anchors = translation_anchors(raw_clauses, [verse_events(s) for s in p_segs])
+        timed = []
+        for clause, anchor in zip(raw_clauses, anchors):
+            start = round(voice_offset + anchor + 0.18, 3)
+            if start + 0.40 > p_out:
+                raise ValueError("Too little time to reveal the translation; revise it instead of advancing it")
+            timed.append({"text": clause["text"], "start": start})
+        return timed
+
     m = len(raw_clauses)
     k = len(p_segs)
     base_start = v_st + 0.18
@@ -447,6 +489,8 @@ def write_hyperframes_project(
     total_dur: float,
     finale_start: float,
     proj_dir: Path,
+    *,
+    finale_timing: dict | None = None,
 ) -> None:
     """Emit index.html, scroll-atmosphere.html, poetry-overlays.html (with Full-Poem Finale!), and captions.html."""
     (proj_dir / "assets" / "fonts").mkdir(parents=True, exist_ok=True)
@@ -484,6 +528,8 @@ def write_hyperframes_project(
       ></audio>"""
 
     master_fps = _resolve_master_fps(manifest)
+    timing = finale_timing or plan_finale_timing(
+        manifest["full_poem_finale"], finale_start, round(total_dur - finale_start, 3), master_fps)
     base_video_rel = f"assets/video/base_{master_fps}fps.mp4"
     index_html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -531,7 +577,7 @@ def write_hyperframes_project(
       const rootTl = gsap.timeline({{ paused: true }});
       rootTl.to({{}}, {{ duration: {total_dur:.3f} }}, 0);
       rootTl.fromTo("#end-ink-veil", {{ opacity: {opening_veil_opacity:g} }}, {{ opacity: 0, duration: 0.90, ease: "power2.out" }}, 0);
-      rootTl.to("#end-ink-veil", {{ opacity: 1, duration: 1.50, ease: "sine.inOut" }}, {(total_dur - 1.50):.3f});
+      rootTl.to("#end-ink-veil", {{ opacity: 1, duration: {timing["fade_s"]:.3f}, ease: "sine.inOut" }}, {timing["fade_start_s"]:.3f});
       window.__timelines = window.__timelines || {{}};
       window.__timelines["main"] = rootTl;
     </script>
@@ -604,6 +650,13 @@ def write_hyperframes_project(
     (proj_dir / "compositions" / "scroll-atmosphere.html").write_text(atmos_html, encoding="utf-8")
 
     # --- 3. compositions/poetry-overlays.html (Per-beat Calligraphy + Pinned Verse Anchor During Appreciation + MANDATORY Full-Poem Finale!) ---
+    overlays_cfg, full_poem = _verse_panels(manifest, voice_segs, beat_ranges, finale_start)
+    _write_verse_layers(proj_dir, voice_segs, voice_offset, finale_start, timing, overlays_cfg, full_poem)
+
+
+def _verse_panels(manifest: dict, voice_segs: list[dict], beat_ranges: list, finale_start: float):
+    voice_offset = voice_offset_s(manifest)
+    timed = any("clause_spans_s" in s for s in voice_segs)
     overlays_cfg = []
     t_spec = translation_spec()
     full_poem = manifest["full_poem_finale"]
@@ -618,6 +671,18 @@ def write_hyperframes_project(
         # Credit and the first full-text line share a beat, with separate reveal times.
         spoken = [s for s in voice_segs if int(s["beat"]) == int(ov["beat"])]
         p_segs = [s for s in spoken if s["role"] == "poem"]
+        if "character_starts" in ov:
+            raise ValueError("character_starts is derived from the voice track, not an overlay input")
+        if timed and pin_only:
+            if p_segs or not any(s["role"] == "narration" for s in spoken):
+                raise ValueError("Pin the discussed original only on an appreciation narration beat")
+            original = verse_characters("".join(s["text"] for s in voice_segs if s["role"] == "poem"))
+            lines = [verse_characters(c) for c in ov.get("columns") or []]
+            if not lines or any(not line or line not in original for line in lines):
+                raise ValueError("Pin only non-empty passages from the original")
+        if any("clause_spans_s" in s for s in p_segs) and not pin_only and ov.get("columns"):
+            events = [e for seg in p_segs for e in verse_events(seg)]
+            ov = dict(ov, character_starts=character_starts(ov["columns"], events, voice_offset))
         credit = next((s for s in spoken if s["role"] == "credit"), None)
         credit_start = voice_offset + credit["start"] if credit else None
         v_st = (voice_offset + p_segs[0]["start"]) if p_segs else (b_st + 0.35)
@@ -638,6 +703,8 @@ def write_hyperframes_project(
         pin_end = None
         if pin_enabled:
             pin_start = round(b_st + 0.25, 3) if pin_only else round(p_out + 0.15, 3)
+            if timed and pin_only:
+                pin_start = max(pin_start, round(voice_offset + spoken[0]["start"], 3))
             if ov.get("pin_until_beat") is not None:
                 end_b = int(ov["pin_until_beat"])
                 pin_end = round(max(pin_start + 0.80, beat_ranges[end_b - 1][1] - 0.45), 3)
@@ -695,6 +762,13 @@ def write_hyperframes_project(
             "translation_label_v": t_spec["label_vertical"],
         })
 
+    return overlays_cfg, full_poem
+
+
+def _write_verse_layers(proj_dir, voice_segs, voice_offset, finale_start, timing, overlays_cfg, full_poem):
+    glyph_time = "ov.voice_start + k * step"
+    if any("character_starts" in ov for ov in overlays_cfg):
+        glyph_time = "ov.character_starts ? ov.character_starts[k] : " + glyph_time
     has_any_translation = any(ov["translation_clauses"] for ov in overlays_cfg)
     trans_css_block = (
         f"\n    {translation_type_css()}\n{translation_style_css()}\n"
@@ -798,7 +872,7 @@ def write_hyperframes_project(
   <script>
     (function () {{
       const overlays = {json.dumps(overlays_cfg, ensure_ascii=False)};
-      const finaleStart = {finale_start:.3f};
+      const finaleStart = {timing["start_s"]:.3f};
       const host = document.getElementById("verse-panels-host");
       const tl = gsap.timeline({{ paused: true }});
 
@@ -1022,7 +1096,7 @@ def write_hyperframes_project(
         const span = Math.max(1.2, (ov.voice_end - ov.voice_start) * 0.86);
         const step = allChars.length > 1 ? (span / allChars.length) : 0.25;
         allChars.forEach(function (sp, k) {{
-          const t0 = ov.voice_start + k * step;
+          const t0 = {glyph_time};
           tl.fromTo(sp, {{ opacity: 0, filter: "blur(6px)", y: -7 }}, {{ opacity: 1, filter: "blur(0px)", y: 0, duration: 0.26, ease: "power3.out" }}, t0);
           if (sp._accent) {{
             tl.to(sp, {{ color: accentColor, duration: 0.32, ease: "power2.out" }}, t0 + 0.18);
@@ -1061,12 +1135,14 @@ def write_hyperframes_project(
 
       // === BUILD & ANIMATE FULL-POEM CLOSING SHOWCASE CARD ===
       const fpCols = document.querySelectorAll("#fp-body > *");
-      tl.fromTo("#full-poem-finale", {{ opacity: 0 }}, {{ opacity: 1, duration: 0.95, ease: "power2.out" }}, finaleStart);
-      tl.fromTo("#fp-head", {{ opacity: 0, y: -12 }}, {{ opacity: 1, y: 0, duration: 0.65, ease: "power3.out" }}, finaleStart + 0.25);
-      tl.fromTo("#fp-rule", {{ scaleY: 0, opacity: 0 }}, {{ scaleY: 1, opacity: 1, duration: 0.65, ease: "power3.out" }}, finaleStart + 0.35);
-      const colStep = Math.min(0.18, 1.55 / Math.max(1, fpCols.length));
+      const entry = {timing["entry_scale"]:.3f};
+      tl.fromTo("#full-poem-finale", {{ opacity: 0 }}, {{ opacity: 1, duration: 0.95 * entry, ease: "power2.out" }}, finaleStart);
+      tl.fromTo("#fp-head", {{ opacity: 0, y: -12 }}, {{ opacity: 1, y: 0, duration: 0.65 * entry, ease: "power3.out" }}, finaleStart + 0.25 * entry);
+      tl.fromTo("#fp-rule", {{ scaleY: 0, opacity: 0 }}, {{ scaleY: 1, opacity: 1, duration: 0.65 * entry, ease: "power3.out" }}, finaleStart + 0.35 * entry);
+      // Fit every DOM child, including a stanza divider, inside the same reveal window.
+      const colStep = ({timing["reveal_s"]:.3f} - entry) / Math.max(1, fpCols.length - 1);
       fpCols.forEach(function (el, idx) {{
-        tl.fromTo(el, {{ opacity: 0, y: -10 }}, {{ opacity: 1, y: 0, duration: 0.55, ease: "power3.out" }}, finaleStart + 0.45 + idx * colStep);
+        tl.fromTo(el, {{ opacity: 0, y: -10 }}, {{ opacity: 1, y: 0, duration: 0.55 * entry, ease: "power3.out" }}, finaleStart + 0.45 * entry + idx * colStep);
       }});
 
       window.__timelines = window.__timelines || {{}};
@@ -1080,7 +1156,9 @@ def write_hyperframes_project(
     # --- 4. compositions/captions.html ---
     cues = []
     for seg in voice_segs:
-        cues.extend(split_clean_captions(seg["text"], voice_offset + seg["start"], voice_offset + seg["end"], seg["role"] in RECITATION_ROLES))
+        for part in verse_events(seg):
+            cues.extend(split_clean_captions(part["text"], voice_offset + part["start"],
+                                             voice_offset + part["end"], seg["role"] in RECITATION_ROLES))
 
     scrim_end = round(min(finale_start - 0.15, cues[-1]["end"] + 0.25), 3) if cues else finale_start
     captions_html = f"""<template>
@@ -1135,12 +1213,15 @@ def main() -> int:
     args = ap.parse_args()
 
     manifest = json.loads(args.manifest.read_text(encoding="utf-8-sig"))
-    summary_list = json.loads(Path(manifest["voice_summary_json"]).read_text(encoding="utf-8-sig"))
-    voice_rec = summary_list[0]
-    voice_segs = voice_rec["segments"]
-    voice_plan = json.loads(Path(manifest["voice_plan_json"]).read_text(encoding="utf-8-sig"))
-    plan_segs = edition_segments(voice_plan)
     manifest_dir = args.manifest.resolve().parent
+    summary_path = resolve_ref(manifest.get("voice_summary_json"), manifest_dir, Path.cwd())
+    plan_path = resolve_ref(manifest.get("voice_plan_json"), manifest_dir, Path.cwd())
+    if summary_path is None or plan_path is None:
+        raise ValueError("The manifest must reference voice_summary_json and voice_plan_json.")
+    voice_rec = json.loads(summary_path.read_text(encoding="utf-8-sig"))[0]
+    voice_segs = voice_rec["segments"]
+    voice_plan = json.loads(plan_path.read_text(encoding="utf-8-sig"))
+    plan_segs = edition_segments(voice_plan)
     if "appreciation_review" in manifest or any(seg["role"] == "narration" for seg in plan_segs):
         check_production_appreciation(plan_segs, manifest, manifest_dir)
     else:
@@ -1149,6 +1230,7 @@ def main() -> int:
         check_approved_opening(manifest, manifest_dir, "recitation")
     if [(s["role"], s["text"].strip()) for s in voice_segs] != [(s["role"], s["text"].strip()) for s in plan_segs]:
         raise ValueError("The synthesized voice summary differs from the voice plan. Regenerate the audio.")
+    timed_voice_path = verify_clause_track(voice_rec, plan_segs, summary_path.parent, manifest_dir, plan_path.parent)
     finale = plan_card(plan_segs, manifest.get("full_poem_finale"), manifest)
     assessment = check_handoff_finale(manifest, manifest_dir, finale, FONTS_SRC)
     handoff_receipt = find_preprocess_handoff(manifest, manifest_dir)
@@ -1211,7 +1293,9 @@ def main() -> int:
     last_speech_end = beat_last_en[n_beats]
     finale_hold = float(manifest.get("finale_hold_s", 6.8))
     finale_start = round(last_speech_end + 0.55, 3)
-    total_dur = round(finale_start + finale_hold, 2)
+    master_fps = _resolve_master_fps(manifest)
+    timing = plan_finale_timing(finale, finale_start, finale_hold, master_fps)
+    total_dur = timing["end_s"]
 
     has_finale_shot = any(sh.get("span") == "finale" for sh in shots)
     beat_cuts.append(finale_start if has_finale_shot else total_dur)
@@ -1265,7 +1349,13 @@ def main() -> int:
 
     shot_cuts = [en for _, en in shot_spans]
 
-    master_fps = _resolve_master_fps(manifest)
+    xfade = float(manifest.get("xfade_d", 0.8))
+    review = clause_review(voice_segs, voice_offset, master_fps, shot_cuts[:-1], xfade)
+    if review["pending_segments"]:
+        print(f"Clause timing pending for voice segments {review['pending_segments']}; "
+              "legacy text timing is not evidence of cue order.", file=sys.stderr)
+    if timed_voice_path is not None:
+        _verse_panels(manifest, voice_segs, beat_ranges, finale_start)
     if args.plan_clips:
         # Pre-animation sizing: every clip is generated natively at master_fps (30 or 24) and long enough to play once.
         targets = shot_target_durs(manifest, shot_spans)
@@ -1287,7 +1377,10 @@ def main() -> int:
                 "acting_beat_long": (sh.get("span") != "finale") and (need > acting_warn_s),
             }
             if master_fps == 24:
-                entry["gflow_duration_s"] = max(3, int(-(-need // 1)))
+                # Remove binary noise from subtracting cut times and adding both handles.
+                # 10.000000000000002 fits a two-ended take; 10.001 needs another second.
+                entry["gflow_duration_s"] = max(3, math.ceil(round(need, 9)))
+                entry["gflow_end_frame_too_long"] = entry["gflow_duration_s"] > 10
                 entry["gflow_needs_extend"] = entry["gflow_duration_s"] > 15
             if handoff_receipt and handoff_receipt.is_file() and sh.get("keyframe"):
                 entry["preprocess_sources"] = resolve_preprocess_shot_sources(
@@ -1299,12 +1392,14 @@ def main() -> int:
         print(json.dumps({
             "fps": master_fps,
             "finale_typography": assessment,
+            "finale_timing": timing,
             "max_frames": max_frames,
+            "planned_clause_review": review,
             "total_dur_s": total_dur,
             "note": (
-                "gflow video i2v --model omni-1.2 --aspect 16:9 --duration <gflow_duration_s> (<=10s with --end-frame; prefer 4-6s character acting / 6-10s camera glide; split acting_beat_long (>7.5s) or too_long beats into Action->Detail->Reaction coverage cuts instead of 9-25s stretches)"
+                "gflow video i2v --model omni-1.2 --aspect 16:9 --duration <gflow_duration_s> (<=10s with --end-frame; prefer 4-6s character acting / 6-10s camera glide; review acting_beat_long for dead time; split overlong beats at a change of action or attention)"
                 if master_fps == 24
-                else f"gen_ltx2_i2v.py --fps {master_fps} --length <ltx_length> [--acting-span auto] [--end-image last.png] [--camera-move]; prefer 4-6s character acting (wide_pose 0.82/0.45, subtle_micro 0.85/0.65) / 6-10s scenic glides; acting_beat_long (>7.5s) or too_long -> split beat into Action->Detail->Reaction coverage cuts (attach --end-image ONLY on the final part if continuing)"
+                else f"gen_ltx2_i2v.py --fps {master_fps} --length <ltx_length> [--acting-span auto] [--end-image last.png] [--camera-move]; prefer 4-6s character acting (wide_pose 0.82/0.45, subtle_micro 0.85/0.65) / 6-10s scenic glides; review acting_beat_long for dead time; split overlong beats at a change of action or attention (attach --end-image ONLY on the final part if continuing)"
             ),
             "shots": plan,
         }, ensure_ascii=False, indent=2))
@@ -1322,7 +1417,7 @@ def main() -> int:
     # 1. Stage this edition's voice, voice-ducked music and optional ambience.
     aud_dir = proj_dir / "assets" / "audio"
     aud_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(voice_rec["out_voice_wav"], aud_dir / "voice_stereo.wav")
+    shutil.copy2(timed_voice_path or voice_rec["out_voice_wav"], aud_dir / "voice_stereo.wav")
     render_ducked_music(
         Path(manifest["bgm_wav"]), aud_dir / "voice_stereo.wav", aud_dir / "bgm_ducked.wav",
         duration_s=total_dur, voice_offset_s=voice_offset, bgm_volume=manifest.get("bgm_volume"),
@@ -1343,7 +1438,8 @@ def main() -> int:
                                    proj_dir / "assets" / "video" / f"base_{master_fps}fps.mp4", tmp_dir)
 
     # 3. Write complete HyperFrames project (with Full-Poem Closing Showcase!)
-    write_hyperframes_project(manifest, voice_segs, beat_ranges, shot_cuts, total_dur, finale_start, proj_dir)
+    write_hyperframes_project(manifest, voice_segs, beat_ranges, shot_cuts, total_dur, finale_start, proj_dir,
+                              finale_timing=timing)
 
     # 4. Run SIL OFL font gate, unified caption style gate & HyperFrames lint
     subprocess.run([sys.executable, str(CHECK_SCRIPT), "fonts", str(proj_dir)], check=True)
@@ -1374,7 +1470,7 @@ def main() -> int:
     qa_dir = Path(manifest["qa_dir"])
     qa_dir.mkdir(parents=True, exist_ok=True)
     sample_ts = [round((st + en) * 0.5, 2) for st, en in shot_spans]
-    sample_ts[-1] = round(min(total_dur - 2.2, finale_start + 3.2), 2)  # Guarantee Finale Showcase is captured!
+    sample_ts[-1] = round((timing["fully_visible_s"] + timing["fade_start_s"]) / 2, 2)
     # Also save dedicated edition-named full-resolution finale card screenshot so dual editions never overwrite each other
     finale_png = qa_dir / f"{out_master.stem}_finale_card.png"
     if assessment.get("reference") is not None:
@@ -1387,7 +1483,8 @@ def main() -> int:
             ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{sample_ts[-1]:.2f}", "-i", str(out_master), "-frames:v", "1", str(finale_png)],
             check=True,
         )
-    cut_review = write_cut_review(out_master, qa_dir, shots, cut_centers, fps=master_fps, finale_typography=assessment)
+    cut_review = write_cut_review(out_master, qa_dir, shots, cut_centers, fps=master_fps,
+                                  finale_typography=assessment, finale_timing=timing)
     tiles = []
     for idx, ts in enumerate(sample_ts, 1):
         p = qa_dir / f"tile_{out_master.stem}_{idx:02d}.png"
@@ -1464,6 +1561,8 @@ def main() -> int:
         "cut_review": str(cut_review) if cut_review else None,
         "finale_card": str(finale_png),
         "finale_typography": assessment,
+        "finale_timing": timing,
+        "conformed_clause_review": clause_review(voice_segs, voice_offset, master_fps, cut_centers, xfade),
         "delivery": delivery_info,
         "next_stage_hint": next_stage_hint,
     }, ensure_ascii=False))

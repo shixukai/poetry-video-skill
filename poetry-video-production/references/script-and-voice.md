@@ -9,6 +9,12 @@ Synthesize two tracks with `scripts/synthesize_cctv_dual_register.py` using the 
 - **Full reading.** Record the complete original in order as `poem`. Keep `1.45–1.95 Hanzi/s` (target `1.72`), `0.52–0.75 s` internal clause breaths and `1.2–1.9 s` inter-beat gaps for the poem. Check each measured verse speed. Re-record outliers. The credit has its own pauses. Keep the entire reading uninterrupted.
 - **Ending.** 朗诵版 has no commentary or pinned verse. In 赏析版, leave `1.3–1.6 s` after the final verse, then start Register B with the approved narration. Pin each discussed passage via `pin_only: true`. End both editions with the complete original on the closing card for `5.5–7.5 s`. Rebuild both for opening or reading revisions. Edits confined to commentary can stay in 赏析版.
 
+### Listen for the turn
+
+Before committing the full reading, audition two readings of just one or two pivotal lines. In local notes mark the word that carries the thought, what stays connected and where to release the breath. Never add directions to the spoken text. Keep the words, locked voice and cadence. Vary the breath within the allowed `clause_pauses` range or try a different segment `seed` for a change of stress. Compare at 1× in context, first voice alone, then with music and any intended ambience. Prefer the reading that makes the change audible without watching. A quiet poem need not crescendo.
+
+The clone path does not act on `instruct`; an in-range take is not a performance verdict. Record the chosen take and the heard difference, or `pending` if unheard. Carry any change through both readings and their [text timing](motion-and-layout.md#clause-timing).
+
 ## 2. Locked CCTV-1 Dual-Register & Dual-Soundstage Voice
 - **NEVER use the same tone, cadence, or acoustics for poetic recitation and literary appreciation!**
 - **Register A — Poetic Recitation (`credit`, `poem`):**
@@ -29,6 +35,7 @@ Synthesize two tracks with `scripts/synthesize_cctv_dual_register.py` using the 
 - Use a commercial-safe `ACE-Step 1.5` instrumental with guqin, xiao or pipa to suit the poem. Both masters and optional voice-plan mixes follow the actual recitation or commentary waveform at its playback offset.
 - `bgm_volume` sets the music gain under speech (default `0.17`). The opening, long pauses and closing card can rise by `6 dB` (gain about `0.34` at the default). Music holds its level for `0.22 s` after speech, rises over `0.65 s`, and dips over the last `0.12 s` before the next spoken phrase. The [audio settings](../../shared/config/brand-tokens.json) govern both editions. Short music sources repeat with crossfaded seams through the end of the cut.
 - **Ambience:** Manifest `ambience` = `rain` | `midnight_river` | `frontier_wind` (synthesized, commercial-safe) or `null`. Set `ambience_fade_out_beat` when the soundscape should resolve at a story beat (e.g. rain stopping as the mood clears).
+- **Sound as a cue:** If a sound changes what someone does or notices, identify its source (possibly off screen), onset or cessation, and visible response. Compare at 1× with and without the sound. Keep it only if it clarifies the moment without masking the words or announcing a later reveal. Silence is valid. The builder offers continuous beds from zero with a beat-based fade, not spot effects. If the turn requires an unavailable synchronized effect, keep it pending or stage a visible cue instead; never count a bed or a prompt as a heard event.
 - **Master targets:** Mastered to `-15.5 LUFS` / `-1.8 dBTP`; gate `-15.5 ± 1.5 LUFS`, true peak `<= -1.5 dBTP`, `48 kHz` stereo (verified by `scripts/check_consistency.py video <master.mp4> --fps <manifest fps>`).
 
 ## 4. Polyphone & Clean Caption Hygiene

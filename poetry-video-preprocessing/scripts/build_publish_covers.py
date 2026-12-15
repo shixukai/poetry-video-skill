@@ -298,7 +298,7 @@ def build_cover_a(spec: dict[str, Any], cfg: dict[str, Any], base_dir: Path, out
     title = spec["title"]
     author = spec["author"]
     seal = spec["seal"]
-    badge = cfg.get("badge", f"古诗词赏析 · {spec.get('episode_label', 'EP01')}")
+    badge = cfg["badge"]
     col1 = cfg["verse_col_1"]
     col2 = cfg["verse_col_2"]
     _assert_pure_hanzi_for_heavy_serif("cover_a.verse_col_1", col1)
@@ -379,11 +379,11 @@ def build_cover_b(spec: dict[str, Any], cfg: dict[str, Any], base_dir: Path, out
 
     title = spec["title"]
     seal = spec["seal"]
-    badge = cfg.get("badge", f"国风动画 · 古诗词赏析 {spec.get('episode_label', 'EP01')}")
+    badge = cfg["badge"]
     meta_line = cfg["meta_line"]
     hook_1 = cfg["hook_line_1"]
     hook_2 = cfg["hook_line_2"]
-    tagline = cfg["tagline"]
+    tagline = cfg.get("tagline", "")
     _assert_pure_hanzi_for_heavy_serif("cover_b.hook_line_1", hook_1)
     _assert_pure_hanzi_for_heavy_serif("cover_b.hook_line_2", hook_2)
 
@@ -466,7 +466,7 @@ def build_cover_4x3(spec: dict[str, Any], cfg: dict[str, Any], base_dir: Path, o
         cx, cy = float(cfg.get("crop_cx", 0.35)), float(cfg.get("crop_cy", 0.50))
         side = cfg.get("side", "right")
         dark = bool(cfg.get("dark_theme", False))
-        badge = cfg.get("badge", f"古诗词赏析 · {spec.get('episode_label', 'EP01')}")
+        badge = cfg["badge"]
         col1 = cfg["verse_col_1"]
         col2 = cfg["verse_col_2"]
         _assert_pure_hanzi_for_heavy_serif("cover_4x3.verse_col_1", col1)
@@ -537,7 +537,7 @@ def build_cover_4x3(spec: dict[str, Any], cfg: dict[str, Any], base_dir: Path, o
     else:
         cx, cy = float(cfg.get("crop_cx", 0.58)), float(cfg.get("crop_cy", 0.45))
         text_side = cfg.get("text_side", "left")
-        badge = cfg.get("badge", f"古诗词赏析 · {spec.get('episode_label', 'EP01')}")
+        badge = cfg["badge"]
         meta_line = cfg["meta_line"]
         hook_1 = cfg["hook_line_1"]
         hook_2 = cfg["hook_line_2"]
@@ -622,7 +622,7 @@ def build_cover_vertical(spec: dict[str, Any], cfg: dict[str, Any], base_dir: Pa
     title = spec["title"]
     author = spec["author"]
     seal = spec["seal"]
-    subtitle = cfg.get("subtitle", f"{author}  |  古诗词赏析 {spec.get('episode_label', 'EP01')}")
+    subtitle = cfg["subtitle"]
     line1 = cfg["bottom_line_1"]
     line2 = cfg["bottom_line_2"]
     quote = cfg["bottom_quote"]
@@ -718,11 +718,18 @@ def cover_inputs(episode):
     require(out_dir.resolve() == out_dir and _resolve_path(spec.get("output_dir", "covers"), episode).resolve() == out_dir,
             "Set output_dir to covers in the local preprocessing workspace")
     common = {k: v for k, v in spec.items() if k not in COVER_LAYOUTS and not k.startswith("_")}
+    label = str(spec.get("episode_label") or "").strip()
+    badge = f"古诗词 · {label}" if label else "古诗词"
     rows = {}
     shot_cast = None
     for variant, (default, _) in COVER_LAYOUTS.items():
         cfg = spec.get(variant)
         require(isinstance(cfg, dict), f"Missing required cover block {variant}")
+        # Bind the actual shared copy to the recipe before review, including implicit defaults.
+        if variant == "cover_vertical":
+            cfg.setdefault("subtitle", f"{spec['author']}  |  {badge}")
+        else:
+            cfg.setdefault("badge", f"国风动画 · {badge}" if variant == "cover_b" else badge)
         person = cfg.get("character")
         require(isinstance(person, str) and person.strip() and "<" not in person and
                 person.strip().lower() not in {"none", "无人", "无", "待补"},
