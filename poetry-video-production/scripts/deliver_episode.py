@@ -35,9 +35,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared" / "scripts"))
+from camera_review import require_master_view
 from channel_storage import episode_transfer_paths, resolve_storage, status_paths
 from episode_standards import (
-    HANDOFF_RECEIPT, check_cover_copy, confirmed_cover_hashes, cover_images,
+    HANDOFF_RECEIPT, check_cover_copy, confirmed_cover_hashes, cover_images, resolve_cover_handoff,
     hash_file as sha256_file, is_os_metadata, validate_production_frame,
 )
 from finale_reference import reference_card, require_master, type_profile, valid_evidence
@@ -183,6 +184,34 @@ def stage_typography(masters, review_dirs, requested):
     return common, {master: record["encoded_master_sha256"] for master, record in records.items()}
 
 
+def stage_camera(masters, review_dirs, handoff, staged_dir, prior_hashes):
+    """Only unchanged, already staged media may retain an existing review."""
+    if len({master.name.casefold() for master in masters}) != len(masters):
+        raise ValueError("Each reviewed edition needs a distinct master filename")
+    record = json.loads(Path(handoff).read_text(encoding="utf-8-sig")) if handoff else {}
+    approved = record.get("visual", {}).get("camera_moves", {})
+    hashes = {}
+    for master in masters:
+        name = f"{master.stem}_cuts.json"
+        index = next((d / name for d in review_dirs if (d / name).is_file()), None)
+        staged = staged_dir / master.name
+        prior = prior_hashes.get(master.name)
+        if (not index and prior and staged.is_file()
+                and sha256_file(master) == prior == sha256_file(staged)):
+            index = staged_dir / "qa" / name
+        if not index or not index.is_file():
+            raise ValueError(f"{master.name}: missing {name}; supply encoded camera_review via --qa-dir")
+        report = json.loads(index.read_text(encoding="utf-8-sig"))
+        orders = record.get("orders")
+        if orders:
+            for suffix, edition in (("朗诵版", "recitation"), ("赏析版", "appreciation")):
+                if suffix in master.name and edition in orders:
+                    orders = {edition: orders[edition]}
+                    break
+        hashes[master] = require_master_view(master, report, approved=approved, orders=orders)
+    return hashes
+
+
 def cmd_stage(args: argparse.Namespace) -> int:
     rev_dir, _ = resolve_dirs()
     if rev_dir is None:
@@ -253,8 +282,8 @@ def cmd_stage(args: argparse.Namespace) -> int:
             return 2
 
     revision_notice: str | None = None
+    prev_hashes: dict[str, str] = {}
     if prev_rec:
-        prev_hashes: dict[str, str] = {}
         if prev_rec.get("master_file") and prev_rec.get("master_sha256"):
             prev_hashes[prev_rec["master_file"]] = prev_rec["master_sha256"]
         for entry in (prev_rec.get("extra_masters") or []):
@@ -289,6 +318,13 @@ def cmd_stage(args: argparse.Namespace) -> int:
             if not cover_hashes:
                 cover_hashes = confirmed_cover_hashes(args.preprocess_handoff, args.slug)
             check_cover_copy(kit, cover_hashes)
+        prior = (prev_hashes if prev_rec.get("stage") == "pending_review"
+                 and prev_rec.get("slug") == args.slug else {})
+        handoff = resolve_cover_handoff(args.preprocess_handoff, args.slug)
+        reviewed = stage_camera(masters, review_dirs, handoff, dest_sub, prior)
+        if expected_hashes and expected_hashes != reviewed:
+            raise ValueError("Camera and typography reviews refer to different masters")
+        expected_hashes = reviewed
     except (ValueError, OSError, TypeError, KeyError) as exc:
         print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
         return 2
@@ -296,19 +332,16 @@ def cmd_stage(args: argparse.Namespace) -> int:
 
     # 1. Master video(s) at top of episode subfolder (Appreciation + Recitation editions)
     dst_master = dest_sub / master.name
-    if expected_hashes:
-        # Rendering or replacing a source during the copy must not promote uninspected bytes.
-        with TemporaryDirectory(prefix=".finale-masters-", dir=dest_sub) as tmp:
-            for source in masters:
-                copy = Path(tmp) / source.name
-                shutil.copy2(source, copy)
-                if sha256_file(copy) != expected_hashes[source]:
-                    print(json.dumps({"status": "error", "message": f"Master changed during staging: {source}"}))
-                    return 2
-            for source in masters:
-                (Path(tmp) / source.name).replace(dest_sub / source.name)
-    else:
-        shutil.copy2(master, dst_master)
+    # Recheck staged bytes before replacing any prior review copy.
+    with TemporaryDirectory(prefix=".reviewed-masters-", dir=dest_sub) as tmp:
+        for source in masters:
+            copy = Path(tmp) / source.name
+            shutil.copy2(source, copy)
+            if sha256_file(copy) != expected_hashes[source]:
+                print(json.dumps({"status": "error", "message": f"Master changed during staging: {source}"}))
+                return 2
+        for source in masters:
+            (Path(tmp) / source.name).replace(dest_sub / source.name)
 
     extra_records: list[dict[str, object]] = []
     for extra_raw in (args.extra_masters or []):
@@ -317,8 +350,6 @@ def cmd_stage(args: argparse.Namespace) -> int:
             print(json.dumps({"status": "error", "message": f"Extra master MP4 not found: {em}"}, ensure_ascii=False))
             return 2
         dst_em = dest_sub / em.name
-        if not expected_hashes:
-            shutil.copy2(em, dst_em)
         extra_records.append({
             "file": dst_em.name,
             "bytes": dst_em.stat().st_size,

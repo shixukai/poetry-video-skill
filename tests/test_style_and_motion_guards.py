@@ -557,6 +557,7 @@ class StyleAndMotionGuardTests(unittest.TestCase):
                         "characters": ["lady"],
                         "framing": "medium shot",
                         "acting_span": "deliberate_hold",
+                        "camera_move": "locked_still",
                         "endpoint_delta_type": "deliberate_hold",
                         "action": "she pauses by the railing",
                     },
@@ -1111,7 +1112,8 @@ class StyleAndMotionGuardTests(unittest.TestCase):
                 "endpoint_delta_type": "same_frame_acting",
                 "storyboard": {"blocking": "左手倚门。", "acting_arc": "右手抬起。"}}
         shots = {"a": dict(lead, key="a"), "b": dict(lead, key="b"),
-                 "wall": {"key": "wall", "scene": "gate", "use_char": False},
+                 "wall": {"key": "wall", "scene": "gate", "use_char": False,
+                          "camera_move": "locked_still", "endpoint_delta_type": "deliberate_hold"},
                  "reply": dict(lead, key="reply", characters=["friend", "poet"]),
                  "end": {"key": "end"}}
         orders = {"recitation": [{"key": k} for k in ("a", "b")],  # b only closes this cut
@@ -1130,7 +1132,8 @@ class StyleAndMotionGuardTests(unittest.TestCase):
         actor = {"key": "a", "use_char": True}
         for changes in ({"reference_only": True}, {"continuity": False}, {"use_char": False},
                         {"acting_span": "deliberate_hold", "hold_reason": "他等雨停。"}):
-            self.assertEqual(acting_design_issues({**actor, **changes}), [])
+            self.assertEqual(acting_design_issues({**actor, "camera_move": "locked_still",
+                                                   "endpoint_delta_type": "deliberate_hold", **changes}), [])
         beat = {**actor, "acting_span": "wide_pose", "camera_move": "locked_still",
                 "endpoint_delta_type": "same_frame_acting",
                 "storyboard": {"blocking": "侧身撑案。", "acting_arc": "手掌压案，转身直起。"}}
@@ -1194,7 +1197,8 @@ class StyleAndMotionGuardTests(unittest.TestCase):
                 self.assertNotIn("conflicting_camera_prompt", res.stderr)
         with TemporaryDirectory() as tmp:
             spec = Path(tmp) / "spec.json"
-            spec.write_text(json.dumps({"shots": [{"key": "hero", "acting_span": "wide_pose"}]}), encoding="utf-8")
+            spec.write_text(json.dumps({"shots": [{"key": "hero", "acting_span": "wide_pose",
+                                                    "camera_move": "locked_still", "endpoint_delta_type": "same_frame_acting"}]}), encoding="utf-8")
             # The conditioning preset may be overridden without throwing away the storyboard's camera lock.
             res = subprocess.run([*cli, "--acting-span", "none", "--continuity-spec", str(spec), "--shot", "hero",
                                   "--prompt", "Camera dolly-in as he stands."], capture_output=True, encoding="utf-8")
@@ -1218,7 +1222,7 @@ class StyleAndMotionGuardTests(unittest.TestCase):
                 ("subtle_micro", "Camera dolly-in as she raises her chin.", True),
             ):
                 with self.subTest(span=span):
-                    self.assertTrue(ltx.has_camera_move_intent(motion), "exercise the broad legacy detector")
+                    self.assertIs(ltx.has_camera_move_intent(motion), moving)
                     comfy = Mock()
                     comfy.upload.return_value = {"name": first.name}
                     comfy.submit.return_value = "fake-id"
@@ -1361,6 +1365,8 @@ class StyleAndMotionGuardTests(unittest.TestCase):
             "characters": ["poet"],
             "items": ["wine_cup"],
             "acting_span": "wide_pose",
+            "camera_move": "locked_still",
+            "endpoint_delta_type": "same_frame_acting",
             "entry_state": {"posture": "coiled forward with left palm bracing the lacquer table corner"},
             "exit_state": {"posture": "standing tall raising the bronze cup high above his shoulder"},
         }

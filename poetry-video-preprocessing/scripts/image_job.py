@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 import continuity
 from acting_plan import acting_design_issues, direct_still_pose, edition_shot_keys, shot_acting_span
+from camera_review import DIRECTIONS, view_direction
 from character_reference import read_identity_reference
 from character_style import character_anchor_for, check_anchor_hygiene, character_style, is_female_character, resolve_reject_board
 from episode_standards import hash_file
@@ -298,6 +299,8 @@ def prepare_image_job(
                         "continuous waterway path, lighting, characters, costumes and props while advancing clearly to the "
                         "described ending pose, gaze and expression"
                     )
+                if cam_move in DIRECTIONS and (shot_key in body_keys or not is_finale):
+                    first_role += ". " + view_direction(cam_move)
                 refs.append((first_path.resolve(), first_role))
             if prev_token:
                 prev_path = _resolve_prev_frame(episode, prev_token)

@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import sys
 import unittest
+
+from camera_fixture import reviewed_index
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -218,6 +220,7 @@ class VerseTimingTests(unittest.TestCase):
                 master.write_bytes(f"master {label}".encode())
                 paths.append(edit)
                 masters.append(master)
+                reviewed_index(master, root)
                 plans.append(plan)
                 summaries.append(summary)
                 tracks.append(wav)
@@ -226,7 +229,7 @@ class VerseTimingTests(unittest.TestCase):
                 env = {k: v for k, v in os.environ.items() if not k.startswith("POETRY_VIDEO_")}
                 env["POETRY_VIDEO_REVIEW_DIR"] = str(review_dir)
                 args = ["stage", "--slug", "timed-poem", "--master", str(masters[1]),
-                        "--extra-masters", str(masters[0]), "--recitation-manifest", str(paths[0]),
+                        "--extra-masters", str(masters[0]), "--qa-dir", str(root), "--recitation-manifest", str(paths[0]),
                         "--appreciation-manifest", str(paths[1])]
                 proc = subprocess.run([sys.executable, "-B", str(SCRIPTS / "deliver_episode.py"), *args],
                                       cwd=root, env=env, text=True, encoding="utf-8", capture_output=True)

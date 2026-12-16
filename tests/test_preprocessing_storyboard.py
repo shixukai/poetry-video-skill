@@ -5,6 +5,8 @@ import shutil
 import subprocess
 import sys
 import unittest
+
+from camera_fixture import reviewed_index
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -48,6 +50,8 @@ class StoryboardTests(unittest.TestCase):
         self.keys = ["path", "look up", "detail", "end"]
         shots = [{"key": key, "scene": "garden", "use_char": False, "action": "镜头移向门楣。",
                   "entry_state": {"gate": "木门合着。"}} for key in self.keys]
+        for shot in shots[:-1]:
+            shot.update(camera_move="locked_still", endpoint_delta_type="same_frame_acting")
         shots[1]["storyboard"] = {"title": "抬头", "first": "墙瓦先入画。", "last": "杏花枝头清晰可见。"}
         put(e / "spec.json", {"continuity_bible": "bible.json", "style_anchor": "anchor.png", "shots": shots})
         Image.new("RGB", (32, 18)).save(e / "anchor.png")
@@ -910,8 +914,15 @@ class StoryboardTests(unittest.TestCase):
         self.assertNotIn(scholar, scenic_job["prompt"])
         self.assertNotIn(everyday, scenic_job["prompt"])
 
+    @staticmethod
+    def set_moving_opening(spec):
+        for shot, move in zip(spec["shots"], ("slow_dolly_in", "tilt_follow")):
+            shot.update(camera_move=move, endpoint_delta_type="camera_progression")
+
     def test_cast_wardrobe_diversity_storyboard_display_and_peasant_warnings(self):
-        self.add_cast()
+        spec = self.add_cast()
+        self.set_moving_opening(spec)
+        put(self.episode / "spec.json", spec)
         bible = json.loads((self.episode / "bible.json").read_text("utf-8"))
         # 1. Vague & duplicate facial locks + generic coarse hemp + duplicate default wardrobe + female plain cloth shoes & bare hair trigger plan warnings.
         vague_lock = "A handsome middle-aged Tang person standing calmly in ancient attire."
@@ -1114,7 +1125,7 @@ class StoryboardTests(unittest.TestCase):
         shutil.copyfile(master, other)
         build_proof = {**proof, "encoded_master_sha256": hash_file(master),
                        "encoded_hold": {**proof["evidence"], "at_s": reference["at_s"]}}
-        put(self.qa / "reference_cuts.json", {"finale_typography": build_proof})
+        reviewed_index(master, self.qa, finale_typography=build_proof)
         cmd = [sys.executable, "-B", "-X", "utf8", str(stage), "stage", "--slug", folder.name, "--master", str(master),
                "--extra-masters", str(other), "--qa-dir", str(self.qa), *flag]
         def run_stage():
@@ -1125,7 +1136,7 @@ class StoryboardTests(unittest.TestCase):
         put(self.qa / "second_cuts.json", {"finale_typography": {**build_proof, "encoded_master_sha256": "0" * 64}})
         self.assertEqual(run_stage(), 2)
         self.assertFalse(staged.exists())
-        put(self.qa / "second_cuts.json", {"finale_typography": build_proof})
+        reviewed_index(other, self.qa, finale_typography=build_proof)
         self.assertEqual(run_stage(), 0)
         staged_receipt = json.loads((staged / folder.name / "delivery_receipt.json").read_text("utf-8"))
         self.assertEqual(staged_receipt["finale_reference"]["sha256"], reference["sha256"])
@@ -1262,6 +1273,15 @@ class StoryboardTests(unittest.TestCase):
             row.update(result="pass", observation="Fixture approval for this signature.")
             if "person_visible" in row:
                 row.update(person_visible=True, observation="The visitor in blue is visible in the middle of the crop.")
+            if "camera_review" in row:
+                move = row["context"]["camera_move"]
+                behavior = {"locked_still": "fixed", "rack_focus": "focus_transfer",
+                            "pan_sweep": "sweep", "tilt_follow": "sweep"}.get(move, "parallax")
+                row["camera_review"].update(observed_move=move,
+                                            set_behavior=behavior, subject_grounded=True,
+                                            landmark_a="Near hinge holds its left edge.",
+                                            landmark_b="Far sill stays across the top.",
+                                            subject="Visitor tilts his chin above the sill.")
             if "style_observation" in row:
                 row["style_observation"] = "Both fixture frames have the reference's flat surface shading."
             if "full_text_readable" in row:
@@ -1429,6 +1449,7 @@ class StoryboardTests(unittest.TestCase):
         v2_record = json.loads(receipt_path.read_text("utf-8"))
         v2_record["format"] = "poetry-preprocessing/2"
         v2_record["visual"].pop("finale_plates")
+        v2_record["visual"].pop("camera_moves", None)
         for side in ("first", "last"):
             rel = f"refs/plates/end/{side}.png"
             del v2_record["files_sha256"][rel]
@@ -1447,10 +1468,11 @@ class StoryboardTests(unittest.TestCase):
         (kit / "publish_copy.md").write_text("抖音\n00:00 朗诵", encoding="utf-8")
         master = self.episode / "v2_master.mp4"
         master.write_bytes(b"v2 compatibility fixture")
+        reviewed_index(master, self.qa, keys=v2_record["orders"]["recitation"])
         self.assertEqual(self.production_cli([CHECK, "publish-kit", kit, "--preprocess-handoff", receipt_path])["status"], "passed")
         self.assertEqual(self.production_cli([
             CHECK.with_name("deliver_episode.py"), "stage", "--slug", self.SLUG,
-            "--master", master, "--publish-kit-dir", kit, "--preprocess-handoff", receipt_path,
+            "--master", master, "--qa-dir", self.qa, "--publish-kit-dir", kit, "--preprocess-handoff", receipt_path,
         ])["status"], "staged")
 
         # 2. Downgrade further to legacy v1 (no covers, no clean plates): readable and replaceable by v3 via --replace.
@@ -1498,7 +1520,8 @@ class StoryboardTests(unittest.TestCase):
         for qa_dir, master in ((app_qa, app_master), (rec_qa, rec_master)):
             Image.new("RGB", (64, 36), "navy").save(qa_dir / f"{master.stem}_qa_grid.png")
             Image.new("RGB", (64, 36), "teal").save(qa_dir / f"{master.stem}_finale_card.png")
-            put(qa_dir / f"{master.stem}_cuts.json", {"master": master.name, "cuts": []})
+            edition = "appreciation" if master == app_master else "recitation"
+            reviewed_index(master, qa_dir, keys=json.loads(handoff.read_text("utf-8"))["orders"][edition])
             (qa_dir / f"{master.stem}_cuts.mp4").write_bytes(b"cut-review-" + master.name.encode("utf-8"))
 
         deliver_script = CHECK.with_name("deliver_episode.py")
@@ -1585,9 +1608,10 @@ class StoryboardTests(unittest.TestCase):
         (kit / "publish_copy.md").write_text("抖音\n00:00 朗诵", encoding="utf-8")
         master = self.episode / f"{self.SLUG}_赏析版_master.mp4"
         master.write_bytes(b"finished-master-bytes")
+        reviewed_index(master, self.qa, keys=self.keys)
         staged = self.production_cli([
             deliver_script, "stage", "--slug", self.SLUG,
-            "--master", master, "--publish-kit-dir", kit,
+            "--master", master, "--qa-dir", self.qa, "--publish-kit-dir", kit,
         ])
         hint = staged["preprocess_archive_hint"]
         self.assertTrue(hint["preprocess_package_pending"])
@@ -1635,7 +1659,7 @@ class StoryboardTests(unittest.TestCase):
         #    and approve succeeds with preprocess_package_pending=False.
         restaged = self.production_cli([
             deliver_script, "stage", "--slug", self.SLUG,
-            "--master", master, "--publish-kit-dir", kit,
+            "--master", master, "--qa-dir", self.qa, "--publish-kit-dir", kit,
         ])
         self.assertFalse(restaged["preprocess_archive_hint"]["preprocess_package_pending"])
         approved = self.production_cli([deliver_script, "approve", "--slug", self.SLUG])
@@ -1659,9 +1683,10 @@ class StoryboardTests(unittest.TestCase):
         (kit / "publish_copy.md").write_text("抖音\n00:00 朗诵", encoding="utf-8")
         master = self.episode / "test.mp4"
         master.write_bytes(b"cover transfer fixture")
+        reviewed_index(master, self.qa, keys=self.keys)
         handoff = package / "qa/preprocess/handoff.json"
         stage = [str(CHECK.with_name("deliver_episode.py")), "stage", "--slug", self.SLUG,
-                 "--master", str(master), "--publish-kit-dir", str(kit)]
+                 "--master", str(master), "--qa-dir", str(self.qa), "--publish-kit-dir", str(kit)]
         audit = [str(CHECK), "publish-kit", str(kit), "--preprocess-handoff", str(handoff)]
         self.assertEqual(self.production_cli(audit)["status"], "passed")
         # Two genuine JPEGs of the same dimensions cannot substitute for each other.
@@ -1696,8 +1721,9 @@ class StoryboardTests(unittest.TestCase):
         (kit / "publish_copy.md").write_text("抖音\n00:00 朗诵", encoding="utf-8")
         master = self.episode / "test.mp4"
         master.write_bytes(b"cover transfer fixture")
+        reviewed_index(master, self.qa)
         stage = [CHECK.with_name("deliver_episode.py"), "stage", "--slug", self.SLUG,
-                 "--master", master, "--publish-kit-dir", kit]
+                 "--master", master, "--qa-dir", self.qa, "--publish-kit-dir", kit]
         audit = [CHECK, "publish-kit", kit]
         self.assertIn("--preprocess-handoff", self.production_cli(stage, 2)["message"])
         self.assertIn("--preprocess-handoff", " ".join(self.production_cli(audit, 1)["issues"]))
@@ -2129,6 +2155,7 @@ class StoryboardTests(unittest.TestCase):
 
         spec_path = self.episode / "spec.json"
         spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        self.set_moving_opening(spec)
         spec["shots"][0]["opening_hook_type"] = "plain_warm_up"
         spec["shots"][0]["storyboard"] = {"opening_hook": "惊艳", "first": "青苔小径与紧闭柴门入画。", "last": "画面落定在门扉前。"}
         put(spec_path, spec)
@@ -2147,7 +2174,8 @@ class StoryboardTests(unittest.TestCase):
         # 4. Static locked_still on a visual_awe opener warns, while suspense or motivated camera moves clear it.
         hook_text = "清晨斜阳劈开微湿青苔与半掩柴门，书生指节悬在叩门前的一瞬，抛出“门内是否有人”的静默悬疑。"
         spec["shots"][0]["opening_hook_type"] = "visual_awe"
-        spec["shots"][0]["camera_move"] = "locked_still"
+        spec["shots"][0].update(camera_move="locked_still", endpoint_delta_type="same_frame_acting")
+        spec["shots"][2].update(camera_move="pan_sweep", endpoint_delta_type="camera_progression")
         spec["shots"][0]["storyboard"]["opening_hook"] = hook_text
         put(spec_path, spec)
         static_warn = self.cli("plan")
@@ -2598,6 +2626,7 @@ class StoryboardTests(unittest.TestCase):
         spec = json.loads(spec_path.read_text(encoding="utf-8"))
         app_path = self.episode / "appreciation.json"
         app_orig = json.loads(app_path.read_text(encoding="utf-8"))
+        self.set_moving_opening(spec)
         base_shots = list(spec["shots"])
         extra_shots = [
             {"key": f"extra_{i}", "scene": "garden", "use_char": False, "action": f"Slow dolly along bank {i}.",

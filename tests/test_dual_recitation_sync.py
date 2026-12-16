@@ -8,6 +8,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from camera_fixture import reviewed_index
+
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "poetry-video-production" / "scripts"
@@ -237,11 +239,13 @@ class DualRecitationSyncTests(unittest.TestCase):
             rec_master.write_bytes(b"rec-v1")
 
             def run_stage(*extra: str, expected: int = 0) -> dict:
+                for master in (app_master, rec_master):
+                    reviewed_index(master, root)
                 proc = subprocess.run(
                     [
                         sys.executable, "-B", "-X", "utf8", str(DELIVER_CLI),
                         "stage", "--slug", slug,
-                        "--master", str(app_master), "--extra-masters", str(rec_master),
+                        "--master", str(app_master), "--extra-masters", str(rec_master), "--qa-dir", str(root),
                         *extra,
                     ],
                     env=env, capture_output=True, text=True, encoding="utf-8",

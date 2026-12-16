@@ -55,11 +55,25 @@ def _written(value):
     return _label(value) not in {"", "ok", "pass", "none", "n/a", "tbd", "todo", "待补", "待定", "同上"}
 
 
+def camera_design_issues(shot):
+    """A still actor is not necessarily a still camera. Check even unoccupied views."""
+    move = _label(shot.get("camera_move"))
+    delta = _label(shot.get("endpoint_delta_type"))
+    if move not in ALLOWED_CAMERA_MOVES:
+        return [f"shot/{shot['key']}: missing or invalid camera_move"]
+    allowed = ("same_frame_acting", "deliberate_hold") if move == "locked_still" else ("camera_progression",)
+    if delta not in allowed:
+        return [f"shot/{shot['key']}: {move} requires endpoint_delta_type={' or '.join(allowed)}"]
+    return []
+
+
 def acting_design_issues(shot):
     """Check a selected non-finale shot. Never infer motion quality from wording."""
-    if (shot.get("reference_only") or shot.get("continuity") is False
-            or not (shot.get("use_char") or shot.get("characters") or shot.get("character"))):
+    if shot.get("reference_only") or (shot.get("continuity") is False and shot.get("use_char_style_anchor")
+                                      and not shot.get("use_char") and not shot.get("scene")):
         return []
+    if shot.get("continuity") is False or not (shot.get("use_char") or shot.get("characters") or shot.get("character")):
+        return camera_design_issues(shot)
     key = shot["key"]
     notes = shot.get("storyboard", {})
     if not isinstance(notes, dict):
@@ -94,4 +108,4 @@ def acting_design_issues(shot):
         for field in ("blocking", "acting_arc"):
             if not _written(notes.get(field)):
                 issues.append(f"missing storyboard.{field}")
-    return [f"shot/{key}: {issue}" for issue in issues]
+    return [f"shot/{key}: {issue}" for issue in issues] + camera_design_issues(shot)

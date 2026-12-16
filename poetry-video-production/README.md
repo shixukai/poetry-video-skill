@@ -82,7 +82,7 @@ python scripts/check_consistency.py continuity-sheet --spec <keyframes_spec.json
 python scripts/check_consistency.py motion <clips_dir> --fps <30|24>
 python scripts/check_consistency.py continuity-clips --manifest <episode_manifest.json> --spec <keyframes_spec.json>
 
-# Size clips, then build each 1920x1080 native-fps ZERO-LOOP master + edition-named QA sheets (renders locally; does not auto-stage unless --stage is passed)
+# Size clips, then build each 1920x1080 native-fps ZERO-LOOP master + edition-named QA sheets (review each encoded view in *_cuts.json before staging)
 python scripts/build_episode_master.py --manifest <episode_manifest.json> --plan-clips
 python scripts/build_episode_master.py --manifest <episode_manifest.json>
 

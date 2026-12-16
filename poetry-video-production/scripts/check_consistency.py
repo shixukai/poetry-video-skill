@@ -39,6 +39,8 @@ SHARED_ROOT = SKILL_ROOT.parent / "shared"
 TOKENS_PATH = SHARED_ROOT / "config" / "brand-tokens.json"
 
 sys.path.insert(0, str(SHARED_ROOT / "scripts"))
+from acting_plan import ALLOWED_CAMERA_MOVES
+from camera_review import pending_view, require_view
 from appreciation import appreciation_timing, checked_production_script, edition_segments
 from episode_standards import (BANNED_SCRIPT_GROUPS as BANNED_GROUPS, check_cover_copy, confirmed_cover_hashes,
                                is_os_metadata, screen_script_text, validate_production_frame,
@@ -695,19 +697,39 @@ def cmd_motion(args: argparse.Namespace) -> int:
     if end_frame is not None and len(files) > 1:
         print(json.dumps({"status": "error", "message": "--end-frame applies to a single clip input"}, ensure_ascii=False))
         return 2
+    move, record = args.camera_move, args.camera_review
+    if (move or record) and (len(files) != 1 or not move or args.max_seconds is not None):
+        print(json.dumps({"status": "error", "message": "Camera review requires one full clip and --camera-move"}))
+        return 2
     for f in files:
         m = measure_motion(f, wobble=not args.no_wobble, max_seconds=args.max_seconds, target_last_frame=end_frame)
         allow_shake = bool(getattr(args, "allow_camera_shake", False)) or (f.name.casefold() in allow_set)
         issues, warnings = evaluate_motion(m, lim, expect_fps, allow_camera_shake=allow_shake)
+        view = pending_view(f)
+        camera_status = "pending"
+        if move:
+            try:
+                if record:
+                    view = json.loads(record.read_text(encoding="utf-8-sig"))
+                require_view(move, view, f.name, clip=f)
+                if view["interior_frame"] >= m["frames"] - 1:
+                    raise ValueError("interior_frame must be inside the clip, excluding its endpoints")
+                camera_status = "record_verified"
+            except (ValueError, OSError) as exc:
+                issues.append(f"camera_review: {exc}")
+                camera_status = "rejected" if record else "pending"
         failed += bool(issues)
         results.append({
             **m,
+            "camera_execution": camera_status,
+            "camera_review": view,
             "allow_camera_shake": allow_shake,
             "status": "failed" if issues else "passed",
             "issues": issues,
             "warnings": warnings,
         })
-    report = {"status": "passed" if not failed else "failed", "limits": lim, "failed_count": failed, "clips": results}
+    report = {"status": "passed" if not failed else "failed", "limits": lim, "failed_count": failed,
+              "scope": "stability_and_camera_record" if move else "technical_stability_only", "clips": results}
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if not failed else 1
 
@@ -1503,6 +1525,8 @@ def main() -> int:
     p_mo.add_argument("--allow-camera-shake", action="store_true", help="Demote severe global_shake/background_boiling to warnings (intentional dynamic tracking shots only)")
     p_mo.add_argument("--allow-shake-files", nargs="*", default=[], help="Basenames exempted from hard-fail on global_shake/background_boiling")
     p_mo.add_argument("--end-frame", type=Path, default=None, help="Optional approved last.png for single-clip endpoint reach check")
+    p_mo.add_argument("--camera-move", choices=ALLOWED_CAMERA_MOVES, help="Require a matching full-clip review")
+    p_mo.add_argument("--camera-review", type=Path, help="Completed camera_review JSON object for that single clip")
     p_mo.set_defaults(func=cmd_motion)
 
     p_cs = sub.add_parser("contact-sheet", help="Build cross-episode visual comparison sheet from rendered videos")
