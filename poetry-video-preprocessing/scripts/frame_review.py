@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, ImageStat
 import continuity
+from camera_review import camera_design_issues, pending_view, require_view
 from build_publish_covers import checked_cover_reviews, cover_decision, cover_review_rows
 from character_style import character_anchor_for, is_female_character, pending_reading, require_endpoints
 from wardrobe import require_observations, shot_readings
@@ -228,6 +229,15 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
     for edition, order in orders.items():
         for row in order:
             usage[row["key"]].append((edition, row["beat"], row["script"]))
+    camera_moves = {}
+    played = {item["key"] for order in orders.values() for item in order[:-1]}
+    for key, shot in shots.items():
+        if key not in played or shot.get("reference_only"):
+            continue
+        issues = camera_design_issues(shot)
+        if issues:
+            raise ValueError(issues[0])
+        camera_moves[key] = shot["camera_move"].strip().lower()
     groups = {"pairs": []}
     frame_files, frame_hashes, shot_signatures = {}, {}, {}
     scene_master_map: dict[str, Path] = {}
@@ -458,6 +468,8 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
                                   "result": prior.get("result", "pending"), "observation": prior.get("observation", "")})
                 if group == "pairs":
                     decisions[-1]["style_observation"] = prior.get("style_observation", "")
+                    if row["id"].split("/", 1)[1] in camera_moves:
+                        decisions[-1]["camera_review"] = prior.get("camera_review") or pending_view()
                     if "scene_continuity_review_required" in row["context"]:
                         decisions[-1]["scene_continuity_observation"] = prior.get("scene_continuity_observation", "")
                     if row["context"].get("opening_hook_review_required"):
@@ -489,6 +501,9 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
             style = decision.get("style_observation")
             require(isinstance(style, str) and style.strip(),
                     f"{row['id']}: compare both frames with the channel reference and record a visible match in style_observation")
+            key = row["id"].split("/", 1)[1]
+            if key in camera_moves:
+                require_view(camera_moves[key], decision.get("camera_review"), row["id"])
             if row["context"].get("scene_continuity_review_required"):
                 require_scene_continuity_observation(
                     decision.get("scene_continuity_observation"),
@@ -539,4 +554,6 @@ def review_frames(command, episode, qa, root, shots, orders, size, bible, refs, 
         receipt["visual"]["character_style"] = character_lock
     if scene_lock and scene_lock.get("status") == "passed":
         receipt["visual"]["scene_masters"] = scene_lock
+    if camera_moves:
+        receipt["visual"]["camera_moves"] = camera_moves
     return receipt

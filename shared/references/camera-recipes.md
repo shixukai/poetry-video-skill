@@ -2,9 +2,28 @@
 
 Single shared reference for `poetry-video-preprocessing` (first-frame staging & storyboard `camera_move` selection) and `poetry-video-production` (pure-positive `CFG = 1.0` I2V motion prompting for Colab `LTX-2.3` and Google Flow `omni-1.2`). Pair with [acting-and-blocking.md](acting-and-blocking.md) for character blocking geometry, dynamic `first.png -> last.png` pose arcs (`wide_pose` / `subtle_micro` / `locomotion`), the Lock-the-World / Free-the-Body rule, and LTX-2.3 single-take biomechanical phrasing. All recipes obey the channel's [shared visual invariants](episode-standards.md#shared-visual-invariants) (Light Chaser theatrical 3D Guofeng, zero hardware/overlay nouns, zero eerie triggers, warm Xuan paper with dark-ink brushwork).
 
+## Verify the view against the set
+
+**A moving subject does not prove a moving viewpoint.** Before drawing each non-finale shot, including landscapes and held poses, name two separated, immobile features in `storyboard.camera` (different depths if available). Describe their projected changes from opening to landing and, separately, the subject’s action relative to its support. For example: a near pillar crosses the far roofline as we travel; the jar stays on the same stone. If the pillar and roof stay fixed while the jar slides, the track failed. A person carrying the jar through a locked view is a different, valid shot.
+
+| Planned `camera_move` | Evidence in `camera_review.set_behavior` |
+|---|---|
+| Track, follow, push, pull, arc or crane | `parallax`, `perspective` or `occlusion`: depth-ordered travel, changing faces/angles, or a fixed edge exposing the expected surface. A tracked figure may stay centred. |
+| Pan or tilt | `sweep`: landmarks pass in order on the intended axis. Rotation need not produce depth parallax. |
+| Rack focus | `focus_transfer`: sharpness trades planes within the held composition. |
+| `locked_still` | `fixed`: the set holds while the planned action or pause reads. Use `same_frame_acting` or `deliberate_hold`; all other moves take `camera_progression`. |
+
+Use two distant contours or successive fixed reveals where foreground depth is unavailable. Smoke, water, a moving prop, jitter and moving lettering are not landmarks. An approved editorial crop/zoom must transform the whole picture coherently; note it separately, judge the underlying view, and never count scaling alone as a dolly.
+
+1. **Endpoints.** Compare both stills at full size. In the pair’s `camera_review` enter `observed_move`, `set_behavior`, distinct observations `landmark_a`, `landmark_b` and `subject` (or what holds/changes in an empty set). Set `subject_grounded: true` only for stable contact or physically motivated independent action. Correct bad geometry in preprocessing and reapprove changed stills.
+2. **Animation.** Match `--plan-clips` to the approved storyboard. For legacy imports or local plans with `camera_pending`, recover `camera_move` per shot in the local production manifest; never edit a confirmed handoff or default to locked. Pass `--planned-view <camera_move>` to LTX; it can supply the missing view in a legacy continuity spec but cannot override a written view or endpoint type. Carry the same positive direction and landmarks into Flow. Use `motion`’s blank `clips[0].camera_review` for each full raw clip. Have an independent human or video-capable reviewer watch at normal speed, muted, from first through last; inspect the middle and step through suspect frames. Record the same fields, including the trajectory and an inspected zero-based `interior_frame`; retain the SHA, set `watched_1x` and `continuous` true only after checking. Validate with `check_consistency.py motion <clip> --fps <fps> --camera-move <label> --camera-review <row.json>` and attach this object as the manifest shot’s `camera_review` before building.
+3. **Edit.** Watch each encoded edition in full, including cuts after conform and overlays. Complete `camera_review.shots` in that edition’s `<master_stem>_cuts.json` using zero-based absolute master frame numbers strictly inside each shot’s cut centres, then mark that edition watched. Supply both indexes at staging. For a previously unindexed edit, regenerate the index with `write_cut_review` from the actual shot list, moves and cut centres; a prior file hash alone is not evidence.
+
+A stability pass is not camera approval. Scripts check the record and media identity, not the truth of observations. If the view is ambiguous, motion reverses without cause, a rooted item jumps or only a cut creates the promised move, withhold approval. Reroll only the faulty take with clearer fixed cues, or repair the edit if the source worked. Recheck changed media and affected cuts. To choose a different view, revise the plan first; never relabel a failed move to pass.
+
 ## 1. Camera move taxonomy, first-frame preconditions & failure guardrails
 
-Keep **at most ONE dominant camera move per `4–10 s` clip** (`gen_ltx2_i2v.py` warns on `multi_camera_move_conflict` when competing camera families are stacked). Keep `locked_still <= 50%` of playable non-finale shots (`storyboard.py`).
+Keep **at most ONE dominant camera move per `4–10 s` clip** (`gen_ltx2_i2v.py` warns on `multi_camera_move_conflict` when competing camera families are stacked). Use `locked_still` where the visual beat calls for a hold; the diversity warning invites review, not camera motion for its own sake.
 
 | `camera_move` | Chinese label | Poetic / dramatic job | First-frame precondition (`first.png` setup) | When NOT to use (I2V failure guard) |
 | --- | --- | --- | --- | --- |
@@ -74,11 +93,11 @@ Adapt these reusable patterns to the episode's dynasty, palette, and `continuity
 
 ### B. Character emotion, gaze & human presence
 
-9. **Profile Turn & Gentle Recognition (`人物回眸`)** — `slow_dolly_in` · `same_frame_acting` (or `camera_progression`)
+9. **Profile Turn & Gentle Recognition (`人物回眸`)** — `slow_dolly_in` · `camera_progression`
    - *First frame:* Medium close-up in warm sidelight or golden backlight, figure standing in three-quarter profile with readable cheek/eye brightness.
    - *I2V pattern:* `"Smooth push-in toward her face as she pauses, turns her head from profile to a three-quarter glance toward the foreground, hair strands lifting in the breeze while a faint warm smile settles at the corners of her mouth."`
    - *Guard:* Keep turn `<= 90°`; preserve facial illumination against backlight.
-10. **Intimate Gaze Shift (`眼神微动流露心绪`)** — `locked_still` or `slow_dolly_in` · `same_frame_acting`
+10. **Intimate Gaze Shift (`眼神微动流露心绪`)** — `locked_still` · `same_frame_acting`
     - *First frame:* Natural window-lit close-up showing rounded animated eyes, clear eyelids, and grounded cheek/nose lighting.
     - *I2V pattern:* `"Intimate still framing holding on his eyes; he blinks once, his brow eases, his gaze lifts from the tabletop toward the bright doorway as dappled leaf shadows drift across his cheek."`
     - *Guard:* Avoid extreme crying/screaming facial distortions; convey emotion through blinks, gaze direction, breath, and shoulder drop.
@@ -109,7 +128,7 @@ Adapt these reusable patterns to the episode's dynasty, palette, and `continuity
     - *First frame:* Warm timber study desk with a porcelain teacup, inkstone, glowing oil lamp, and rain-beaded lattice window overlooking soft night foliage.
     - *I2V pattern:* `"Composed still framing across the study desk; fine curls of white steam rise from the teacup, the oil-lamp flame sways once in a draft, and clear raindrops slide down the wooden lattice."`
     - *Guard:* Keep tabletop scrolls/books rendered as warm Xuan paper with vertical ink brushwork (never blank white paper).
-17. **Hand Turning a Page / Wind-Settled Scroll (`翻书/风翻定页特写`)** — `locked_still` or `slow_dolly_in` · `same_frame_acting`
+17. **Hand Turning a Page / Wind-Settled Scroll (`翻书/风翻定页特写`)** — `slow_dolly_in` · `camera_progression`
     - *First frame:* Angled close-up of an open thread-bound classic on warm Xuan paper filled with vertical dark-ink brush columns, fingers already resting on the page edge (or open pages exposed to a window breeze).
     - *I2V pattern:* `"Warm angled close-up pushing in as slender fingers lift and turn one cream Xuan paper page with vertical dark-ink brushwork smoothly to rest, while fine sunlit dust drifts through the window beam."`
     - *Guard:* Keep hand action single-axis and unhurried; never request specific legible tiny characters on every flipping page.

@@ -547,6 +547,9 @@ class StyleAndMotionGuardTests(unittest.TestCase):
                         "use_char": True,
                         "characters": ["lady"],
                         "framing": "medium shot",
+                        "acting_span": "deliberate_hold",
+                        "camera_move": "locked_still",
+                        "endpoint_delta_type": "deliberate_hold",
                         "action": "she pauses by the railing",
                     },
                 ],
@@ -1067,6 +1070,108 @@ class StyleAndMotionGuardTests(unittest.TestCase):
             self.assertLess(fr._endpoint_mad(a, b_same), 6.0)
             self.assertGreater(fr._endpoint_mad(a, b_diff), 20.0)
 
+    def test_wide_pose_ltx_rejects_camera_directions_but_keeps_actor_motion(self):
+        cli = [sys.executable, "-B", "-X", "utf8", str(SCRIPTS / "gen_ltx2_i2v.py"), "--print-prompt",
+               "--image", "__test_missing_first.png", "--output", "__test_no_render.mp4", "--acting-span", "wide_pose"]
+        for prompt, extra in (
+            ("He rises.", ("--camera-move",)),
+            ("Camera dolly-in as the poet rises.", ()),
+            ("The camera orbits around her as she stands.", ()),
+            ("Camera: slow pan left.", ()),
+            ("The camera is panning across the hall.", ()),
+            ("他起身时，镜头向前缓慢推进。", ()),
+            ("Lens zooms toward the scholar as she stands.", ()),
+            ("Smooth dolly-in toward her eyes.", ()),
+            ("Smooth forward glide through the open casement.", ()),
+            ("Smooth side-following glide beside the traveler.", ()),
+            ("Smooth rising glide lifting above the timber eaves.", ()),
+            ("Smooth leftward horizontal sweep gliding toward the bridge.", ()),
+            ("Smooth curved arc gliding around the scholar.", ()),
+            ("Warm angled close-up pushing in as fingers turn the page.", ()),
+            ("The camera executes a slight push-in.", ()),
+            ("The camera racks focus from her to the ridge.", ()),
+            ("No panning, the camera then zooms.", ()),
+            ("The poet rises. Tilt down to his footing.", ()),
+            ("他起身时，镜头缓缓环绕。", ()),
+            ("相机绕着旅人旋转。", ()),
+        ):
+            with self.subTest(prompt=prompt, extra=extra):
+                res = subprocess.run([*cli, "--prompt", prompt, *extra], capture_output=True, encoding="utf-8")
+                self.assertEqual(res.returncode, 2, res.stderr)
+                self.assertIn("wide_pose requires a locked camera", res.stderr)
+        for prompt in (
+            "She stands, raises her hand and tilts upward to the sky as a crane glides upward.",
+            "The bird settles into a smooth forward glide as the reader rises.",
+            "He draws a curved arc gliding his brush across the paper.",
+            "He rises without a dolly-in or a zoom.",
+            "Hold the camera on the scholar without panning, zooming in or orbiting.",
+            "镜头不动，诗人抬手望向山崖。",
+            "不让镜头环绕，诗人抬手望向山崖。",
+            "The camera is locked; he rises and his chin tilts upward.",
+        ):
+            with self.subTest(prompt=prompt):
+                res = subprocess.run([*cli, "--prompt", prompt], capture_output=True, encoding="utf-8")
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(res.stdout.strip(), f"{ltx._WIDE_POSE_LOCK} {prompt}")
+                self.assertNotIn("conflicting_camera_prompt", res.stderr)
+        with TemporaryDirectory() as tmp:
+            spec = Path(tmp) / "spec.json"
+            spec.write_text(json.dumps({"shots": [{"key": "hero", "acting_span": "wide_pose",
+                                                    "camera_move": "locked_still", "endpoint_delta_type": "same_frame_acting"}]}), encoding="utf-8")
+            # The conditioning preset may be overridden without throwing away the storyboard's camera lock.
+            res = subprocess.run([*cli, "--acting-span", "none", "--continuity-spec", str(spec), "--shot", "hero",
+                                  "--prompt", "Camera dolly-in as he stands."], capture_output=True, encoding="utf-8")
+            self.assertEqual(res.returncode, 2, res.stderr)
+            self.assertIn("wide_pose requires a locked camera", res.stderr)
+
+    def test_ltx_probe_submit_and_receipt_use_the_same_camera_mode(self):
+        import contextlib
+        import io
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from PIL import Image
+
+        models = {"ckpt": "c", "text_encoder": "t", "upscaler": "u"}
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first, output = root / "first.png", root / "clip.mp4"
+            Image.new("RGB", (1920, 1080), "navy").save(first)
+            for span, motion, moving in (
+                ("wide_pose", "She rises and tilts upward as a crane glides upward.", False),
+                ("subtle_micro", "Camera dolly-in as she raises her chin.", True),
+            ):
+                with self.subTest(span=span):
+                    self.assertIs(ltx.has_camera_move_intent(motion), moving)
+                    comfy = Mock()
+                    comfy.upload.return_value = {"name": first.name}
+                    comfy.submit.return_value = "fake-id"
+                    observed = {}
+                    resolved = SimpleNamespace(info={}, is_remote=True, vram_total_gb=80.0, comfy=comfy,
+                                               meta=lambda: {"selected": "fake"})
+                    def select_comfy(cfg, *, heavy, node, probe_graph_builder):
+                        observed["probe"] = probe_graph_builder(resolved.info)
+                        return resolved
+                    def download(entry, tmpdir, **kwargs):
+                        p = Path(tmpdir) / "clip.mp4"
+                        p.write_bytes(b"fake video")
+                        return [p]
+                    comfy.download.side_effect = download
+                    args = [str(ltx.__file__), "--image", str(first), "--output", str(output),
+                            "--acting-span", span, "--prompt", motion]
+                    capture = io.StringIO()
+                    compute = SimpleNamespace(select_comfy=select_comfy, adapt_graph_for_info=lambda graph, info: graph)
+                    with patch.object(sys, "argv", args), patch.object(ltx, "compute", compute), \
+                         patch.object(ltx, "aipipe_config", SimpleNamespace(load=lambda: {"models": {"ltx2_3": models}})), \
+                         patch.object(ltx, "normalize_1080p"), contextlib.redirect_stdout(capture):
+                        self.assertEqual(ltx.main(), 0)
+                    receipt = json.loads(capture.getvalue())
+                    submitted = comfy.submit.call_args.args[0]
+                    self.assertIs(receipt["camera_move"], moving)
+                    for graph in (observed["probe"], submitted):
+                        self.assertEqual(graph["3"]["inputs"]["text"], receipt["prompt"])
+                        self.assertEqual("camera drift" in graph["4"]["inputs"]["text"], not moving)
+                    self.assertEqual(receipt["prompt"], motion if moving else f"{ltx._WIDE_POSE_LOCK} {motion}")
+
     def test_acting_blocking_ltx_presets_prompt_guards_and_compact_continuity(self):
         from PIL import Image
 
@@ -1156,6 +1261,8 @@ class StyleAndMotionGuardTests(unittest.TestCase):
             "characters": ["poet"],
             "items": ["wine_cup"],
             "acting_span": "wide_pose",
+            "camera_move": "locked_still",
+            "endpoint_delta_type": "same_frame_acting",
             "entry_state": {"posture": "coiled forward with left palm bracing the lacquer table corner"},
             "exit_state": {"posture": "standing tall raising the bronze cup high above his shoulder"},
         }

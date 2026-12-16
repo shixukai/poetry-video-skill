@@ -14,6 +14,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageOps
 
 import continuity
+from camera_review import camera_design_issues, view_direction
 from character_reference import read_identity_reference
 from character_style import character_anchor_for, check_anchor_hygiene, character_style, is_female_character, resolve_reject_board
 from episode_standards import hash_file
@@ -128,6 +129,8 @@ def prepare_image_job(
     char_anchor_included = False
     cast_states: list[tuple[str, str]] = []
     identity = None
+    is_finale = False
+    planned_view = None
     resolved_target: Path
 
     if kind == "sheet":
@@ -223,12 +226,17 @@ def prepare_image_job(
                 )
 
             is_character_job = bool(characters)
-            is_finale = not shot.get("reference_only") and (
-                bool(shot.get("background_plates")) or any(
-                    read_json(episode / cfg["manifest"])["shots"][-1]["keyframe"] == shot_key
-                    for cfg in project["editions"].values()
-                )
+            edit_shots = ([
+                read_json(episode / cfg["manifest"])["shots"] for cfg in project["editions"].values()
+            ] if not cover_only and not shot.get("reference_only") else [])
+            is_body = any(row["keyframe"] == shot_key for edit in edit_shots for row in edit[:-1])
+            is_finale = not is_body and not shot.get("reference_only") and (
+                bool(shot.get("background_plates")) or any(edit[-1]["keyframe"] == shot_key for edit in edit_shots)
             )
+            if not cover_only and not shot.get("reference_only") and (is_body or (kind == "frame" and not is_finale)):
+                issues = camera_design_issues(shot)
+                require(not issues, " | ".join(issues))
+                planned_view = shot["camera_move"].strip().lower()
             scene_cfg = (bible.get("scenes") or {}).get(shot.get("scene")) or {}
             is_scene_master_shot = scene_cfg.get("master") == shot_key and not scene_cfg.get("master_image")
             if (
@@ -281,6 +289,8 @@ def prepare_image_job(
                         "continuous waterway path, lighting, characters, costumes and props while advancing clearly to the "
                         "described ending pose, gaze and expression"
                     )
+                if planned_view:
+                    first_role += ". " + view_direction(planned_view)
                 refs.append((first_path.resolve(), first_role))
             if prev_token:
                 prev_path = _resolve_prev_frame(episode, prev_token)
@@ -511,13 +521,7 @@ def prepare_image_job(
         cur_shot = by_key[shot_key]
         sid = cur_shot.get("scene")
         if sid and sid in (bible.get("scenes") or {}):
-            is_closing_plate = kind == "frame" and not cur_shot.get("reference_only") and (
-                bool(cur_shot.get("background_plates")) or any(
-                    read_json(episode / cfg["manifest"])["shots"][-1]["keyframe"] == shot_key
-                    for cfg in project["editions"].values()
-                )
-            )
-            if is_closing_plate:
+            if kind == "frame" and is_finale:
                 st_id = cur_shot.get("scene_state") or "default"
                 env = continuity.scene_env(bible, sid, st_id)
                 env_bits = [f"{k}={env[k].strip()}" for k in continuity.SCENE_STATE_FIELDS if str(env.get(k) or "").strip()]
@@ -531,6 +535,8 @@ def prepare_image_job(
                     body = f"{body.rstrip('. ')}. {geo_block}"
     if is_character_job and auto_prefix:
         body = continuity.animated_character_prompt(body)
+    if planned_view and side == "first":
+        body = f"{body.rstrip('. ')}. Establish two separated fixed landmarks that will remain rooted in this set."
     final_prompt = f"{body.rstrip('. ')}. {continuity.roles_sentence([role for _, role in refs])}"
     if is_character_job and kind in ("pilot", "frame"):
         shot = by_key[shot_key]

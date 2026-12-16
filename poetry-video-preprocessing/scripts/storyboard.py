@@ -6,6 +6,7 @@ from operator import itemgetter
 import re
 from urllib.parse import quote
 
+from camera_review import ALLOWED_CAMERA_MOVES, camera_design_issues
 from episode_standards import EDITION_LABELS, STORYBOARD_EDITIONS, STORYBOARD_NAME
 from scene_context import creator_notes
 
@@ -137,19 +138,6 @@ def frame_line(episode, key, side, label, description):
     return line
 
 
-ALLOWED_CAMERA_MOVES = (
-    "slow_dolly_in",
-    "pull_back_reveal",
-    "lateral_track",
-    "pan_sweep",
-    "arc_orbit",
-    "follow_track",
-    "crane_rise",
-    "crane_descend",
-    "tilt_follow",
-    "rack_focus",
-    "locked_still",
-)
 CAMERA_MOVE_LABELS = {
     "slow_dolly_in": "缓推近",
     "pull_back_reveal": "缓拉远",
@@ -319,16 +307,17 @@ def acting_choreography_warnings(shots, orders, bible=None):
 
 
 def camera_diversity_warnings(shots, orders):
-    """Warn if declared camera choreography collapses into an all-locked static slideshow."""
+    """Report incomplete or contradictory plans, and warn about unmotivated repetition."""
     warnings = []
-    finale_keys = {order[-1]["key"] for order in orders.values() if order}
-    non_finale = [shots[k] for k in shots if k not in finale_keys and not shots[k].get("reference_only")]
+    body = {row["key"] for order in orders.values() for row in order[:-1]}
+    non_finale = [shot for key, shot in shots.items() if key in body and not shot.get("reference_only")]
     declared = []
     for shot in non_finale:
         key = shot["key"]
+        warnings.extend(camera_design_issues(shot))
         cam = shot.get("camera_move")
         if cam is not None and str(cam).strip():
-            cam_s = str(cam).strip()
+            cam_s = str(cam).strip().lower()
             if cam_s not in ALLOWED_CAMERA_MOVES:
                 warnings.append(f"shot/{key}: unknown camera_move {cam_s!r} (expected one of {', '.join(ALLOWED_CAMERA_MOVES)})")
             else:
@@ -345,7 +334,7 @@ def camera_diversity_warnings(shots, orders):
         if ratio > 0.5:
             warnings.append(
                 f"camera_diversity: {locked}/{len(declared)} ({ratio:.0%}) playable non-finale shots are locked_still "
-                f"(> 50% ceiling); add motivated camera_move choices (slow_dolly_in, pull_back_reveal, lateral_track, "
+                f"(> 50%); keep justified locks; consider motivated camera_move choices (slow_dolly_in, pull_back_reveal, lateral_track, "
                 f"pan_sweep, arc_orbit, follow_track, crane_rise, tilt_follow, rack_focus) so the film does not read as a static slideshow"
             )
     return warnings

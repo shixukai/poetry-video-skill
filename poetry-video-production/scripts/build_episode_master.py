@@ -37,6 +37,7 @@ SKILL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_ROOT.parent / "shared" / "scripts"))
 from appreciation import (check_approved_opening, check_opening, check_production_appreciation,
                           edition_segments, script_by_beat)
+from camera_review import bind_approved_moves, needs_review, pending_master, require_interior, require_view, view_direction
 from episode_standards import (
     MASTER_SIZE,
     RECITATION_ROLES,
@@ -209,12 +210,36 @@ def _resolve_master_fps(manifest: dict) -> int:
     return fps
 
 
+def _frame_count(path: Path) -> int:
+    """Fragmented MP4s may omit the frame count. Count actual frames instead of guessing from duration."""
+    probe = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "csv=p=0"]
+    count = subprocess.check_output(probe + ["-show_entries", "stream=nb_frames", str(path)]).strip()
+    if not count.isdigit():
+        count = subprocess.check_output(probe + ["-count_frames", "-show_entries", "stream=nb_read_frames", str(path)])
+    return int(count)
+
+
+
+def _legacy_conversion_cadence(report, returncode, converted_names):
+    """Only allow conversion cadence on clips that really changed source fps."""
+    if returncode != 1:
+        return {}
+    failures = {Path(clip["file"]).name: clip["issues"]
+                for clip in report.get("clips", []) if clip.get("issues")}
+    if all(name in converted_names and all(issue.startswith("periodic_judder:") for issue in issues)
+           for name, issues in failures.items()):
+        return failures
+    return {}
+
+
 def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], total_dur: float, out_mp4: Path, tmp_dir: Path) -> list[float]:
     """Native-fps conform every unique clip (ZERO LOOPS, no fps conversion), judder-gate it, then chain via xfade."""
     xfade_d = float(manifest.get("xfade_d", 0.80))
     clips_dir = Path(manifest["clips_dir"])
     shots = manifest["shots"]
     assert len(shots) == len(shot_spans)
+    if any(sh.get("span") == "finale" for sh in shots[:-1]):
+        raise ValueError("Only the last shot may be the closing card")
     master_fps = _resolve_master_fps(manifest)
     allow_fps_conv = bool(manifest.get("allow_fps_conversion", False))
     default_stretch = float(manifest.get("max_stretch", 1.0))
@@ -232,6 +257,9 @@ def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], tota
         if not src.is_file():
             budget_errors.append(f"Shot {idx+1:02d}: missing animated clip ({src})")
             continue
+        if needs_review(shot):
+            require_view(shot.get("camera_move"), shot.get("camera_review"), fname, clip=src)
+            require_interior(shot["camera_review"], fname, end=_frame_count(src))
         target_dur = targets[idx]
         raw_d = probe_dur(src)
         src_d = min(raw_d, float(shot["trim_end"])) if shot.get("trim_end") else raw_d
@@ -252,6 +280,7 @@ def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], tota
         raise RuntimeError("ZERO-LOOP / NATIVE-FPS PREFLIGHT FAILED:\n  - " + "\n  - ".join(budget_errors))
 
     conformed: list[Path] = []
+    converted_names: set[str] = set()
     clip_durs: list[float] = []
     for idx, shot in enumerate(shots):
         src = clips_dir / shot["file"]
@@ -268,7 +297,11 @@ def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], tota
             fps=master_fps,
             allow_fps_conversion=allow_fps_conv,
         )
+        if needs_review(shot) and hash_file(src) != shot["camera_review"]["sha256"]:
+            raise RuntimeError(f"Source changed during conform: {src}")
         conformed.append(dst)
+        if allow_fps_conv and abs(info["src_fps"] - master_fps) > 0.01:
+            converted_names.add(dst.name)
         clip_durs.append(info["actual_dur_s"])
         print(
             f"  [Shot {idx+1:02d}/{len(shots)}] {shot['file']:32s} -> {info['actual_dur_s']:.2f}s "
@@ -305,10 +338,12 @@ def build_base_video(manifest: dict, shot_spans: list[tuple[float, float]], tota
     if proc.returncode != 0:
         bad = [f"{Path(c['file']).name}: {'; '.join(c['issues'])}" for c in m_rep.get("clips", []) if c.get("issues")]
         msg = "MOTION GATE FAILED (see " + str(motion_json) + "):\n  - " + "\n  - ".join(bad)
-        if allow_fps_conv:
-            print("  [motion] legacy allow_fps_conversion=true -> reporting only:\n" + msg, flush=True)
-        else:
+        exceptions = _legacy_conversion_cadence(m_rep, proc.returncode, converted_names)
+        if not exceptions:
             raise RuntimeError(msg)
+        m_rep["legacy_fps_cadence_exceptions"] = exceptions
+        motion_json.write_text(json.dumps(m_rep, ensure_ascii=False, indent=2), encoding="utf-8")
+        print("  [motion] converted legacy cadence recorded; camera review remains required:\n" + msg, flush=True)
 
     cut_centers = []
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
@@ -348,9 +383,7 @@ def write_cut_review(master: Path, qa_dir: Path, shots: list[dict], centers: lis
     qa_dir.mkdir(parents=True, exist_ok=True)
     reel = qa_dir / f"{master.stem}_cuts.mp4"
     index = qa_dir / f"{master.stem}_cuts.json"
-    probe = ["ffprobe", "-v", "error", "-select_streams", "v:0",
-             "-show_entries", "stream=nb_frames", "-of", "csv=p=0"]
-    total = int(subprocess.check_output(probe + [str(master)]))
+    total = _frame_count(master)
     fps = int(fps)  # Matches the master's verified native fps (30 or 24).
     windows = []
     reel_frame = 0
@@ -383,13 +416,19 @@ def write_cut_review(master: Path, qa_dir: Path, shots: list[dict], centers: lis
             playlist.write_text("\n".join(segments) + "\n", encoding="ascii")
             subprocess.run(["ffmpeg", "-v", "error", "-f", "concat", "-i", str(playlist),
                             "-map", "0:v:0", "-c", "copy", "-movflags", "+faststart", str(movie)], check=True)
-            if int(subprocess.check_output(probe + [str(movie)])) != reel_frame:
+            if _frame_count(movie) != reel_frame:
                 raise RuntimeError(f"Incomplete cut review for {master.name}")
             movie.replace(reel)
         else:
             reel.unlink(missing_ok=True)
         report = {"master": master.name, "reel": reel.name if windows else None, "fps": fps,
                   "frame_ranges": "zero-based, end exclusive", "cuts": windows}
+        if any("camera_move" in shot for shot in shots):
+            report["master_frame_count"] = total
+            report["camera_files"] = [shot["file"] for shot in shots if needs_review(shot)]
+            report["camera_review"] = pending_master(master, shots)
+            if not needs_review(shots[-1]):
+                report["finale_file"] = shots[-1]["file"]
         if finale_typography is not None:
             report["finale_typography"] = finale_typography
         payload = scratch / "index.json"
@@ -1131,7 +1170,7 @@ def main() -> int:
     ap.add_argument("--plan-clips", action="store_true",
                     help="Print per-shot required seconds and ltx_length / gflow_duration_s at the manifest master fps (run after voice, before animation), then exit")
     ap.add_argument("--stage", action="store_true",
-                    help="Stage this single rendered master into $POETRY_VIDEO_REVIEW_DIR/<delivery_slug>/ (for dual-edition episodes, prefer running deliver_episode.py stage --master ... --extra-masters ... once both editions are built)")
+                    help="Retired: review the encoded take before running deliver_episode.py stage")
     args = ap.parse_args()
 
     manifest = json.loads(args.manifest.read_text(encoding="utf-8-sig"))
@@ -1152,7 +1191,9 @@ def main() -> int:
     finale = plan_card(plan_segs, manifest.get("full_poem_finale"), manifest)
     assessment = check_handoff_finale(manifest, manifest_dir, finale, FONTS_SRC)
     handoff_receipt = find_preprocess_handoff(manifest, manifest_dir)
+    approved_moves = {}
     if handoff_receipt and handoff_receipt.is_file():
+        approved_moves = json.loads(handoff_receipt.read_text(encoding="utf-8-sig")).get("visual", {}).get("camera_moves", {})
         for dir_field in ("preprocess_frames_dir", "keyframes_dir"):
             raw_dir = manifest.get(dir_field)
             if not raw_dir:
@@ -1191,6 +1232,7 @@ def main() -> int:
     manifest["voice_dur_s"] = float(voice_rec["duration_s"])
     n_beats = max(int(s["beat"]) for s in voice_segs)
     shots = manifest["shots"]
+    bind_approved_moves(shots, approved_moves)
 
     # Compute exact beat start/end midpoints cleanly inside inter-beat pauses!
     beat_first_st: dict[int, float] = {}
@@ -1286,6 +1328,10 @@ def main() -> int:
                 "too_long": frames > max_frames,
                 "acting_beat_long": (sh.get("span") != "finale") and (need > acting_warn_s),
             }
+            if "camera_move" in sh:
+                entry.update(camera_move=sh["camera_move"], camera_direction=view_direction(sh["camera_move"]))
+            elif sh.get("span") != "finale":
+                entry["camera_pending"] = "Set camera_move from the approved storyboard before animation"
             if master_fps == 24:
                 entry["gflow_duration_s"] = max(3, int(-(-need // 1)))
                 entry["gflow_needs_extend"] = entry["gflow_duration_s"] > 15
@@ -1309,6 +1355,8 @@ def main() -> int:
             "shots": plan,
         }, ensure_ascii=False, indent=2))
         return 0
+    if args.stage:
+        ap.error("Build without --stage. Review the encoded camera work, then use deliver_episode.py stage.")
     print(
         f"=== Building {manifest['title']} (total={total_dur:.2f}s, fps={master_fps}, finale_start={finale_start:.2f}s, "
         f"beats={n_beats}, unique_shots={len(shots)}, ZERO-LOOP enforced) ===",
@@ -1418,44 +1466,17 @@ def main() -> int:
     cmd += ["-filter_complex", f"vstack=inputs={len(rows)}", str(grid_out)]
     subprocess.run(cmd, check=True)
 
-    # 8. Opt-in staging only (--stage) so sequential dual-edition builds never overwrite each other's delivery_receipt.json
+    # Leave time for full-episode camera review before staging.
     delivery_info = None
     next_stage_hint = None
     if manifest.get("delivery_slug"):
-        if args.stage:
-            deliver_script = SKILL_ROOT / "scripts" / "deliver_episode.py"
-            d_cmd = [
-                sys.executable, str(deliver_script), "stage",
-                "--slug", manifest["delivery_slug"],
-                "--master", str(out_master),
-                "--qa-dir", str(qa_dir),
-                "--clips-dir", str(manifest["clips_dir"]),
-            ]
-            if manifest.get("script_dir"):
-                d_cmd += ["--script-dir", str(manifest["script_dir"])]
-            if assessment.get("reference") is not None:
-                d_cmd += ["--match-finale", assessment["reference"]["card"]["title"]]
-            if manifest.get("audio_dir"):
-                d_cmd += ["--audio-dir", str(manifest["audio_dir"])]
-            if manifest.get("keyframes_dir"):
-                d_cmd += ["--keyframes-dir", str(manifest["keyframes_dir"])]
-            if manifest.get("publish_kit_dir") and Path(manifest["publish_kit_dir"]).is_dir():
-                d_cmd += ["--publish-kit-dir", str(manifest["publish_kit_dir"])]
-            handoff_receipt = find_preprocess_handoff(manifest, manifest_dir)
-            if handoff_receipt and handoff_receipt.is_file():
-                d_cmd += ["--preprocess-handoff", str(handoff_receipt)]
-            proc = subprocess.run(d_cmd, capture_output=True, text=True, encoding="utf-8", check=True)
-            try:
-                delivery_info = json.loads(proc.stdout)
-            except Exception:
-                delivery_info = proc.stdout.strip()
-        else:
-            next_stage_hint = (
-                f"After building both editions, stage them together with: "
-                f"python poetry-video-production/scripts/deliver_episode.py stage --slug {manifest['delivery_slug']} "
-                f"--master <appreciation_master.mp4> --extra-masters <recitation_master.mp4> "
-                f"--qa-dir <appreciation_qa> --cut-review-dir <recitation_qa> --publish-kit-dir <publish_kit>"
-            )
+        next_stage_hint = (
+            f"After reviewing both encoded editions in *_cuts.json, stage them together with: "
+            f"python poetry-video-production/scripts/deliver_episode.py stage --slug {manifest['delivery_slug']} "
+            f"--master <appreciation_master.mp4> --extra-masters <recitation_master.mp4> "
+            f"--qa-dir <appreciation_qa> --cut-review-dir <recitation_qa> --publish-kit-dir <publish_kit> "
+            f"--preprocess-handoff <confirmed_handoff.json>"
+        )
 
     print(json.dumps({
         "status": "ok",

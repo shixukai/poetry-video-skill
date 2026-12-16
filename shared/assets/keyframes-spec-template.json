@@ -13,7 +13,7 @@
     "Use a reference_only wide master to lock the geography for recurring empty inserts. Begin each edit with a separate played opening shot that hooks viewers inside 0-2 s via visual awe, narrative suspense, or both (art-bible.md#opening-shot): declare opening_hook_type (visual_awe | suspense | both), Chinese storyboard.opening_hook, and an immediate visible storyboard.action. Use empty views as extra references on landscape inserts.",
     "Choose the focal commentary shot after reading the narration. Put its key in appreciation_review.focus.keyframe in the appreciation edit. Match its text_cue and visible change to that beat (shared/references/appreciation-script.md).",
     "Optional entry_state and exit_state map stable fact keys to short visible English phrases. Track only the hand, object position, gaze or pose that matters across a cut, and give each shot a clear observable physical/emotional delta between entry and exit so I2V does not collapse into a breathing still. Copy the same phrase while a fact holds. entry_state supplies the keyframe's opening pose, and I2V also receives exit_state. An omitted fact stays on the scene ledger across inserts. Use a separate scene for a memory.",
-    "Camera choreography & performance fields per playable shot: camera_move (slow_dolly_in | pull_back_reveal | lateral_track | pan_sweep | arc_orbit | follow_track | crane_rise | crane_descend | tilt_follow | rack_focus | locked_still; keep locked_still <= 50% of playable non-finale shots; see shared/references/camera-recipes.md), acting_span on occupied shots (wide_pose | subtle_micro | locomotion | deliberate_hold; see shared/references/acting-and-blocking.md — on wide_pose shots, keep camera/set perspective and grounded foot placement locked across first.png and last.png so LTX-2.3 devotes 100% of its motion budget to bold spine/limb/sleeve acting), endpoint_delta_type (same_frame_acting | camera_progression | deliberate_hold), and Chinese creator notes storyboard.blocking (机位角度、桌案/栏杆斜置与人物重心/姿态线设计，拒绝平拍正面坐姿与定妆站桩), storyboard.camera (运镜方式与情绪动机) and storyboard.acting_arc (蓄势起势 -> 重心转移/顿挫 -> 落态的可见身体物理动作，勿写抽象情绪词).",
+    "Camera choreography & performance fields per playable shot: camera_move (slow_dolly_in | pull_back_reveal | lateral_track | pan_sweep | arc_orbit | follow_track | crane_rise | crane_descend | tilt_follow | rack_focus | locked_still; use locked_still when the action needs a fixed view; see shared/references/camera-recipes.md#verify-the-view-against-the-set), acting_span on occupied shots (wide_pose | subtle_micro | locomotion | deliberate_hold; see shared/references/acting-and-blocking.md — on wide_pose shots, keep camera/set perspective and grounded foot placement locked across first.png and last.png so LTX-2.3 devotes 100% of its motion budget to bold spine/limb/sleeve acting), endpoint_delta_type (same_frame_acting | camera_progression | deliberate_hold), and Chinese creator notes storyboard.blocking (机位角度、桌案/栏杆斜置与人物重心/姿态线设计，拒绝平拍正面坐姿与定妆站桩), storyboard.camera (两处固定地标在首尾的相对变化，以及主体的独立动作) and storyboard.acting_arc (蓄势起势 -> 重心转移/顿挫 -> 落态的可见身体物理动作，勿写抽象情绪词).",
     "continuity_break: give the reason for a change of char_state or scene_state. For a deliberate ellipsis in an action, also list the affected fact keys in reset_facts, e.g. [\"cup_pose\"]. A change of weather alone preserves the last known pose.",
     "continuity=false + prompt: bootstrap shots (character sheet, object sheet) that ignore the bible. Order: style anchor -> approved character and object sheets -> --masters-only (approve) -> --coverage-only.",
     "use_char=true shots also attach the character sheet; scenic shots must set use_char=false.",
@@ -61,7 +61,7 @@
       "storyboard": {
         "opening_hook": "冷暖破晓光柱劈开翻涌云海（视觉惊艳），同时旅人在石径崖口骤然停步、目光锁向雾中唯一一点孤灯，未落下的下一步制造“灯下何人、去往何处”的开篇悬疑。",
         "blocking": "斜45°侧后三四分位，前景雨滴竹檐压暗出纵深；旅人重心前倾压在右足、左臂抬护衣襟，避免居中正面站桩。",
-        "camera": "缓拉远：从近景竹檐与旅人护襟侧影平稳拉出，逐层掀开脚下翻涌云海与远峰破晓金光，把人物的悬停置于宏阔天地之中。",
+        "camera": "缓拉远：近处竹檐收得比远峰更快，露出檐下石阶；旅人仍站在同一崖口，只松开护襟的手。",
         "acting_arc": "蓄势：旅人重心压在前足、抬手按住被山风掀起的领襟凝望远灯 → 转折：金光破云掠过肩头，衣袂顺风急扬 → 落态：按襟之手松落半寸，颈肩微转、目光沉向脚下湿滑石阶。",
         "first": "前景雨滴竹檐压出纵深，旅人按襟停在青石崖口，身后是翻涌冷靛云海与刚撕开云隙的一束破晓金光，远雾深处一点暖黄孤灯隐约闪烁。",
         "action": "开篇两秒内金光顺云隙铺开，山风掀动披风下摆，旅人停步凝望远灯后略松指节、垂眸看向脚下险径。",
@@ -84,6 +84,7 @@
       "action": "<the next physical beat of the verse>",
       "storyboard": {
         "blocking": "斜侧低机位，人物立于画左三分之一、斜对右前方远山，首尾保持相同机位与双足落点（锁景放人），给脊柱挺直与广袖扬起留出干净负空间。",
+        "camera": "定镜：近处石阶边沿与远山脊在画中的位置和大小不变，旅人只在原地起身。",
         "acting_arc": "蓄势：微俯身压重心望向脚下雾径 → 转折：借吸气挺直脊背、抬肩展臂 → 落态：昂首远眺山脊，宽袖顺风扬开。"
       },
       "seed": 108202
@@ -96,9 +97,12 @@
       "use_char": true,
       "derive": true,
       "framing": "medium wide shot",
+      "camera_move": "pan_sweep",
+      "endpoint_delta_type": "camera_progression",
       "entry_state": {"poet_gaze": "the poet looks toward the far ridge"},
       "exit_state": {"poet_gaze": "the poet looks toward the far ridge"},
       "action": "<the beat that motivates the change>",
+      "storyboard": {"camera": "水平摇镜：近处石栏与远峰沿同一方向越过画面，先见石栏尽头，再见远峰；旅人仍倚在原处。"},
       "seed": 108203
     },
     {
@@ -108,8 +112,11 @@
       "use_char": true,
       "derive": true,
       "framing": "close profile",
+      "camera_move": "locked_still",
+      "endpoint_delta_type": "same_frame_acting",
       "entry_state": {"poet_gaze": "the poet looks toward the far ridge"},
       "action": "<the next physical action in this framing>",
+      "storyboard": {"camera": "定镜：近处石栏的棱线及远坡都不改变位置和大小；旅人朝声音转头。"},
       "seed": 108204
     },
     {
@@ -122,6 +129,7 @@
       "camera_move": "tilt_follow",
       "endpoint_delta_type": "camera_progression",
       "action": "<follow a detail from the first commentary passage into the valley>",
+      "storyboard": {"camera": "向下摇镜：崖边岩角和远处谷口先后向画面上方掠过，河湾从底部入画；物体不跟着镜头滑动。"},
       "seed": 108205
     },
     {
@@ -135,6 +143,7 @@
       "endpoint_delta_type": "camera_progression",
       "action": "<reveal the detail discussed in the second passage before the finale>",
       "storyboard": {
+        "camera": "缓拉远：近崖侧缘收拢快于远山鞍部，露出完整谷口；两者在地形中的位置不变。",
         "text_cue": "<verbatim words from the focal narration beat>",
         "visual_evidence": "<Chinese description of the change the viewer sees on those words>"
       },
@@ -146,7 +155,6 @@
       "scene_state": "<state_id e.g. clearing>",
       "use_char": false,
       "framing": "serene wide horizon, calm open sky, steady composition",
-      "camera_move": "crane_rise",
       "endpoint_delta_type": "deliberate_hold",
       "action": "<the closing image of the poem inside the same set>",
       "seed": 108299

@@ -41,7 +41,7 @@ Declare `acting_span` on every occupied playable shot in `keyframes_spec.json` (
 Combining a large full-body posture shift (`wide_pose`) with a simultaneous big camera zoom or perspective jump inside a single `4–6 s` clip overwhelms distilled 8-step LTX-2.3: the model either freezes the body and only zooms, or inserts a sudden mid-clip hard cut to satisfy both endpoints.
 
 - **Rule:** On `wide_pose` shots, set `endpoint_delta_type: "same_frame_acting"` and keep `camera_move: "locked_still"` (or at most an imperceptible breath), keeping room/cliff perspective and grounded foot placement aligned between `first.png` and `last.png`.
-- Put bold camera choreography (`pull_back_reveal`, `crane_rise`, `lateral_track`, `pan_sweep`, `arc_orbit`) on scenic vistas, `locomotion`, or `subtle_micro` shots so the episode still meets `locked_still <= 50%` while every hero acting beat moves with cinematic physical weight.
+- Put bold camera choreography (`pull_back_reveal`, `crane_rise`, `lateral_track`, `pan_sweep`, `arc_orbit`) on scenic vistas, `locomotion`, or `subtle_micro` shots when the beat calls for a moving view; retain purposeful holds and [verify the view against the set](camera-recipes.md#verify-the-view-against-the-set).
 
 ## 4. Duration sweet spot & Action-Detail-Reaction coverage
 

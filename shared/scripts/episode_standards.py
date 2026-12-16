@@ -87,6 +87,8 @@ def preview_id(report, files):
         inputs += (visual["character_style"],)
     if "covers" in visual:
         inputs += (visual["covers"],)
+    if "camera_moves" in visual:
+        inputs += (visual["camera_moves"],)
     return fingerprint(*inputs)
 
 
@@ -125,7 +127,7 @@ def cover_preview_id(record):
     return fingerprint(COVER_HANDOFF_FORMAT, record["author"], record["title"], record["visual"]["covers"])
 
 
-def confirmed_cover_hashes(receipt, slug=None):
+def resolve_cover_handoff(receipt, slug=None):
     if receipt is None:
         storage = resolve_storage()
         for key in ("preprocess_dir", "preprocess_archive_dir"):
@@ -135,6 +137,11 @@ def confirmed_cover_hashes(receipt, slug=None):
                 if candidate.is_file():
                     receipt = candidate
                     break
+    return receipt
+
+
+def confirmed_cover_hashes(receipt, slug=None):
+    receipt = resolve_cover_handoff(receipt, slug)
     if receipt is None or not receipt.is_file():
         raise ValueError("Supply --preprocess-handoff with the confirmed storyboard or local cover-only receipt")
 
